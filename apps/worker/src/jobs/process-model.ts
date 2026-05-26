@@ -1,0 +1,165 @@
+import type { PrismaClient } from '@viewmark/db';
+import type { StorageAdapter } from '@viewmark/storage';
+import type { Job } from 'bullmq';
+
+export type ModelProcessingJobData = {
+  modelVersionId: string;
+  processingJobId: string;
+};
+
+export type ProcessModelJobDeps = {
+  job: Job<ModelProcessingJobData>;
+  prisma: PrismaClient;
+  storage: StorageAdapter;
+};
+
+export type ProcessModelResult =
+  | { status: 'READY'; processedKey: string; skipped?: boolean }
+  | { status: 'FAILED'; error: string };
+
+/**
+ * Process a native GLB/GLTF model.
+ *
+ * MAX uploads are routed to apps/max-converter-worker — if one slips into
+ * this queue we no-op with a FAILED state instead of crashing.
+ *
+ * Guarantees:
+ *  - Idempotent: re-enqueueing a READY version is a no-op.
+ *  - Failure persists errorMessage on both ModelVersion and ProcessingJob.
+ *  - READY is only flipped after we've verified the processed asset exists.
+ *
+ * The future glTF optimization pipeline (gltf-transform, meshopt, Draco,
+ * KTX2) slots in between the existence check and the final READY transition.
+ */
+export async function processModelJob({
+  job,
+  prisma,
+  storage,
+}: ProcessModelJobDeps): Promise<ProcessModelResult> {
+  const { modelVersionId, processingJobId } = job.data;
+
+  const mv = await prisma.modelVersion.findUnique({ where: { id: modelVersionId } });
+  if (!mv) {
+    const error = `ModelVersion ${modelVersionId} not found`;
+    await prisma.processingJob
+      .update({
+        where: { id: processingJobId },
+        data: { status: 'FAILED', finishedAt: new Date(), errorMessage: error },
+      })
+      .catch(() => {});
+    throw new Error(error);
+  }
+
+  // Wrong worker: this queue is for native GLB/GLTF. If a MAX version landed
+  // here, fail cleanly so an operator can investigate.
+  if (mv.sourceFormat !== 'GLB' && mv.sourceFormat !== 'GLTF') {
+    const error = `Wrong worker for ${mv.sourceFormat}: route to max-converter-worker`;
+    await prisma.$transaction([
+      prisma.modelVersion.update({
+        where: { id: modelVersionId },
+        data: { status: 'FAILED', errorMessage: error },
+      }),
+      prisma.processingJob.update({
+        where: { id: processingJobId },
+        data: { status: 'FAILED', finishedAt: new Date(), errorMessage: error },
+      }),
+    ]);
+    throw new Error(error);
+  }
+
+  // Idempotency: already READY and the asset is still present → no-op.
+  if (mv.status === 'READY' && mv.processedKey) {
+    const stillThere = await storage.exists(mv.processedKey);
+    if (stillThere) {
+      await prisma.processingJob.update({
+        where: { id: processingJobId },
+        data: {
+          status: 'COMPLETED',
+          finishedAt: new Date(),
+          result: { skipped: true, reason: 'already-ready' },
+        },
+      });
+      return { status: 'READY', processedKey: mv.processedKey, skipped: true };
+    }
+  }
+
+  await prisma.$transaction([
+    prisma.processingJob.update({
+      where: { id: processingJobId },
+      data: {
+        status: 'RUNNING',
+        startedAt: new Date(),
+        attempts: { increment: 1 },
+        errorMessage: null,
+      },
+    }),
+    prisma.modelVersion.update({
+      where: { id: modelVersionId },
+      data: { status: 'OPTIMIZING', errorMessage: null },
+    }),
+  ]);
+
+  try {
+    if (!mv.originalKey) {
+      throw new Error('ModelVersion has no originalKey — upload likely failed');
+    }
+    const originalExists = await storage.exists(mv.originalKey);
+    if (!originalExists) {
+      throw new Error(`Original file missing in storage: ${mv.originalKey}`);
+    }
+    const originalObject = await storage.get(mv.originalKey);
+    if (!originalObject.size) {
+      throw new Error(`Original file is empty: ${mv.originalKey}`);
+    }
+    originalObject.body.destroy();
+
+    // TODO: real optimization pipeline goes here. Today this is a passthrough.
+    const processedKey = mv.originalKey;
+    const processedExists = await storage.exists(processedKey);
+    if (!processedExists) {
+      throw new Error(`Processed file missing in storage: ${processedKey}`);
+    }
+
+    const result = {
+      bytesIn: mv.originalSize,
+      bytesOut: mv.originalSize,
+      optimizationsApplied: [] as string[],
+    };
+
+    await prisma.$transaction([
+      prisma.modelVersion.update({
+        where: { id: modelVersionId },
+        data: {
+          status: 'READY',
+          processedKey,
+          metadata: result,
+          errorMessage: null,
+          conversionProvider: 'NATIVE_GLB_PASSTHROUGH',
+        },
+      }),
+      prisma.processingJob.update({
+        where: { id: processingJobId },
+        data: { status: 'COMPLETED', finishedAt: new Date(), result, errorMessage: null },
+      }),
+      prisma.project.update({
+        where: { id: mv.projectId },
+        data: { activeModelVersionId: modelVersionId },
+      }),
+    ]);
+
+    return { status: 'READY', processedKey };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    await prisma.$transaction([
+      prisma.modelVersion.update({
+        where: { id: modelVersionId },
+        data: { status: 'FAILED', errorMessage: message },
+      }),
+      prisma.processingJob.update({
+        where: { id: processingJobId },
+        data: { status: 'FAILED', finishedAt: new Date(), errorMessage: message },
+      }),
+    ]);
+    throw err;
+  }
+}

@@ -1,0 +1,65 @@
+import {
+  BadRequestException,
+  Controller,
+  Get,
+  Param,
+  Post,
+  UploadedFile,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { MAX_MODEL_UPLOAD_BYTES } from '@viewmark/shared';
+
+import { CurrentUserService } from '../auth/current-user.service';
+import { ModelVersionsService } from './model-versions.service';
+
+type MulterFile = {
+  buffer: Buffer;
+  originalname: string;
+  mimetype: string;
+  size: number;
+};
+
+@Controller()
+export class ModelVersionsController {
+  constructor(
+    private readonly modelVersions: ModelVersionsService,
+    private readonly auth: CurrentUserService,
+  ) {}
+
+  @Get('projects/:projectId/model-versions')
+  async listByProject(@Param('projectId') projectId: string) {
+    const { workspaceId } = await this.auth.resolve();
+    return this.modelVersions.listByProject(workspaceId, projectId);
+  }
+
+  @Post('projects/:projectId/model-versions/upload')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: MAX_MODEL_UPLOAD_BYTES },
+    }),
+  )
+  async upload(
+    @Param('projectId') projectId: string,
+    @UploadedFile() file: MulterFile | undefined,
+  ) {
+    if (!file) throw new BadRequestException('Missing file upload (field "file")');
+    const { workspaceId } = await this.auth.resolve();
+    return this.modelVersions.upload(workspaceId, projectId, {
+      buffer: file.buffer,
+      originalName: file.originalname,
+      mimeType: file.mimetype,
+      size: file.size,
+    });
+  }
+
+  @Get('model-versions/:modelVersionId')
+  async getOne(@Param('modelVersionId') modelVersionId: string) {
+    return this.modelVersions.getById(modelVersionId);
+  }
+
+  @Get('model-versions/:modelVersionId/status')
+  async getStatus(@Param('modelVersionId') modelVersionId: string) {
+    return this.modelVersions.getStatus(modelVersionId);
+  }
+}

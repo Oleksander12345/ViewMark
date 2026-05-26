@@ -1,0 +1,252 @@
+// Prisma schema for ViewMark.
+// Modular monolith friendly: all aggregate roots live in a single schema for
+// now; we can split into databases later if needed.
+
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// -----------------------------------------------------------------------------
+// Identity / Tenancy
+// -----------------------------------------------------------------------------
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  memberships WorkspaceMember[]
+  comments    Comment[]
+  replies     CommentReply[]
+}
+
+model Workspace {
+  id        String   @id @default(cuid())
+  name      String
+  slug      String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  members  WorkspaceMember[]
+  projects Project[]
+}
+
+enum WorkspaceRole {
+  OWNER
+  ADMIN
+  EDITOR
+  VIEWER
+}
+
+model WorkspaceMember {
+  id          String        @id @default(cuid())
+  workspaceId String
+  userId      String
+  role        WorkspaceRole @default(EDITOR)
+  createdAt   DateTime      @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, userId])
+  @@index([userId])
+}
+
+// -----------------------------------------------------------------------------
+// Projects & Models
+// -----------------------------------------------------------------------------
+
+model Project {
+  id          String   @id @default(cuid())
+  workspaceId String
+  name        String
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  workspace            Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  modelVersions        ModelVersion[]
+  shareLinks           ShareLink[]
+  activeModelVersion   ModelVersion?  @relation("ActiveModelVersion", fields: [activeModelVersionId], references: [id])
+  activeModelVersionId String?        @unique
+
+  @@index([workspaceId])
+}
+
+enum ModelVersionStatus {
+  UPLOADING
+  QUEUED
+  CONVERTING
+  OPTIMIZING
+  READY
+  FAILED
+}
+
+enum ModelSourceFormat {
+  GLB
+  GLTF
+  MAX
+  FBX
+  OBJ
+}
+
+enum ConversionProvider {
+  NATIVE_GLB_PASSTHROUGH
+  MOCK
+  MAXSCRIPT_3DSMAXBATCH
+  MAXSCRIPT_3DSMAX
+}
+
+model ModelVersion {
+  id           String             @id @default(cuid())
+  projectId    String
+  version      Int
+  sourceFormat ModelSourceFormat
+  status       ModelVersionStatus @default(UPLOADING)
+
+  // Storage keys (S3/MinIO/local) for the original and processed assets.
+  originalKey  String
+  processedKey String?
+
+  // Original upload metadata.
+  originalFileName String
+  originalSize     Int
+
+  // Conversion metadata (only meaningful when conversion ran).
+  conversionProvider    ConversionProvider?
+  conversionStartedAt   DateTime?
+  conversionFinishedAt  DateTime?
+
+  // Free-form per-version metadata (bbox, draw calls, etc.).
+  metadata     Json?
+  errorMessage String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project          Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  comments         Comment[]
+  processingJobs   ProcessingJob[]
+  activeForProject Project?        @relation("ActiveModelVersion")
+
+  @@unique([projectId, version])
+  @@index([projectId])
+}
+
+// -----------------------------------------------------------------------------
+// Sharing
+// -----------------------------------------------------------------------------
+
+model ShareLink {
+  id            String    @id @default(cuid())
+  projectId     String
+  shareId       String    @unique
+  allowComments Boolean   @default(true)
+  expiresAt     DateTime?
+  createdAt     DateTime  @default(now())
+  revokedAt     DateTime?
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+}
+
+// -----------------------------------------------------------------------------
+// Comments pinned in 3D space
+// -----------------------------------------------------------------------------
+
+model Comment {
+  id             String  @id @default(cuid())
+  modelVersionId String
+  authorUserId   String?
+  authorName     String?
+
+  body String
+
+  meshName  String?
+  positionX Float
+  positionY Float
+  positionZ Float
+  normalX   Float?
+  normalY   Float?
+  normalZ   Float?
+
+  cameraSnapshot Json?
+
+  resolved   Boolean   @default(false)
+  resolvedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  modelVersion ModelVersion   @relation(fields: [modelVersionId], references: [id], onDelete: Cascade)
+  author       User?          @relation(fields: [authorUserId], references: [id], onDelete: SetNull)
+  replies      CommentReply[]
+
+  @@index([modelVersionId])
+  @@index([authorUserId])
+}
+
+model CommentReply {
+  id           String  @id @default(cuid())
+  commentId    String
+  authorUserId String?
+  authorName   String?
+  body         String
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  comment Comment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  author  User?   @relation(fields: [authorUserId], references: [id], onDelete: SetNull)
+
+  @@index([commentId])
+}
+
+// -----------------------------------------------------------------------------
+// Background processing jobs (audit trail)
+// -----------------------------------------------------------------------------
+
+enum ProcessingJobType {
+  MODEL_PROCESSING
+  MAX_CONVERSION
+}
+
+enum ProcessingJobStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+model ProcessingJob {
+  id             String              @id @default(cuid())
+  modelVersionId String
+  type           ProcessingJobType   @default(MODEL_PROCESSING)
+  jobId          String?             @unique
+  status         ProcessingJobStatus @default(QUEUED)
+  attempts       Int                 @default(0)
+  startedAt      DateTime?
+  finishedAt     DateTime?
+  errorMessage   String?
+  // Storage key for captured stdout/stderr (windows-local mode writes these).
+  logsKey        String?
+  result         Json?
+  metadata       Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  modelVersion ModelVersion @relation(fields: [modelVersionId], references: [id], onDelete: Cascade)
+
+  @@index([modelVersionId])
+  @@index([type, status])
+}

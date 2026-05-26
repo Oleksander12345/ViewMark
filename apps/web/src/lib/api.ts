@@ -1,0 +1,94 @@
+import type {
+  CommentDto,
+  CommentReplyDto,
+  ModelVersionDto,
+  ProjectDto,
+  ShareLinkDto,
+  ViewerPayloadDto,
+} from '@viewmark/contracts';
+import type {
+  CreateCommentInput,
+  CreateProjectInput,
+  CreateReplyInput,
+  CreateShareLinkInput,
+  UpdateCommentInput,
+  UpdateProjectInput,
+} from '@viewmark/shared';
+
+export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_URL}${path}`, {
+    ...init,
+    headers: {
+      ...(init?.body && !(init.body instanceof FormData) ? { 'content-type': 'application/json' } : {}),
+      ...(init?.headers ?? {}),
+    },
+    cache: 'no-store',
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`API ${res.status} ${path}: ${text || res.statusText}`);
+  }
+  if (res.status === 204) return undefined as T;
+  return (await res.json()) as T;
+}
+
+export const api = {
+  // Projects
+  listProjects: () => request<ProjectDto[]>('/projects'),
+  getProject: (id: string) => request<ProjectDto>(`/projects/${id}`),
+  createProject: (input: CreateProjectInput) =>
+    request<ProjectDto>('/projects', { method: 'POST', body: JSON.stringify(input) }),
+  updateProject: (id: string, input: UpdateProjectInput) =>
+    request<ProjectDto>(`/projects/${id}`, { method: 'PATCH', body: JSON.stringify(input) }),
+  deleteProject: (id: string) => request<{ ok: true }>(`/projects/${id}`, { method: 'DELETE' }),
+
+  // Model versions
+  listModelVersions: (projectId: string) =>
+    request<ModelVersionDto[]>(`/projects/${projectId}/model-versions`),
+  uploadModelVersion: async (projectId: string, file: File): Promise<ModelVersionDto> => {
+    const form = new FormData();
+    form.append('file', file);
+    return request<ModelVersionDto>(`/projects/${projectId}/model-versions/upload`, {
+      method: 'POST',
+      body: form,
+    });
+  },
+  getModelVersion: (id: string) => request<ModelVersionDto>(`/model-versions/${id}`),
+  getModelVersionStatus: (id: string) =>
+    request<{ status: ModelVersionDto['status']; errorMessage: string | null }>(
+      `/model-versions/${id}/status`,
+    ),
+  reprocessModelVersion: (id: string) =>
+    request<{ processingJobId: string }>(`/model-versions/${id}/reprocess`, { method: 'POST' }),
+
+  // Share links
+  createShareLink: (projectId: string, input: CreateShareLinkInput) =>
+    request<ShareLinkDto>(`/projects/${projectId}/share-links`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  resolveShare: (shareId: string) => request<ViewerPayloadDto>(`/share-links/${shareId}`),
+
+  // Comments
+  listComments: (modelVersionId: string) =>
+    request<CommentDto[]>(`/model-versions/${modelVersionId}/comments`),
+  createComment: (modelVersionId: string, input: CreateCommentInput) =>
+    request<CommentDto>(`/model-versions/${modelVersionId}/comments`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  updateComment: (commentId: string, input: UpdateCommentInput) =>
+    request<CommentDto>(`/comments/${commentId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    }),
+  resolveComment: (commentId: string) =>
+    request<CommentDto>(`/comments/${commentId}/resolve`, { method: 'PATCH' }),
+  addReply: (commentId: string, input: CreateReplyInput) =>
+    request<CommentReplyDto>(`/comments/${commentId}/replies`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+};

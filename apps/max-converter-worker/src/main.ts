@@ -1,0 +1,84 @@
+import 'dotenv/config';
+
+import { prisma } from '@viewmark/db';
+import { JOB_NAMES, QUEUE_NAMES, type ConversionMode } from '@viewmark/shared';
+import { createStorageFromEnv } from '@viewmark/storage';
+import { Worker, type Job } from 'bullmq';
+import { resolve } from 'node:path';
+
+import { convertMockJob } from './converters/mock';
+import { convertWindowsLocalJob } from './converters/windows-local';
+import type { MaxConversionJobData } from './converters/types';
+
+function resolveMode(): ConversionMode {
+  const raw = (process.env.MAX_CONVERTER_MODE ?? 'mock').toLowerCase();
+  if (raw === 'windows-local') return 'windows-local';
+  if (raw === 'mock') return 'mock';
+  throw new Error(
+    `Unknown MAX_CONVERTER_MODE="${raw}". Use "mock" or "windows-local".`,
+  );
+}
+
+async function main(): Promise<void> {
+  const mode = resolveMode();
+  const storage = createStorageFromEnv({
+    STORAGE_PROVIDER: process.env.STORAGE_PROVIDER,
+    LOCAL_STORAGE_DIR: process.env.LOCAL_STORAGE_DIR
+      ? resolve(process.env.LOCAL_STORAGE_DIR)
+      : undefined,
+    LOCAL_STORAGE_PUBLIC_URL: process.env.LOCAL_STORAGE_PUBLIC_URL,
+    S3_ENDPOINT: process.env.S3_ENDPOINT,
+    S3_REGION: process.env.S3_REGION,
+    S3_ACCESS_KEY_ID: process.env.S3_ACCESS_KEY_ID,
+    S3_SECRET_ACCESS_KEY: process.env.S3_SECRET_ACCESS_KEY,
+    S3_BUCKET: process.env.S3_BUCKET,
+    S3_FORCE_PATH_STYLE: process.env.S3_FORCE_PATH_STYLE,
+    S3_PUBLIC_BASE_URL: process.env.S3_PUBLIC_BASE_URL,
+  });
+
+  const worker = new Worker<MaxConversionJobData>(
+    QUEUE_NAMES.MAX_CONVERSION,
+    async (job: Job<MaxConversionJobData>) => {
+      if (job.name !== JOB_NAMES.CONVERT_MAX) {
+        // Unknown job in this queue — ignore rather than crash.
+        return { skipped: true, reason: `unknown job name: ${job.name}` };
+      }
+      if (mode === 'mock') {
+        return convertMockJob({ job, prisma, storage, env: process.env });
+      }
+      return convertWindowsLocalJob({ job, prisma, storage, env: process.env });
+    },
+    {
+      connection: {
+        host: process.env.REDIS_HOST ?? 'localhost',
+        port: Number(process.env.REDIS_PORT ?? 6379),
+        password: process.env.REDIS_PASSWORD || undefined,
+      },
+      concurrency: Number(process.env.MAX_CONVERTER_CONCURRENCY ?? 1),
+    },
+  );
+
+  worker.on('completed', (job) => {
+    // eslint-disable-next-line no-console
+    console.log(`[max-converter] job ${job.id} completed`);
+  });
+  worker.on('failed', (job, err) => {
+    // eslint-disable-next-line no-console
+    console.error(`[max-converter] job ${job?.id} failed:`, err.message);
+  });
+
+  // eslint-disable-next-line no-console
+  console.log(`[max-converter] started in mode="${mode}", waiting for jobs...`);
+
+  const shutdown = async () => {
+    // eslint-disable-next-line no-console
+    console.log('[max-converter] shutting down...');
+    await worker.close();
+    await prisma.$disconnect();
+    process.exit(0);
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+}
+
+void main();

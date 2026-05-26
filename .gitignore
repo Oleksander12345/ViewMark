@@ -1,0 +1,24 @@
+node_modules
+.next
+.turbo
+dist
+build
+out
+coverage
+.DS_Store
+
+.env
+.env.*.local
+.env.local
+!.env.example
+
+*.log
+*.tsbuildinfo
+
+# Local storage for the local storage adapter
+.storage/
+storage-data/
+
+# Prisma
+packages/db/prisma/*.db
+packages/db/prisma/*.db-journal

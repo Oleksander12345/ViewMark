@@ -1,0 +1,74 @@
+// Single source of truth for cross-app enums. Mirrors the Prisma enums so a
+// rename here is enforced by typescript across api, worker and web.
+
+export const MODEL_SOURCE_FORMATS = ['GLB', 'GLTF', 'MAX', 'FBX', 'OBJ'] as const;
+export type ModelSourceFormat = (typeof MODEL_SOURCE_FORMATS)[number];
+
+// Formats we currently accept at upload time. .fbx/.obj are accepted by Zod
+// but FilesService returns a "coming soon" error.
+export const SUPPORTED_UPLOAD_FORMATS: readonly ModelSourceFormat[] = [
+  'GLB',
+  'GLTF',
+  'MAX',
+];
+
+/**
+ * Pipeline status seen by both the API and the dashboard.
+ *
+ *  UPLOADING  — bytes are landing into storage (rare, transient)
+ *  QUEUED     — pending in a BullMQ queue (model-processing or max-conversion)
+ *  CONVERTING — max-converter-worker is actively converting .max → .glb
+ *  OPTIMIZING — model-processing worker is running gltf optimizations
+ *  READY      — processed asset is available, viewer can load it
+ *  FAILED     — processing failed; errorMessage is set
+ */
+export const MODEL_VERSION_STATUSES = [
+  'UPLOADING',
+  'QUEUED',
+  'CONVERTING',
+  'OPTIMIZING',
+  'READY',
+  'FAILED',
+] as const;
+export type ModelVersionStatus = (typeof MODEL_VERSION_STATUSES)[number];
+
+export const IN_PROGRESS_STATUSES: readonly ModelVersionStatus[] = [
+  'UPLOADING',
+  'QUEUED',
+  'CONVERTING',
+  'OPTIMIZING',
+];
+
+export const PROCESSING_JOB_TYPES = ['MODEL_PROCESSING', 'MAX_CONVERSION'] as const;
+export type ProcessingJobType = (typeof PROCESSING_JOB_TYPES)[number];
+
+export const PROCESSING_JOB_STATUSES = ['QUEUED', 'RUNNING', 'COMPLETED', 'FAILED'] as const;
+export type ProcessingJobStatus = (typeof PROCESSING_JOB_STATUSES)[number];
+
+/**
+ * Tracks who produced the processed asset. Useful for UI hints
+ * (dashboard shows a "mock conversion" notice when MOCK).
+ */
+export const CONVERSION_PROVIDERS = [
+  'NATIVE_GLB_PASSTHROUGH',
+  'MOCK',
+  'MAXSCRIPT_3DSMAXBATCH',
+  'MAXSCRIPT_3DSMAX',
+] as const;
+export type ConversionProvider = (typeof CONVERSION_PROVIDERS)[number];
+
+/** Operating mode of the max-converter-worker. */
+export const CONVERSION_MODES = ['mock', 'windows-local'] as const;
+export type ConversionMode = (typeof CONVERSION_MODES)[number];
+
+/** Queue names — shared by api and workers. */
+export const QUEUE_NAMES = {
+  MODEL_PROCESSING: 'model-processing',
+  MAX_CONVERSION: 'max-conversion',
+} as const;
+
+/** BullMQ job names — keep stable, workers match on these. */
+export const JOB_NAMES = {
+  PROCESS_MODEL: 'process-model',
+  CONVERT_MAX: 'convert-max',
+} as const;

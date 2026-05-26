@@ -1,0 +1,13 @@
+Replace this placeholder with a real sample.glb to use in mock mode.
+
+The sample GLB is copied as-is into storage and used as the "converted"
+output for any .max uploaded in development. Any small, valid .glb works
+(< 5MB recommended for snappy dev).
+
+Suggested sources:
+- https://github.com/KhronosGroup/glTF-Sample-Models  (e.g. Box, Duck)
+- Export a basic cube from Blender as .glb
+- Use a small interior scene you have lying around
+
+Rename the file to sample-converted.glb and the converter will pick it up
+automatically via the MAX_CONVERTER_MOCK_GLB_PATH env var.

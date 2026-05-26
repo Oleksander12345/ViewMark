@@ -1,0 +1,10 @@
+{
+  "name": "@viewmark/max-scripts",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MAXScript files driven by apps/max-converter-worker on Windows.",
+  "files": [
+    "export-to-glb.ms",
+    "export-to-fbx.ms"
+  ]
+}
