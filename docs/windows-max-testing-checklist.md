@@ -164,6 +164,11 @@ MAX_CONVERTER_KEEP_FAILED_TEMP=true
 MAX_CONVERTER_CONCURRENCY=1
 ```
 
+The env file can use normal Windows paths. The worker converts temp
+`input`/`output` paths to `C:/...` only when passing them through
+`-mxsString` to `3dsmaxbatch.exe`, because MAXScript can treat backslash
+escapes such as `\t` as control characters.
+
 > **Do not use the local-fs storage adapter cross-machine.** The Windows
 > worker would write `processed.glb` to its own disk; the MacOS API would
 > have nothing to serve. The MacOS API + worker must also be in s3 mode
@@ -303,6 +308,8 @@ use to triage materials, plugins, and Max-version coverage.
 | Doctor `windows.script` FAIL | `export-to-glb.ms` not copied to the path the env var points at. |
 | Doctor `database` FAIL | Firewall on the MacOS host, or `DATABASE_URL` wrong. Use a redacted hostInfo from the doctor output to compare. |
 | Doctor `redis` FAIL | Same as DB — usually firewall. |
+| `ViewMark export: missing input/output arguments` | The MAXScript is stale or does not read `maxOps.mxsCmdLineArgs[#input]` / `[#output]`. Copy the current `packages/max-scripts/export-to-glb.ms` to `C:\viewmark\scripts\export-to-glb.ms`. |
+| Batch path looks like `C:\viewmark    mp` or `C:\viewmark    est-assets` | Raw backslashes leaked into `-mxsString`; pass batch CLI `input`/`output` paths as `C:/...`. |
 | `MAXScript finished but no .glb was produced` | Open the .max in 3ds Max manually. Look at the bottom-of-screen log for missing plugins, V-Ray/Corona issues, or unsupported features. |
 | `3ds Max exceeded NNNms timeout` | Scene is too heavy or Max is showing a modal dialog. Increase `MAX_CONVERTER_TIMEOUT_MS` and check `stderr.log` in the kept temp dir. |
 | Job stuck in `queued for conversion` forever | The Windows worker isn't running or can't reach Redis. Doctor will tell you which. |

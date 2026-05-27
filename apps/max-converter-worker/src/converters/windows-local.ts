@@ -169,7 +169,13 @@ export async function convertWindowsLocalJob({
     const useBatch = Boolean(cfg.batchExe);
     const exe = useBatch ? cfg.batchExe! : cfg.maxExe!;
     const args = useBatch
-      ? [cfg.scriptPath, '-mxsString', `input:${inputPath}`, '-mxsString', `output:${outputPath}`]
+      ? [
+          cfg.scriptPath,
+          '-mxsString',
+          `input:${toMaxCliPath(inputPath)}`,
+          '-mxsString',
+          `output:${toMaxCliPath(outputPath)}`,
+        ]
       : ['-U', 'MAXScript', cfg.scriptPath, '-q', '-silent', '-mip'];
     provider = useBatch ? 'MAXSCRIPT_3DSMAXBATCH' : 'MAXSCRIPT_3DSMAX';
     // Stored for debugging only — never include env var values that might
@@ -288,6 +294,10 @@ export async function convertWindowsLocalJob({
       await rm(tempDir, { recursive: true, force: true }).catch(() => {});
     }
   }
+}
+
+function toMaxCliPath(path: string): string {
+  return path.replace(/\\/g, '/');
 }
 
 function runWithTimeout(

@@ -21,12 +21,15 @@ The converter spawns 3ds Max roughly like this:
 
 ```
 3dsmaxbatch.exe path\to\export-to-glb.ms ^
-  -mxsString "input:C:\viewmark\tmp\<job>\in.max" ^
-  -mxsString "output:C:\viewmark\tmp\<job>\out.glb"
+  -mxsString "input:C:/viewmark/tmp/<job>/in.max" ^
+  -mxsString "output:C:/viewmark/tmp/<job>/out.glb"
 ```
 
-The script reads `input` / `output` from `mxsString` arguments and writes
-to those paths. Stdout/stderr is captured by the worker.
+Use forward slashes in `-mxsString` path values. MAXScript treats backslash
+escapes such as `\t` as control characters, so `C:\viewmark\tmp` can be
+parsed as a broken path. The script reads `input` / `output` from
+`maxOps.mxsCmdLineArgs[#input]` and `maxOps.mxsCmdLineArgs[#output]`.
+Stdout/stderr is captured by the worker.
 
 ## What still needs work
 

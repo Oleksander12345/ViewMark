@@ -13,6 +13,11 @@ The main developer machine is MacOS, so the pipeline runs in **mock mode**
 locally and will be flipped to **windows-local mode** on a Windows host once
 one is available.
 
+The first real Windows POC has been validated on a local Windows stack with
+Autodesk 3ds Max 2027.1: `doctor` passed, standalone `.max` -> `.glb`
+export passed, the `MAX_CONVERSION` job completed, `ModelVersion` became
+`READY`, and the viewer opened without browser console errors.
+
 We do not use Autodesk Platform Services (APS) yet. Going through APS would
 solve the OS problem at the cost of a per-conversion fee and an additional
 external dependency. We may revisit that after the self-hosted flow is
@@ -111,6 +116,11 @@ MAX_CONVERTER_KEEP_FAILED_TEMP=true
 The worker refuses to start a windows-local job on a non-win32 platform —
 the job is marked FAILED with a clear message instead of crashing the
 worker.
+
+When invoking `3dsmaxbatch.exe`, the worker passes `input` and `output`
+paths with forward slashes (`C:/...`). Do not pass raw Windows backslashes
+inside `-mxsString`; MAXScript can interpret escape sequences such as `\t`
+and corrupt paths like `C:\viewmark\tmp`.
 
 ## How to run on MacOS in mock mode
 
@@ -233,8 +243,8 @@ because both connect to the same `max-conversion` Redis queue.
 
 ## What's next
 
-1. Verify the windows-local mode end-to-end on a real Windows machine
-   with 3ds Max 2024+.
+1. Continue the Windows test ladder beyond the cube POC: simple room,
+   textured room, furniture scene, then renderer-specific scenes.
 2. Wire the FBX fallback so older 3ds Max installs are usable.
 3. Surface conversion warnings in the dashboard:
    `report.json` is already persisted to `ModelVersion.metadata`.

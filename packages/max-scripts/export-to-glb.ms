@@ -12,12 +12,27 @@
 --
 
 (
-    -- Resolve script arguments. 3dsmaxbatch.exe injects -mxsString pairs
-    -- into the global scope as `inputArg`, `outputArg`, etc., but the
-    -- convention used in modern Max is to read them through the cli
-    -- helper. We accept both.
-    local inputPath = (try (input) catch (undefined))
-    local outputPath = (try (output) catch (undefined))
+    -- Resolve script arguments. 3dsmaxbatch.exe stores -mxsString pairs in
+    -- maxOps.mxsCmdLineArgs as a name-keyed dictionary.
+    fn readCliArg argName =
+    (
+        local value = undefined
+        try (value = maxOps.mxsCmdLineArgs[argName]) catch ()
+        if value != undefined then (value as string) else undefined
+    )
+
+    local inputPath = readCliArg #input
+    local outputPath = readCliArg #output
+
+    if inputPath == undefined do (
+        try (inputPath = input as string) catch ()
+    )
+    if outputPath == undefined do (
+        try (
+            local outputCandidate = output as string
+            if outputCandidate != "output" do outputPath = outputCandidate
+        ) catch ()
+    )
 
     if inputPath == undefined or outputPath == undefined then (
         format "ViewMark export: missing input/output arguments\n"
