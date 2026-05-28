@@ -1,3 +1,5 @@
+import { detectFloor } from './floor';
+import { aabbVolume, intersectAabb, nameMatchesAny } from './spatial';
 import type { AnalysisContext, RuleIssueCandidate, SceneAnalysisResult } from './types';
 
 /**
@@ -49,6 +51,97 @@ export const RULE_THRESHOLDS = {
     minCount: 20,
     /** Tiny meshes must also be this share of the scene to flag. */
     minShare: 0.25,
+  },
+  // -----------------------------------------------------------------------
+  // Spatial rules (require perMesh bounds).
+  // -----------------------------------------------------------------------
+  belowFloor: {
+    /** Below the detected floor by more than this counts as "below". */
+    tolerance: 0.05,
+  },
+  floating: {
+    /** Trigger when mesh.min.y - floorY > this. */
+    minHeight: 0.5,
+    /** Escalate furniture-named objects to WARNING above this height. */
+    warningHeight: 1.0,
+    /** Generic non-named objects must be at least this big. */
+    diagonalMin: 0.2,
+    /** Generic non-named objects must be at most this big. */
+    diagonalMax: 5,
+    /**
+     * Substrings (lower-cased) that mark an object as "should sit on the
+     * floor". Used to expand coverage beyond the medium-size heuristic
+     * and to escalate INFO → WARNING when the height looks egregious.
+     */
+    furnitureKeywords: [
+      'chair',
+      'armchair',
+      'table',
+      'desk',
+      'sofa',
+      'couch',
+      'bed',
+      'cabinet',
+      'stool',
+      'shelf',
+      'wardrobe',
+      'dresser',
+      'nightstand',
+      'bookcase',
+      'bench',
+    ],
+    /**
+     * Substrings (lower-cased) that suppress the rule completely — these
+     * are *expected* to be above the floor.
+     */
+    excludeKeywords: [
+      'ceiling',
+      'light',
+      'lamp',
+      'pendant',
+      'chandelier',
+      'curtain',
+      'drape',
+      'window',
+      'wall',
+      'door',
+      'handle',
+      'decor',
+      'painting',
+      'picture',
+      'mirror',
+      'plant',
+      'vase',
+      'shelf-wall',
+      'sconce',
+      'sky',
+    ],
+  },
+  intersection: {
+    /** Skip pairs whose overlap's largest dimension is smaller than this. */
+    minOverlapMeters: 0.05,
+    /** Hard cap on emitted issues — avoid flooding the dashboard. */
+    maxIssues: 50,
+    /**
+     * If more meshes qualify than this, keep the top-N by volume. Keeps
+     * the O(N²) inner loop bounded.
+     */
+    maxMeshes: 2_000,
+    /** Below this diagonal a mesh is considered too small to participate. */
+    diagonalMin: 0.1,
+    /**
+     * Room-envelope names that must never participate — walls, floors,
+     * ceilings always "intersect" everything inside the room.
+     */
+    excludeKeywords: [
+      'wall',
+      'floor',
+      'ceiling',
+      'room',
+      'baseboard',
+      'molding',
+      'envelope',
+    ],
   },
 } as const;
 
@@ -274,6 +367,183 @@ export function runRules(
     });
   }
 
+  // 11-13. Spatial rules. All three share a single floor-detection pass.
+  out.push(...runSpatialRules(analysis));
+
+  return out;
+}
+
+/**
+ * Spatial-relation rules driven by `perMesh.bounds`.
+ *
+ *  - `scene.geometry.below-floor` — mesh extends below the detected floor.
+ *  - `scene.geometry.floating-object` — mesh sits well above the floor
+ *    when it probably should not.
+ *  - `scene.geometry.intersections` — two bounding boxes overlap by more
+ *    than the threshold (coarse — full BVH later).
+ *
+ * Floor detection runs once and is shared across all three rules.
+ */
+function runSpatialRules(analysis: SceneAnalysisResult): RuleIssueCandidate[] {
+  const out: RuleIssueCandidate[] = [];
+  const bounded = analysis.perMesh.filter(
+    (m): m is typeof m & { bounds: NonNullable<typeof m.bounds> } => Boolean(m.bounds),
+  );
+  if (bounded.length === 0) return out;
+
+  const floor = detectFloor(analysis);
+  out.push(...runBelowFloorRule(bounded, floor));
+  out.push(...runFloatingObjectRule(bounded, floor));
+  out.push(...runIntersectionsRule(bounded, floor));
+  return out;
+}
+
+type BoundedEntry = {
+  name: string;
+  vertexCount?: number;
+  triangleCount?: number;
+  materialName?: string;
+  bounds: NonNullable<SceneAnalysisResult['perMesh'][number]['bounds']>;
+};
+
+function runBelowFloorRule(
+  bounded: BoundedEntry[],
+  floor: ReturnType<typeof detectFloor>,
+): RuleIssueCandidate[] {
+  const out: RuleIssueCandidate[] = [];
+  const cfg = RULE_THRESHOLDS.belowFloor;
+  const seen = new Set<string>();
+
+  for (const m of bounded) {
+    if (m.name === floor.floorMeshName) continue;
+    if (seen.has(m.name)) continue;
+    const delta = floor.floorY - m.bounds.min.y;
+    if (delta <= cfg.tolerance) continue;
+    seen.add(m.name);
+    out.push({
+      type: 'scene.geometry.below-floor',
+      severity: 'WARNING',
+      title: 'Object below floor',
+      description: `"${m.name}" extends ${delta.toFixed(3)} m below the detected floor level (y = ${floor.floorY.toFixed(3)}). Likely a unit-scale error or a stray import.`,
+      meshName: m.name,
+      position: { ...m.bounds.center },
+      metadata: {
+        floorY: floor.floorY,
+        minY: m.bounds.min.y,
+        delta,
+        floorDetectionConfidence: floor.confidence,
+        floorMeshName: floor.floorMeshName ?? null,
+      },
+    });
+  }
+  return out;
+}
+
+function runFloatingObjectRule(
+  bounded: BoundedEntry[],
+  floor: ReturnType<typeof detectFloor>,
+): RuleIssueCandidate[] {
+  const out: RuleIssueCandidate[] = [];
+  const cfg = RULE_THRESHOLDS.floating;
+  const seen = new Set<string>();
+
+  for (const m of bounded) {
+    if (m.name === floor.floorMeshName) continue;
+    if (seen.has(m.name)) continue;
+    if (nameMatchesAny(m.name, cfg.excludeKeywords)) continue;
+
+    const heightAboveFloor = m.bounds.min.y - floor.floorY;
+    if (heightAboveFloor < cfg.minHeight) continue;
+
+    const isFurniture = nameMatchesAny(m.name, cfg.furnitureKeywords);
+    const isMediumSize =
+      m.bounds.diagonal >= cfg.diagonalMin && m.bounds.diagonal <= cfg.diagonalMax;
+    // Furniture-named objects always trigger (overrides size). Generic
+    // objects must be medium-sized to avoid flagging tiny dust or huge
+    // wall envelopes that slipped past the name filter.
+    if (!isFurniture && !isMediumSize) continue;
+
+    const severity =
+      isFurniture && heightAboveFloor > cfg.warningHeight ? 'WARNING' : 'INFO';
+    out.push({
+      type: 'scene.geometry.floating-object',
+      severity,
+      title: 'Object may be floating',
+      description: `"${m.name}" sits ${heightAboveFloor.toFixed(2)} m above the detected floor — verify whether it should be anchored to the ground.`,
+      meshName: m.name,
+      position: { ...m.bounds.center },
+      metadata: {
+        floorY: floor.floorY,
+        minY: m.bounds.min.y,
+        heightAboveFloor,
+        floorDetectionConfidence: floor.confidence,
+      },
+    });
+    seen.add(m.name);
+  }
+  return out;
+}
+
+function runIntersectionsRule(
+  bounded: BoundedEntry[],
+  floor: ReturnType<typeof detectFloor>,
+): RuleIssueCandidate[] {
+  const out: RuleIssueCandidate[] = [];
+  const cfg = RULE_THRESHOLDS.intersection;
+
+  let candidates = bounded.filter((m) => {
+    if (m.name === floor.floorMeshName) return false;
+    if (m.bounds.diagonal < cfg.diagonalMin) return false;
+    if (nameMatchesAny(m.name, cfg.excludeKeywords)) return false;
+    return true;
+  });
+
+  if (candidates.length > cfg.maxMeshes) {
+    // Keep the largest meshes — they're the ones designers most often
+    // mis-place, and they're also the ones whose overlaps matter visually.
+    candidates = candidates
+      .slice()
+      .sort((a, b) => aabbVolume(b.bounds) - aabbVolume(a.bounds))
+      .slice(0, cfg.maxMeshes);
+  }
+
+  // Dedupe by name pair (handles instanced meshes with the same name).
+  const seenPair = new Set<string>();
+  outer: for (let i = 0; i < candidates.length; i++) {
+    for (let j = i + 1; j < candidates.length; j++) {
+      if (out.length >= cfg.maxIssues) break outer;
+      const a = candidates[i]!;
+      const b = candidates[j]!;
+      if (a.name === b.name) continue;
+
+      const overlap = intersectAabb(a.bounds, b.bounds);
+      if (!overlap) continue;
+      const maxDim = Math.max(overlap.size.x, overlap.size.y, overlap.size.z);
+      if (maxDim < cfg.minOverlapMeters) continue;
+
+      // Stable order by name so "A-B" and "B-A" never produce two issues.
+      const [first, second] = a.name <= b.name ? [a, b] : [b, a];
+      const key = `${first.name}|${second.name}`;
+      if (seenPair.has(key)) continue;
+      seenPair.add(key);
+
+      out.push({
+        type: 'scene.geometry.intersections',
+        severity: 'WARNING',
+        title: 'Possible object intersection',
+        description: `"${first.name}" and "${second.name}" share an overlapping bounding box (${overlap.size.x.toFixed(2)} × ${overlap.size.y.toFixed(2)} × ${overlap.size.z.toFixed(2)} m). Often a placement mistake.`,
+        meshName: first.name,
+        position: { ...overlap.center },
+        metadata: {
+          meshA: first.name,
+          meshB: second.name,
+          overlapSize: overlap.size,
+          overlapVolume: overlap.volume,
+          threshold: cfg.minOverlapMeters,
+        },
+      });
+    }
+  }
   return out;
 }
 

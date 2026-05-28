@@ -70,13 +70,46 @@ there and update this table at the same time.
 | `scene.geometry.scale-anomaly` | WARNING | bounded meshes ≥ 5, one mesh's bounding-box diagonal is **≥ 20×** the median and itself **> 10 m**. |
 | `scene.geometry.scale-anomaly` | CRITICAL | bounded meshes ≥ 5, one mesh's bounding-box diagonal is **≥ 50×** the median (size guard not applied — at 50× we trust it's a real outlier). |
 
+### Spatial (uses detected floor + per-mesh AABB overlap)
+
+| Rule | Severity | Trigger |
+| --- | --- | --- |
+| `scene.geometry.below-floor` | WARNING | mesh `bounds.min.y` is **> 0.05 m** below the detected floor and the mesh isn't itself the detected floor. |
+| `scene.geometry.floating-object` | INFO | mesh sits **> 0.5 m** above the floor *and* either has a furniture-like name, or has diagonal in `[0.2, 5]` m (generic medium-size guard). |
+| `scene.geometry.floating-object` | WARNING | furniture-named mesh sits **> 1 m** above the floor. |
+| `scene.geometry.intersections` | WARNING | two bounded meshes share an AABB overlap whose largest axis dimension is **> 0.05 m**. Detected floor and `wall/floor/ceiling/room/baseboard/molding/envelope` names are excluded from candidates. Issues capped at **50 per model version**; participating meshes capped at top **2,000** by volume. |
+
 Dedup behavior:
 
-- `mesh-tri-count-heavy` dedupes by `name`, so an instanced chair
+- `mesh-tri-count-heavy`, `scale-anomaly`, `below-floor`, and
+  `floating-object` all dedupe by `meshName`, so an instanced chair
   appearing 50× emits one issue, not 50.
-- `scale-anomaly` also dedupes by `name`.
-- Both use the mesh's world-space bounding-box `center` as `position`,
-  so the viewer pin lands on (or near) the offending object.
+- `intersections` dedupes by **alphabetical pair key** (`A-B` and `B-A`
+  produce a single issue with `meshA <= meshB`). It also skips pairs
+  where both entries share the same name (instanced meshes can't
+  meaningfully intersect themselves for the dashboard).
+- All four spatial-aware rules use the mesh's world-space bounding-box
+  `center` (intersections: the *overlap* center) as `position`, so the
+  viewer pin lands on (or near) the offending object.
+
+### Floor detection heuristic
+
+`scene.geometry.below-floor`, `floating-object`, and `intersections`
+all share a single floor-detection pass run once per analysis:
+
+1. Filter `perMesh` for entries with:
+   - `bounds.size.y ≤ 0.2 m` (flat),
+   - `bounds.size.x * bounds.size.z ≥ 4 m²` (large XZ footprint),
+   - `bounds.min.y - sceneMinY ≤ 0.5 m` (near scene bottom).
+2. Pick the lowest, then the largest XZ-area tie-breaker.
+3. If the chosen mesh's `name` contains `floor` / `ground` / `base` →
+   `confidence = 'high'`; otherwise `confidence = 'medium'`.
+4. No flat candidate → fall back to `scene.bounds.min.y` with
+   `confidence = 'low'` and `source = 'scene-min-y'`.
+
+The `confidence` and `floorMeshName` ride into each spatial issue's
+`metadata`, so the dashboard can show *which* mesh ViewMark thought was
+the floor when a result looks wrong.
 
 Severity scale:
 
@@ -109,6 +142,23 @@ Severity scale:
 - Missing-texture **paths** are kept in `issue.metadata.paths`
   (dashboard-only). The `description` only mentions the count, so the
   public viewer payload never leaks file paths from the converter host.
+- **Spatial false positives.** The three spatial rules are intentionally
+  coarse — they read AABBs only, not actual geometry. Expect:
+  - **below-floor** to fire on rugs that are exactly co-planar with the
+    floor (tolerance is 5 cm, but extreme cases can slip through);
+    fixable by raising `RULE_THRESHOLDS.belowFloor.tolerance`.
+  - **floating-object** to occasionally flag wall-mounted shelves /
+    pictures named something generic. Adding the offending name
+    substring to `RULE_THRESHOLDS.floating.excludeKeywords` resolves it.
+  - **intersections** to flag objects that *visibly* overlap but
+    don't actually intersect at mesh level (e.g. a chair's bounding box
+    overlaps a table because of its tilted back). Mesh-level
+    intersection testing is out of scope today.
+- **Floor mis-detection.** When `confidence == 'low'`, the floor is just
+  the scene's `min.y` — spatial rules will fire correctly for clearly
+  underground objects but anything within a meter of the bottom is
+  effectively un-checked. The `floorDetectionConfidence` field on each
+  spatial issue makes this visible in the dashboard.
 
 ## Planned rules
 
@@ -118,9 +168,15 @@ is mostly about deciding the analyzer signal and threshold.
 | Rule | Producer signal | Status |
 | --- | --- | --- |
 | `scene.materials.renderer-specific` | Analyzer flag for material extensions glTF doesn't natively understand (V-Ray, Corona, Arnold) | Planned. Needs a glTF extension parser. |
-| `scene.geometry.floating-object` | Per-mesh bounding box vs. floor plane (lowest Y) | Planned. Per-mesh data is in place; needs floor detection. |
-| `scene.geometry.below-floor` | Per-mesh AABB y_min < 0 (or below detected floor) | Planned. Per-mesh data is in place. |
-| `scene.geometry.intersections` | Mesh-mesh AABB overlap (coarse). Full BVH later. | Planned. Coarse first pass would be cheap on top of `perMesh`. |
+
+Future spatial extensions:
+
+- **Mesh-level intersection** — replace AABB-only overlap with a
+  triangle-vs-triangle test (or a coarse BVH pass) for high-confidence
+  intersection issues.
+- **Floor detection: multi-floor / split-level** — today we assume a
+  single floor plane. A real two-storey scene needs cluster detection on
+  the flat candidates.
 
 When a rule lands, add it to this file and to `SCENE_ISSUE_TYPES` in
 `packages/shared/src/scene-issues.ts`.
@@ -137,5 +193,14 @@ Unit tests live in `packages/scene-analyzer/test/`:
 - `perMesh.test.ts` — builds tiny glTF documents in-memory with
   `@gltf-transform/core` and asserts perMesh counts + bounds + materials
   + determinism on identical inputs.
+- `persistable.test.ts` — versioned snapshot shape + perMesh truncation
+  + performance verdict thresholds.
+- `analysis-store.test.ts` — safe-merge persistence + error-path
+  contract (failure never clobbers a previously valid snapshot).
+- `floor.test.ts` — floor detection across the four branches (high /
+  medium / low / fallback) plus tie-breaks.
+- `spatial-rules.test.ts` — below-floor / floating / intersections
+  covering severities, dedup (A-B vs B-A), tolerances, the per-version
+  cap on intersection issues, and name-based exclusions.
 
 Run with `pnpm --filter @viewmark/scene-analyzer run test`.

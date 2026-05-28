@@ -189,3 +189,42 @@ contract.
   `analysis-store.test.ts` (merge preserves keys, success clears prior
   error, failure does NOT overwrite a valid snapshot, error message is
   truncated for safety).
+
+## Level 4 increment ✅ — spatial-relation rules
+
+The first geometry-aware rules light up after the per-mesh snapshot
+already produced by previous increments:
+
+- **Floor detection** — `detectFloor(analysis)` picks a low + flat +
+  large mesh as the floor candidate, returns `{ floorY, confidence,
+  source, floorMeshName }`. Falls back to scene `min.y` with
+  `confidence: 'low'` when no flat candidate exists. Confidence rises
+  to `high` when the chosen mesh's name contains `floor` / `ground` /
+  `base`.
+- **`scene.geometry.below-floor`** — flags any bounded mesh whose
+  `min.y` is more than 5 cm below the detected floor (excludes the
+  floor itself). Position is `bounds.center`; metadata carries the
+  floor it was compared against and the floor-detection confidence.
+- **`scene.geometry.floating-object`** — flags meshes sitting
+  more than 50 cm above the detected floor. Furniture-named objects
+  always trigger; generic objects must also be medium-sized
+  (`0.2 m ≤ diagonal ≤ 5 m`). Severity escalates from INFO → WARNING
+  when a furniture-named object is more than 1 m above the floor.
+  Excludes wall/ceiling/light/curtain-style names completely.
+- **`scene.geometry.intersections`** — coarse AABB-overlap between
+  bounded meshes. Excludes the detected floor and room-envelope names
+  (wall/floor/ceiling/room/baseboard/molding/envelope). Dedupes
+  alphabetically by name pair (`A-B == B-A`). Capped at 50 issues per
+  model version; the inner loop is bounded by sampling top-2,000
+  meshes by AABB volume when more qualify.
+- All three rules share a single floor-detection pass; thresholds live
+  in `RULE_THRESHOLDS.{ belowFloor, floating, intersection }` and the
+  name keyword lists.
+- **No UI changes were necessary** — the existing dashboard renders
+  `meshName`, position-anchored issues, and metadata generically, and
+  the viewer already projects per-issue pins for positioned issues.
+- Tests: scene-analyzer up to **55** (was 33) — adds `floor.test.ts`
+  (5 floor-detection tests) and `spatial-rules.test.ts` (13 spatial
+  rule tests).
+- Docs: full table + heuristic explanation + limitations in
+  [`scene-issue-rules.md`](scene-issue-rules.md).
