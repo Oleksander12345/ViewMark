@@ -1,5 +1,6 @@
 import 'dotenv/config';
 
+import { createAiSummaryProvider, runAiSummary } from '@viewmark/ai-summary';
 import { prisma } from '@viewmark/db';
 import { runSceneAnalysis } from '@viewmark/scene-analyzer';
 import { JOB_NAMES, QUEUE_NAMES, type ConversionMode } from '@viewmark/shared';
@@ -22,6 +23,21 @@ function resolveMode(): ConversionMode {
 
 async function main(): Promise<void> {
   const mode = resolveMode();
+  // Provider built once at startup. Falls back to noop when no key /
+  // AI_SUMMARY_DISABLED=true so we never crash a converter on an env mismatch.
+  const aiSummary = createAiSummaryProvider(process.env);
+  // eslint-disable-next-line no-console
+  console.log(
+    JSON.stringify({
+      ts: new Date().toISOString(),
+      tag: 'max-converter',
+      event: 'ai-summary.provider',
+      enabled: aiSummary.enabled,
+      model: aiSummary.model,
+      ...(aiSummary.disabledReason ? { disabledReason: aiSummary.disabledReason } : {}),
+    }),
+  );
+  const conversionProviderTag = mode === 'mock' ? 'MAX_MOCK' : 'MAX_WINDOWS_LOCAL';
   const storage = createStorageFromEnv({
     STORAGE_PROVIDER: process.env.STORAGE_PROVIDER,
     LOCAL_STORAGE_DIR: process.env.LOCAL_STORAGE_DIR
@@ -53,7 +69,7 @@ async function main(): Promise<void> {
       // and windows-local produce a .glb at processedKey, so the analyzer
       // doesn't need to care which path produced it.
       if (result.status === 'READY') {
-        await runSceneAnalysis({
+        const sceneResult = await runSceneAnalysis({
           prisma,
           storage,
           modelVersionId: job.data.modelVersionId,
@@ -71,6 +87,33 @@ async function main(): Promise<void> {
             );
           },
         });
+
+        if (sceneResult.ok) {
+          await runAiSummary({
+            prisma,
+            provider: aiSummary,
+            modelVersionId: job.data.modelVersionId,
+            sourceFormat: 'MAX',
+            conversionProvider: conversionProviderTag,
+            conversionErrorMessage: null,
+            analysis: sceneResult.persistable,
+            issues: sceneResult.issues,
+            missingTextureSamples: sceneResult.missingTextures ?? [],
+            missingTextureCount: sceneResult.missingTextures?.length ?? null,
+            onEvent: (event) => {
+              // eslint-disable-next-line no-console
+              console.log(
+                JSON.stringify({
+                  ts: new Date().toISOString(),
+                  tag: 'max-converter',
+                  event: `ai-summary.${event.kind}`,
+                  modelVersionId: job.data.modelVersionId,
+                  ...event,
+                }),
+              );
+            },
+          });
+        }
       }
 
       return result;

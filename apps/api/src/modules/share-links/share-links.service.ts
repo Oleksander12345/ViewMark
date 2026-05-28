@@ -108,8 +108,16 @@ export class ShareLinksService {
     // Only OPEN issues are exposed to the public viewer. Status/source are
     // intentionally omitted from the trimmed shape — the viewer doesn't
     // need them, and excluding them keeps the payload small.
+    //
+    // `ai.summary` is excluded entirely: it carries a client-friendly
+    // restatement plus designer-facing recommendations that should not
+    // leak through a share link until the designer has reviewed it.
     const issuesRaw = await this.prisma.sceneIssue.findMany({
-      where: { modelVersionId: modelVersion.id, status: 'OPEN' },
+      where: {
+        modelVersionId: modelVersion.id,
+        status: 'OPEN',
+        type: { not: 'ai.summary' },
+      },
       orderBy: [{ severity: 'desc' }, { createdAt: 'desc' }],
     });
     const issues = issuesRaw.map((row) => ({

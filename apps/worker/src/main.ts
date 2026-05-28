@@ -1,5 +1,6 @@
 import 'dotenv/config';
 
+import { createAiSummaryProvider } from '@viewmark/ai-summary';
 import { Worker, type Job } from 'bullmq';
 import { prisma } from '@viewmark/db';
 import { QUEUE_NAMES } from '@viewmark/shared';
@@ -26,10 +27,25 @@ async function main(): Promise<void> {
     S3_PUBLIC_BASE_URL: process.env.S3_PUBLIC_BASE_URL,
   });
 
+  // Provider is constructed once at startup. Noop when ANTHROPIC_API_KEY is
+  // missing or AI_SUMMARY_DISABLED=true — see ai-summary/anthropic-provider.ts.
+  const aiSummary = createAiSummaryProvider(process.env);
+  // eslint-disable-next-line no-console
+  console.log(
+    JSON.stringify({
+      ts: new Date().toISOString(),
+      tag: 'worker',
+      event: 'ai-summary.provider',
+      enabled: aiSummary.enabled,
+      model: aiSummary.model,
+      ...(aiSummary.disabledReason ? { disabledReason: aiSummary.disabledReason } : {}),
+    }),
+  );
+
   const worker = new Worker<ModelProcessingJobData>(
     MODEL_PROCESSING_QUEUE,
     async (job: Job<ModelProcessingJobData>) => {
-      return processModelJob({ job, prisma, storage });
+      return processModelJob({ job, prisma, storage, aiSummary });
     },
     {
       connection: {

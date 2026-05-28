@@ -81,19 +81,35 @@ Thresholds, severities, and planned rules live in
   ignore / reopen buttons. Conversion Report now shows critical /
   warning / info counts directly under the timing summary.
 
-## Level 5 — AI explanations
+## Level 5 — AI explanations ✅
 
-A single targeted LLM call per `ModelVersion` that ingests the typed
-scene metadata + the list of rule-based issues and emits an `ai.summary`
-SceneIssue plus higher-confidence interpretations (e.g. "this scene has
-8 duplicated copies of the same chair mesh — consider instancing").
+Single targeted Anthropic call per `ModelVersion` after rule-based
+analysis completes. Implemented in `packages/ai-summary`; full surface
+documented in `docs/ai-summary.md`.
 
-Out of scope for this task. When we add it:
-
-- `apps/worker` runs the call asynchronously so the viewer never waits.
-- Cache aggressively on Anthropic's prompt cache; the scene metadata
-  blob is stable per model version, which makes it an ideal cache key.
-- Token caps in env so a runaway scene can't bankrupt us.
+- Both workers (`apps/worker`, `apps/max-converter-worker`) build a
+  single provider at startup via `createAiSummaryProvider(process.env)`
+  and invoke `runAiSummary` after `runSceneAnalysis` returns
+  successfully. The AI step never blocks `READY`.
+- Disabled by default. Requires `ANTHROPIC_API_KEY` and the absence of
+  `AI_SUMMARY_DISABLED=true`; otherwise a `NoopAiSummaryProvider`
+  short-circuits the runner cleanly.
+- Stored as a single `SceneIssue` row with `source='AI'`,
+  `type='ai.summary'`, `severity='INFO'`. Dedup deletes only previous
+  AI summary rows for the same `ModelVersion` — RULE / MANUAL / other AI
+  issue types are untouched.
+- Failures are non-fatal: recorded as `ModelVersion.metadata.aiSummaryError`
+  with a truncated message, cleared on the next successful run.
+- Public viewer payload (`apps/api/share-links.service.ts`) explicitly
+  excludes `ai.summary` to keep designer-only context out of share links.
+- Prompt-caching the stable system prompt via Anthropic's `ephemeral`
+  cache_control so repeat calls within ~5 minutes reuse the prefix.
+- Path-leakage guardrails: metadata whitelist, missing-texture basenames
+  only (≤ 8), perMesh capped to top 30 by triangle count, host-path
+  redaction on conversion error messages.
+- Dashboard renders the summary with a violet **AI** badge and a
+  dedicated structured panel — priority chip, recommendations,
+  risk areas, client-friendly summary.
 
 ## Level 6 — Pre-compliance checks
 

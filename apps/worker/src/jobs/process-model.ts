@@ -1,3 +1,4 @@
+import { runAiSummary, type AiSummaryProvider } from '@viewmark/ai-summary';
 import type { PrismaClient } from '@viewmark/db';
 import { runSceneAnalysis } from '@viewmark/scene-analyzer';
 import type { StorageAdapter } from '@viewmark/storage';
@@ -12,6 +13,7 @@ export type ProcessModelJobDeps = {
   job: Job<ModelProcessingJobData>;
   prisma: PrismaClient;
   storage: StorageAdapter;
+  aiSummary: AiSummaryProvider;
 };
 
 export type ProcessModelResult =
@@ -36,6 +38,7 @@ export async function processModelJob({
   job,
   prisma,
   storage,
+  aiSummary,
 }: ProcessModelJobDeps): Promise<ProcessModelResult> {
   const { modelVersionId, processingJobId } = job.data;
 
@@ -150,7 +153,7 @@ export async function processModelJob({
 
     // Non-fatal: a failure here is logged and stored as a single INFO issue.
     // The model version stays READY either way.
-    await runSceneAnalysis({
+    const sceneResult = await runSceneAnalysis({
       prisma,
       storage,
       modelVersionId,
@@ -161,6 +164,34 @@ export async function processModelJob({
         console.log(JSON.stringify({ ts: new Date().toISOString(), tag: 'glb-worker', event: `scene-analysis.${event}`, ...payload }));
       },
     });
+
+    if (sceneResult.ok) {
+      // AI step is best-effort: never throws. Skipped cleanly when disabled.
+      await runAiSummary({
+        prisma,
+        provider: aiSummary,
+        modelVersionId,
+        sourceFormat: mv.sourceFormat,
+        conversionProvider: 'NATIVE_GLB_PASSTHROUGH',
+        conversionErrorMessage: null,
+        analysis: sceneResult.persistable,
+        issues: sceneResult.issues,
+        missingTextureSamples: sceneResult.missingTextures ?? [],
+        missingTextureCount: sceneResult.missingTextures?.length ?? null,
+        onEvent: (event) => {
+          // eslint-disable-next-line no-console
+          console.log(
+            JSON.stringify({
+              ts: new Date().toISOString(),
+              tag: 'glb-worker',
+              event: `ai-summary.${event.kind}`,
+              modelVersionId,
+              ...event,
+            }),
+          );
+        },
+      });
+    }
 
     return { status: 'READY', processedKey };
   } catch (err) {

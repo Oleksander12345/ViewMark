@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@viewmark/ai-summary": "workspace:*",
     "@viewmark/db": "workspace:*",
     "@viewmark/scene-analyzer": "workspace:*",
     "@viewmark/shared": "workspace:*",

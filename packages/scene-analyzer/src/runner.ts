@@ -4,7 +4,7 @@ import type { StorageAdapter } from '@viewmark/storage';
 import { analyzeBuffer } from './analyzer';
 import { persistSceneAnalysis, persistSceneAnalysisError } from './analysis-store';
 import { persistRuleIssues } from './persist';
-import { buildPersistableAnalysis } from './persistable';
+import { buildPersistableAnalysis, type PersistedSceneAnalysis } from './persistable';
 import { runRules } from './rules';
 import type { RuleIssueCandidate, SceneAnalysisResult } from './types';
 
@@ -26,6 +26,10 @@ export type RunSceneAnalysisResult =
   | {
       ok: true;
       analysis: SceneAnalysisResult;
+      /** Capped, dashboard-safe snapshot — what we wrote to ModelVersion.metadata. */
+      persistable: PersistedSceneAnalysis;
+      /** Side-channel missing-texture list as seen from the latest ProcessingJob. */
+      missingTextures: string[] | null;
       issues: RuleIssueCandidate[];
       persisted: { deleted: number; created: number };
     }
@@ -81,7 +85,7 @@ export async function runSceneAnalysis(
       ruleIssuesReplaced: persisted.deleted,
     });
 
-    return { ok: true, analysis, issues, persisted };
+    return { ok: true, analysis, persistable, missingTextures, issues, persisted };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     input.onEvent?.('failure', {
