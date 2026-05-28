@@ -23,13 +23,16 @@ type Props = {
 };
 
 /**
- * The single-glance "where am I?" card a designer sees after upload.
+ * Intelligence Overview — the dashboard's control center. One glance,
+ * five questions answered:
  *
- * Five chips, in the order they matter for a review:
- *   Conversion  →  Scene Health  →  Issues  →  AI  →  Client Review Link
+ *   Conversion → Scene Health → Design QA → AI → Client Review Link
  *
- * Nothing here is hidden behind a disclosure — failures get a red chip
- * with the reason so a broken conversion can't slip past.
+ * Each chip uses the visual tokens established in tailwind.config.ts —
+ * `status.*` for conversion/share, `severity.*` for QA counts,
+ * `accent.*` for the AI surface. Active tones are saturated; idle tones
+ * are muted. No chip is hidden behind a disclosure — a failed conversion
+ * is supposed to be loud.
  */
 export function IntelligenceOverview({ project, activeVersion, sceneAnalysis, issues }: Props) {
   const conversion = deriveConversionStatus(activeVersion);
@@ -41,17 +44,21 @@ export function IntelligenceOverview({ project, activeVersion, sceneAnalysis, is
   return (
     <section
       aria-label="Intelligence overview"
-      className="rounded-md border border-ink-700 bg-ink-900/50 p-5"
+      className="vm-card vm-card-body"
     >
       <div className="flex items-baseline justify-between gap-3">
-        <h2 className="text-lg font-medium">Intelligence overview</h2>
-        <span className="text-[11px] uppercase tracking-wide text-ink-200/45">
-          live status
-        </span>
+        <div>
+          <h2 className="vm-section-title">Intelligence overview</h2>
+          <p className="vm-section-hint">
+            Live status across conversion, scene QA, AI review, and the
+            client-facing link.
+          </p>
+        </div>
+        <span className="vm-label">Live</span>
       </div>
 
-      <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-        <Chip label="Conversion" tone={conversionTone(conversion.kind)}>
+      <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <Chip label="Conversion" tone={conversionTone(conversion.kind)} dot={chipDot(conversion.kind)}>
           {chipText(conversion)}
         </Chip>
 
@@ -60,21 +67,21 @@ export function IntelligenceOverview({ project, activeVersion, sceneAnalysis, is
         </Chip>
 
         <Chip label="Design QA" tone={countsTone(counts)}>
-          <span className="text-red-200">{counts.bySeverity.CRITICAL}</span>
-          <span className="px-1 text-ink-200/30">/</span>
-          <span className="text-amber-200">{counts.bySeverity.WARNING}</span>
-          <span className="px-1 text-ink-200/30">/</span>
-          <span className="text-blue-200">{counts.bySeverity.INFO}</span>
-          <div className="mt-1 text-[10px] uppercase tracking-wide text-ink-200/45">
-            critical / warning / info
+          <div className="flex items-baseline gap-1.5">
+            <Severity n={counts.bySeverity.CRITICAL} tone="critical" />
+            <span className="text-ink-200/30">/</span>
+            <Severity n={counts.bySeverity.WARNING} tone="warning" />
+            <span className="text-ink-200/30">/</span>
+            <Severity n={counts.bySeverity.INFO} tone="info" />
           </div>
+          <div className="mt-1 vm-label">critical · warning · info</div>
         </Chip>
 
-        <Chip label="AI Review Summary" tone={aiTone(ai.kind)}>
+        <Chip label="AI Review Summary" tone={aiTone(ai.kind)} dot={aiDot(ai.kind)}>
           {aiLabel(ai.kind)}
         </Chip>
 
-        <Chip label="Client Review Link" tone={share.ready ? 'ok' : 'muted'}>
+        <Chip label="Client Review Link" tone={share.ready ? 'ok' : 'muted'} dot={share.ready ? 'ready' : 'disabled'}>
           {share.ready ? 'Ready to share' : shareReasonLabel(share.reason)}
         </Chip>
       </div>
@@ -83,34 +90,85 @@ export function IntelligenceOverview({ project, activeVersion, sceneAnalysis, is
 }
 
 // ---------------------------------------------------------------------------
-// Chip primitive — small, self-contained, no external deps.
+// Chip primitive
 // ---------------------------------------------------------------------------
 
-type Tone = 'ok' | 'warn' | 'error' | 'muted' | 'info';
+type Tone = 'ok' | 'warn' | 'error' | 'muted' | 'ai';
+type Dot = 'ready' | 'processing' | 'failed' | 'disabled';
 
 const TONE: Record<Tone, { ring: string; bg: string; text: string }> = {
-  ok: { ring: 'ring-emerald-400/30', bg: 'bg-emerald-500/[0.06]', text: 'text-emerald-100' },
-  warn: { ring: 'ring-amber-400/30', bg: 'bg-amber-500/[0.06]', text: 'text-amber-100' },
-  error: { ring: 'ring-red-400/30', bg: 'bg-red-500/[0.06]', text: 'text-red-100' },
-  muted: { ring: 'ring-ink-700', bg: 'bg-ink-800/40', text: 'text-ink-200/70' },
-  info: { ring: 'ring-violet-400/30', bg: 'bg-violet-500/[0.06]', text: 'text-violet-100' },
+  ok: {
+    ring: 'ring-status-ready-500/30',
+    bg: 'bg-status-ready-900/25',
+    text: 'text-status-ready-100',
+  },
+  warn: {
+    ring: 'ring-status-processing-500/30',
+    bg: 'bg-status-processing-900/25',
+    text: 'text-status-processing-300',
+  },
+  error: {
+    ring: 'ring-status-failed-500/35',
+    bg: 'bg-status-failed-900/30',
+    text: 'text-status-failed-300',
+  },
+  muted: {
+    ring: 'ring-ink-700',
+    bg: 'bg-ink-800/40',
+    text: 'text-ink-200/75',
+  },
+  ai: {
+    ring: 'ring-accent-500/30',
+    bg: 'bg-accent-700/20',
+    text: 'text-accent-100',
+  },
+};
+
+const DOT: Record<Dot, string> = {
+  ready: 'bg-status-ready-400',
+  processing: 'bg-status-processing-400 animate-pulse',
+  failed: 'bg-status-failed-400',
+  disabled: 'bg-status-disabled-400',
 };
 
 function Chip({
   label,
   tone,
+  dot,
   children,
 }: {
   label: string;
   tone: Tone;
+  dot?: Dot;
   children: React.ReactNode;
 }) {
   const t = TONE[tone];
   return (
-    <div className={`rounded-md ring-1 ${t.ring} ${t.bg} px-3 py-2.5`}>
-      <div className="text-[10px] uppercase tracking-wide text-ink-200/55">{label}</div>
-      <div className={`mt-1 text-sm font-medium leading-snug ${t.text}`}>{children}</div>
+    <div
+      className={`rounded-card border border-transparent px-3.5 py-3 ring-1 ring-inset ${t.ring} ${t.bg}`}
+    >
+      <div className="flex items-center justify-between">
+        <div className="vm-label">{label}</div>
+        {dot ? <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${DOT[dot]}`} /> : null}
+      </div>
+      <div className={`mt-1.5 text-sm font-semibold leading-snug ${t.text}`}>
+        {children}
+      </div>
     </div>
+  );
+}
+
+function Severity({ n, tone }: { n: number; tone: 'critical' | 'warning' | 'info' }) {
+  const cls =
+    tone === 'critical'
+      ? 'text-severity-critical-300'
+      : tone === 'warning'
+        ? 'text-severity-warning-300'
+        : 'text-severity-info-300';
+  return (
+    <span className={`font-semibold tabular-nums ${n === 0 ? 'opacity-40' : ''} ${cls}`}>
+      {n}
+    </span>
   );
 }
 
@@ -131,13 +189,21 @@ function conversionTone(kind: ReturnType<typeof deriveConversionStatus>['kind'])
   }
 }
 
+function chipDot(kind: ReturnType<typeof deriveConversionStatus>['kind']): Dot | undefined {
+  if (kind === 'ready') return 'ready';
+  if (kind === 'processing') return 'processing';
+  if (kind === 'failed') return 'failed';
+  if (kind === 'idle') return 'disabled';
+  return undefined;
+}
+
 function chipText(c: ReturnType<typeof deriveConversionStatus>): React.ReactNode {
   if (c.kind === 'ready') {
     return (
       <>
         Ready
         {c.provider ? (
-          <div className="mt-0.5 text-[10px] uppercase tracking-wide text-ink-200/45">
+          <div className="mt-0.5 text-[10px] font-normal uppercase tracking-wide text-ink-200/55">
             via {c.provider.toLowerCase().replace(/_/g, ' ')}
           </div>
         ) : null}
@@ -148,7 +214,7 @@ function chipText(c: ReturnType<typeof deriveConversionStatus>): React.ReactNode
     return (
       <>
         Failed
-        <div className="mt-0.5 line-clamp-2 text-[11px] font-normal text-red-100/80">
+        <div className="mt-0.5 line-clamp-2 text-[11px] font-normal text-status-failed-300/85">
           {c.message}
         </div>
       </>
@@ -176,13 +242,19 @@ function countsTone(c: ReturnType<typeof summarizeIssues>): Tone {
   if (c.total === 0) return 'muted';
   if (c.bySeverity.CRITICAL > 0) return 'error';
   if (c.bySeverity.WARNING > 0) return 'warn';
-  return 'info';
+  return 'muted';
 }
 
 function aiTone(k: ReturnType<typeof deriveAiSummaryUiState>['kind']): Tone {
-  if (k === 'generated') return 'info';
+  if (k === 'generated') return 'ai';
   if (k === 'failed') return 'error';
   return 'muted';
+}
+
+function aiDot(k: ReturnType<typeof deriveAiSummaryUiState>['kind']): Dot | undefined {
+  if (k === 'failed') return 'failed';
+  if (k === 'generated') return 'ready';
+  return 'disabled';
 }
 
 function aiLabel(k: ReturnType<typeof deriveAiSummaryUiState>['kind']): string {

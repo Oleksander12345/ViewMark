@@ -2,13 +2,138 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ---------------------------------------------------------------------------
+ * Base
+ * ---------------------------------------------------------------------------
+ *
+ * Subtle gradient on the page background so the dashboard doesn't read as
+ * flat black — gives the surface a slight CAD-tool depth. The viewer
+ * route paints its own canvas above this.
+ */
 html,
 body {
   height: 100%;
-  background: #0a0b0e;
   color: #e6e8ee;
+}
+
+body {
+  background-color: #0a0b0e;
+  background-image:
+    radial-gradient(80rem 50rem at 80% -10%, rgba(124, 92, 255, 0.045), transparent 60%),
+    radial-gradient(60rem 40rem at -10% 100%, rgba(34, 211, 238, 0.025), transparent 60%);
+  background-attachment: fixed;
+  font-feature-settings: 'cv11', 'ss01';
 }
 
 * {
   box-sizing: border-box;
+}
+
+/* Crisper focus ring than the browser default — visible on the dark
+   surface, not blinding. */
+*:focus-visible {
+  outline: 2px solid rgba(124, 92, 255, 0.85);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+/* Selection — uses the AI accent so it never visually clashes with the
+   severity ramp. */
+::selection {
+  background: rgba(124, 92, 255, 0.35);
+  color: #f5f6fa;
+}
+
+/* Slim scrollbar on the dark surface. Falls back gracefully on Firefox
+   via scrollbar-color. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #2a2f3e transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: #2a2f3e;
+  border: 2px solid transparent;
+  background-clip: content-box;
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: #3a4053;
+  background-clip: content-box;
+}
+
+/* ---------------------------------------------------------------------------
+ * Reusable component classes
+ *
+ * Kept intentionally small. A handful of patterns we hit ≥3 times across
+ * the dashboard and viewer get a class so the surface is consistent;
+ * everything one-off stays in the component itself.
+ * ------------------------------------------------------------------------- */
+
+@layer components {
+  /* Standard card — used by every dashboard section. */
+  .vm-card {
+    @apply rounded-card border border-ink-700/80 bg-ink-900/55 shadow-card;
+  }
+
+  /* Slightly raised card for hero / focus surfaces (AI summary). */
+  .vm-card-elevated {
+    @apply rounded-card border border-ink-700/70 bg-ink-900/70 shadow-elevated;
+  }
+
+  /* Dashed card for empty / not-yet states. */
+  .vm-card-empty {
+    @apply rounded-card border border-dashed border-ink-700 bg-ink-900/30;
+  }
+
+  /* Card body padding — applied to .vm-card containers. */
+  .vm-card-body {
+    @apply p-5;
+  }
+
+  /* Standard section heading inside a card. */
+  .vm-section-title {
+    @apply text-lg font-semibold tracking-tight text-ink-50;
+  }
+
+  .vm-section-hint {
+    @apply mt-0.5 text-xs text-ink-200/60;
+  }
+
+  /* Primary button — only used for high-intent actions (Create Client
+     Review Link, Generate AI summary, primary upload). */
+  .vm-btn-primary {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-md bg-white px-3 py-2 text-sm font-medium text-ink-900 transition hover:bg-ink-100 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  /* Secondary / "outline" button — neutral actions (Resolve, Ignore). */
+  .vm-btn-secondary {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-md border border-ink-600 bg-ink-800/40 px-3 py-2 text-sm text-ink-100 transition hover:bg-ink-700/60 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  /* Ghost button — used for tertiary inline actions (Retry, Close). */
+  .vm-btn-ghost {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1 text-xs text-ink-200 transition hover:bg-ink-700/40 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  /* AI button — used everywhere AI is the action. */
+  .vm-btn-ai {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-md border border-accent-500/40 bg-accent-500/15 px-3 py-1.5 text-xs font-medium text-accent-50 transition hover:bg-accent-500/25 disabled:cursor-not-allowed disabled:opacity-40;
+  }
+
+  /* Small uppercase label used inside chips and over data rows. */
+  .vm-label {
+    @apply text-[10px] font-medium uppercase tracking-wide text-ink-200/55;
+  }
+
+  /* Subtle divider between rows inside a card body. */
+  .vm-row-divider {
+    @apply divide-y divide-ink-700/70;
+  }
 }

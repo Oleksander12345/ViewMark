@@ -24,16 +24,28 @@ type Props = {
   onIssuesChanged: (next: SceneIssueDto[]) => void;
 };
 
-const SEVERITY_STYLES: Record<SceneIssueSeverity, string> = {
-  INFO: 'bg-blue-500/10 text-blue-200 ring-blue-400/30',
-  WARNING: 'bg-amber-500/15 text-amber-200 ring-amber-400/30',
-  CRITICAL: 'bg-red-500/20 text-red-100 ring-red-400/40',
+const SEVERITY_BADGE: Record<SceneIssueSeverity, string> = {
+  INFO: 'bg-severity-info-900/35 text-severity-info-300 ring-severity-info-500/30',
+  WARNING: 'bg-severity-warning-900/35 text-severity-warning-300 ring-severity-warning-500/30',
+  CRITICAL: 'bg-severity-critical-900/35 text-severity-critical-300 ring-severity-critical-500/35',
 };
 
-const STATUS_STYLES: Record<SceneIssueStatus, string> = {
-  OPEN: 'text-amber-200',
+const SEVERITY_RULE: Record<SceneIssueSeverity, string> = {
+  INFO: 'border-l-severity-info-500/60',
+  WARNING: 'border-l-severity-warning-500/65',
+  CRITICAL: 'border-l-severity-critical-500/75',
+};
+
+const STATUS_LABEL: Record<SceneIssueStatus, string> = {
+  OPEN: 'Open',
+  IGNORED: 'Ignored',
+  RESOLVED: 'Resolved',
+};
+
+const STATUS_TEXT: Record<SceneIssueStatus, string> = {
+  OPEN: 'text-status-processing-300',
   IGNORED: 'text-ink-200/45',
-  RESOLVED: 'text-emerald-300',
+  RESOLVED: 'text-status-ready-300',
 };
 
 const SOURCE_LABELS: Record<SceneIssueSource, string> = {
@@ -42,20 +54,16 @@ const SOURCE_LABELS: Record<SceneIssueSource, string> = {
   MANUAL: 'Manual',
 };
 
-const GROUP_LABELS: Record<IssueGroupKey, string> = {
-  CRITICAL: 'Critical',
-  WARNING: 'Warning',
-  INFO: 'Info',
+const GROUP_META: Record<IssueGroupKey, { label: string; text: string }> = {
+  CRITICAL: { label: 'Critical', text: 'text-severity-critical-300' },
+  WARNING: { label: 'Warning', text: 'text-severity-warning-300' },
+  INFO: { label: 'Info', text: 'text-severity-info-300' },
 };
 
 /**
- * Design QA panel: deterministic + manual issue list, filterable and
- * grouped by severity. The `ai.summary` issue is intentionally **not**
- * rendered here — it lives in its own `<AiSummaryCard>` so the AI
- * surface stays premium-looking.
- *
- * Filter / group rules live in `lib/intelligence.ts` and are exercised
- * by unit tests in `lib/intelligence.test.ts`.
+ * Design QA — deterministic and manual issues, filterable and grouped by
+ * severity. The `ai.summary` issue lives in its own card above this
+ * section and is dropped by `groupIssuesBySeverity` here.
  */
 export function SceneIssuesSection({ modelVersionId, issues, onIssuesChanged }: Props) {
   const [filters, setFilters] = useState<IssueFilters>(DEFAULT_ISSUE_FILTERS);
@@ -63,6 +71,10 @@ export function SceneIssuesSection({ modelVersionId, issues, onIssuesChanged }: 
   const visible = useMemo(() => filterIssues(issues, filters), [issues, filters]);
   const groups = useMemo(() => groupIssuesBySeverity(visible), [visible]);
   const visibleCount = ISSUE_GROUP_ORDER.reduce((n, k) => n + groups[k].length, 0);
+
+  const totalReviewable = issues.filter(
+    (i) => !(i.source === 'AI' && i.type === 'ai.summary'),
+  ).length;
 
   async function applyAction(
     action: 'resolve' | 'ignore' | 'reopen',
@@ -81,20 +93,20 @@ export function SceneIssuesSection({ modelVersionId, issues, onIssuesChanged }: 
   return (
     <section
       aria-label="Design QA"
-      className="rounded-md border border-ink-700 bg-ink-900/50 p-5"
+      className="vm-card vm-card-body"
     >
       <header className="flex flex-wrap items-baseline justify-between gap-3">
         <div>
-          <h2 className="text-lg font-medium">Design QA</h2>
-          <p className="mt-0.5 text-xs text-ink-200/55">
+          <h2 className="vm-section-title">Design QA</h2>
+          <p className="vm-section-hint">
             Issues detected by the deterministic scene analyzer. The AI
-            review is shown separately above.
+            Review Summary is shown separately above.
           </p>
         </div>
         {modelVersionId ? (
-          <span className="text-[11px] text-ink-200/50">
-            Showing <strong className="text-ink-200/90">{visibleCount}</strong> of{' '}
-            {issues.filter((i) => !(i.source === 'AI' && i.type === 'ai.summary')).length}
+          <span className="rounded-md border border-ink-700 bg-ink-800/40 px-2 py-1 text-[11px] text-ink-200/70">
+            <span className="font-semibold text-ink-100">{visibleCount}</span>
+            <span className="text-ink-200/40"> / {totalReviewable}</span>
           </span>
         ) : null}
       </header>
@@ -108,27 +120,27 @@ export function SceneIssuesSection({ modelVersionId, issues, onIssuesChanged }: 
           {visibleCount === 0 ? (
             <EmptyState
               title={
-                issues.length === 0
+                totalReviewable === 0
                   ? 'No scene issues detected yet.'
                   : 'No issues match the current filters.'
               }
               subtitle={
-                issues.length === 0
+                totalReviewable === 0
                   ? 'Issues appear here once scene analysis finishes.'
                   : 'Try widening status or severity.'
               }
             />
           ) : (
-            <ul className="mt-4 space-y-5">
+            <ul className="mt-5 space-y-5">
               {ISSUE_GROUP_ORDER.map((g) => {
                 const rows = groups[g];
                 if (rows.length === 0) return null;
                 return (
                   <li key={g}>
                     <GroupHeading kind={g} count={rows.length} />
-                    <ul className="mt-2 divide-y divide-ink-700/70 rounded-md border border-ink-700/70 bg-ink-900/30">
+                    <ul className="mt-2 space-y-2">
                       {rows.map((issue) => (
-                        <li key={issue.id} className="px-4 py-3">
+                        <li key={issue.id}>
                           <IssueRow issue={issue} onAction={applyAction} />
                         </li>
                       ))}
@@ -154,7 +166,7 @@ function Filters({
   onChange: (next: IssueFilters) => void;
 }) {
   return (
-    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-[11px]">
+    <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px]">
       <Toggle
         label="Status"
         value={filters.status}
@@ -204,18 +216,18 @@ function Toggle<T extends string>({
   onChange: (v: T) => void;
 }) {
   return (
-    <div className="flex items-center gap-1.5">
-      <span className="text-ink-200/45">{label}</span>
-      <div className="inline-flex overflow-hidden rounded-md border border-ink-700">
+    <div className="flex items-center gap-2">
+      <span className="vm-label">{label}</span>
+      <div className="inline-flex overflow-hidden rounded-md border border-ink-700 bg-ink-900/50">
         {options.map((opt) => (
           <button
             key={opt.v}
             type="button"
             onClick={() => onChange(opt.v)}
-            className={`px-2 py-0.5 text-[11px] transition ${
+            className={`px-2.5 py-1 text-[11px] transition ${
               opt.v === value
-                ? 'bg-ink-700/80 text-ink-50'
-                : 'text-ink-200/65 hover:bg-ink-800/60'
+                ? 'bg-ink-700 text-ink-50'
+                : 'text-ink-200/70 hover:bg-ink-800/60 hover:text-ink-100'
             }`}
           >
             {opt.l}
@@ -227,18 +239,17 @@ function Toggle<T extends string>({
 }
 
 function GroupHeading({ kind, count }: { kind: IssueGroupKey; count: number }) {
-  const tone =
-    kind === 'CRITICAL'
-      ? 'text-red-200'
-      : kind === 'WARNING'
-        ? 'text-amber-200'
-        : 'text-blue-200';
+  const m = GROUP_META[kind];
   return (
-    <h3 className="flex items-baseline gap-2 text-[11px] font-medium uppercase tracking-wide">
-      <span className={tone}>{GROUP_LABELS[kind]}</span>
-      <span className="text-ink-200/40">·</span>
-      <span className="text-ink-200/55">{count}</span>
-    </h3>
+    <div className="flex items-baseline gap-2 px-1">
+      <h3 className={`text-[11px] font-semibold uppercase tracking-[0.18em] ${m.text}`}>
+        {m.label}
+      </h3>
+      <span className="text-[11px] text-ink-200/35">·</span>
+      <span className="text-[11px] text-ink-200/55">
+        {count} {count === 1 ? 'issue' : 'issues'}
+      </span>
+    </div>
   );
 }
 
@@ -250,65 +261,56 @@ function IssueRow({
   onAction: (action: 'resolve' | 'ignore' | 'reopen', id: string) => Promise<void>;
 }) {
   return (
-    <div className="flex items-start justify-between gap-3">
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <span
-            className={`rounded px-2 py-0.5 text-[10px] uppercase tracking-wide ring-1 ${SEVERITY_STYLES[issue.severity]}`}
-          >
-            {issue.severity}
-          </span>
-          <span className="rounded bg-ink-700/70 px-2 py-0.5 text-[10px] uppercase tracking-wide text-ink-200/80">
-            {SOURCE_LABELS[issue.source]}
-          </span>
-          <span className="text-sm font-medium">{issue.title}</span>
-          {issue.meshName ? (
-            <span className="rounded bg-ink-800 px-2 py-0.5 text-[10px] font-medium text-ink-200/90">
-              mesh: <span className="font-mono">{issue.meshName}</span>
+    <div
+      className={`rounded-md border border-ink-700/70 border-l-2 bg-ink-900/40 px-4 py-3 ${SEVERITY_RULE[issue.severity]}`}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ring-1 ${SEVERITY_BADGE[issue.severity]}`}
+            >
+              {issue.severity}
             </span>
-          ) : null}
-          <span className={`text-[10px] uppercase ${STATUS_STYLES[issue.status]}`}>
-            {issue.status.toLowerCase()}
-          </span>
+            <span className="rounded border border-ink-700 bg-ink-800/60 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-ink-200/75">
+              {SOURCE_LABELS[issue.source]}
+            </span>
+            <span className="text-sm font-medium text-ink-100">{issue.title}</span>
+            {issue.meshName ? (
+              <span className="rounded bg-ink-800 px-1.5 py-0.5 font-mono text-[10px] text-ink-200/85">
+                {issue.meshName}
+              </span>
+            ) : null}
+            <span className={`text-[10px] uppercase tracking-wide ${STATUS_TEXT[issue.status]}`}>
+              · {STATUS_LABEL[issue.status]}
+            </span>
+          </div>
+          <p className="mt-1.5 text-xs leading-relaxed text-ink-200/75">{issue.description}</p>
+          <p className="mt-1 font-mono text-[10px] text-ink-200/35">{issue.type}</p>
+          <IssueDetails issue={issue} />
         </div>
-        <p className="mt-1 text-xs text-ink-200/75">{issue.description}</p>
-        <p className="mt-1 font-mono text-[10px] text-ink-200/40">{issue.type}</p>
-        <IssueDetails issue={issue} />
-      </div>
-      <div className="flex shrink-0 flex-col gap-1">
-        {issue.status !== 'RESOLVED' ? (
-          <button
-            onClick={() => onAction('resolve', issue.id)}
-            className="rounded-md border border-ink-600 px-2 py-1 text-[10px] hover:bg-ink-800"
-          >
-            Resolve
-          </button>
-        ) : null}
-        {issue.status !== 'IGNORED' && issue.status !== 'RESOLVED' ? (
-          <button
-            onClick={() => onAction('ignore', issue.id)}
-            className="rounded-md border border-ink-600 px-2 py-1 text-[10px] hover:bg-ink-800"
-          >
-            Ignore
-          </button>
-        ) : null}
-        {issue.status !== 'OPEN' ? (
-          <button
-            onClick={() => onAction('reopen', issue.id)}
-            className="rounded-md border border-ink-600 px-2 py-1 text-[10px] hover:bg-ink-800"
-          >
-            Reopen
-          </button>
-        ) : null}
+        <div className="flex shrink-0 flex-col gap-1">
+          {issue.status !== 'RESOLVED' ? (
+            <button onClick={() => onAction('resolve', issue.id)} className="vm-btn-ghost">
+              Resolve
+            </button>
+          ) : null}
+          {issue.status !== 'IGNORED' && issue.status !== 'RESOLVED' ? (
+            <button onClick={() => onAction('ignore', issue.id)} className="vm-btn-ghost">
+              Ignore
+            </button>
+          ) : null}
+          {issue.status !== 'OPEN' ? (
+            <button onClick={() => onAction('reopen', issue.id)} className="vm-btn-ghost">
+              Reopen
+            </button>
+          ) : null}
+        </div>
       </div>
     </div>
   );
 }
 
-/**
- * Per-row collapsible technical metadata. AI summary rows are handled by
- * `<AiSummaryCard>` and never reach this renderer.
- */
 function IssueDetails({ issue }: { issue: SceneIssueDto }) {
   const meta = issue.metadata;
   if (!meta) return null;
@@ -326,11 +328,13 @@ function IssueDetails({ issue }: { issue: SceneIssueDto }) {
   if (isMissingTextures && paths.length === 0 && rest.length === 0) return null;
 
   return (
-    <details className="mt-2 rounded border border-ink-700 bg-ink-900/40 px-3 py-2 text-[11px]">
-      <summary className="cursor-pointer select-none text-ink-200/85">Technical details</summary>
+    <details className="mt-2 rounded border border-ink-700/70 bg-ink-900/60 px-3 py-2 text-[11px]">
+      <summary className="cursor-pointer select-none text-ink-200/70 hover:text-ink-100">
+        Technical details
+      </summary>
       {isMissingTextures && paths.length > 0 ? (
         <div className="mt-2">
-          <div className="text-ink-200/70">
+          <div className="text-ink-200/65">
             {paths.length} missing path{paths.length === 1 ? '' : 's'}:
           </div>
           <ul className="mt-1 max-h-40 overflow-y-auto font-mono text-[10px] text-ink-200/80">
@@ -346,8 +350,8 @@ function IssueDetails({ issue }: { issue: SceneIssueDto }) {
         <dl className="mt-2 grid grid-cols-[140px_1fr] gap-y-1">
           {rest.map(([k, v]) => (
             <div key={k} className="contents">
-              <dt className="text-ink-200/55">{k}</dt>
-              <dd className="break-all text-ink-200/90">{formatValue(v)}</dd>
+              <dt className="text-ink-200/50">{k}</dt>
+              <dd className="break-all text-ink-100/90">{formatValue(v)}</dd>
             </div>
           ))}
         </dl>
@@ -358,8 +362,8 @@ function IssueDetails({ issue }: { issue: SceneIssueDto }) {
 
 function EmptyState({ title, subtitle }: { title: string; subtitle?: string }) {
   return (
-    <div className="mt-4 rounded-md border border-dashed border-ink-700 bg-ink-900/30 px-4 py-5 text-center text-sm">
-      <p className="text-ink-100/90">{title}</p>
+    <div className="vm-card-empty mt-4 px-4 py-6 text-center text-sm">
+      <p className="font-medium text-ink-100">{title}</p>
       {subtitle ? <p className="mt-1 text-xs text-ink-200/55">{subtitle}</p> : null}
     </div>
   );

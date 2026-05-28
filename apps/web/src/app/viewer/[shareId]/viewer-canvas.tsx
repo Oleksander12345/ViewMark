@@ -245,8 +245,10 @@ export function ViewerCanvas({ payload }: Props) {
             ref={registerPinRef(c.id)}
             style={{ display: 'none', left: 0, top: 0 }}
             onClick={() => setOpenCommentId(c.id)}
-            className={`pointer-events-auto absolute rounded-full px-2 py-1 text-xs font-semibold shadow ring-2 ring-white/80 ${
-              c.resolved ? 'bg-emerald-500/90 text-white' : 'bg-amber-400/95 text-black'
+            className={`pointer-events-auto absolute h-7 w-7 rounded-full text-xs font-semibold shadow-elevated ring-2 ring-white/85 transition hover:scale-110 ${
+              c.resolved
+                ? 'bg-status-ready-500/95 text-white'
+                : 'bg-status-processing-400 text-ink-950'
             }`}
             title={c.body}
           >
@@ -262,7 +264,7 @@ export function ViewerCanvas({ payload }: Props) {
               setOpenIssueId(issue.id);
               setPanelTab(null);
             }}
-            className={`pointer-events-auto absolute h-5 w-5 rounded-sm shadow ring-2 ring-white/80 ${ISSUE_PIN_STYLES[issue.severity]}`}
+            className={`pointer-events-auto absolute h-5 w-5 rotate-45 shadow-elevated ring-2 ring-white/85 transition hover:scale-110 ${ISSUE_PIN_STYLES[issue.severity]}`}
             title={issue.title}
           >
             <span className="sr-only">{issue.title}</span>
@@ -270,24 +272,34 @@ export function ViewerCanvas({ payload }: Props) {
         ))}
       </div>
 
-      <div className="pointer-events-none absolute left-4 top-4 rounded-md bg-black/60 px-3 py-2 text-sm text-white/90">
-        <div className="font-medium">{payload.projectName}</div>
-        <div className="text-xs text-white/60">
+      <div className="pointer-events-none absolute left-4 top-4 max-w-xs rounded-md border border-white/5 bg-black/65 px-3 py-2 text-sm text-white/90 shadow-elevated backdrop-blur">
+        <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.18em] text-white/45">
+          <span
+            aria-hidden
+            className="inline-flex h-4 w-4 items-center justify-center rounded-sm bg-gradient-to-br from-accent-500/80 to-accent-700/80 font-mono text-[9px] font-semibold text-white"
+          >
+            VM
+          </span>
+          Client Review
+        </div>
+        <div className="mt-1 truncate font-semibold text-white">{payload.projectName}</div>
+        <div className="font-mono text-[11px] text-white/55">
           v{payload.modelVersion.version} · {payload.modelVersion.sourceFormat}
         </div>
       </div>
 
       <div className="pointer-events-none absolute right-4 top-4 flex flex-col items-end gap-2">
-        <div className="pointer-events-auto inline-flex overflow-hidden rounded-md shadow ring-1 ring-black/10">
+        <div className="pointer-events-auto inline-flex divide-x divide-black/15 overflow-hidden rounded-md bg-white/95 shadow-elevated ring-1 ring-black/10 backdrop-blur">
           <HudButton onClick={onResetCamera} title="Re-center camera around the model">
-            Reset camera
+            <span aria-hidden className="text-ink-500">⤺</span>
+            Reset
           </HudButton>
           <HudButton
             onClick={() => setPanelTab((t) => (t === 'comments' ? null : 'comments'))}
             active={panelTab === 'comments'}
             title="Client comments left on this model"
           >
-            <span>Comments</span>
+            Comments
             <HudCount value={comments.length} />
           </HudButton>
           {issues.length > 0 ? (
@@ -296,13 +308,13 @@ export function ViewerCanvas({ payload }: Props) {
               active={panelTab === 'issues'}
               title="Design QA issues detected by ViewMark"
             >
-              <span>Issues</span>
+              Issues
               <HudCount value={issues.length} tone="amber" />
             </HudButton>
           ) : null}
         </div>
         {devHelpersEnabled ? (
-          <span className="pointer-events-none rounded bg-purple-500/30 px-2 py-0.5 text-[10px] uppercase tracking-wide text-purple-100">
+          <span className="pointer-events-none rounded border border-accent-400/30 bg-accent-500/20 px-2 py-0.5 text-[10px] uppercase tracking-wide text-accent-100 shadow-card backdrop-blur">
             dev helpers on
           </span>
         ) : null}
@@ -311,15 +323,28 @@ export function ViewerCanvas({ payload }: Props) {
       {metadata && verdict ? <SceneHealthPanel meta={metadata} verdict={verdict} /> : null}
 
       {loadingProgress !== null ? (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/60 text-white/80">
-          Loading model… {Math.round(loadingProgress * 100)}%
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-ink-950/70 backdrop-blur-sm">
+          <div className="rounded-md border border-white/10 bg-ink-900/80 px-4 py-3 text-center shadow-elevated">
+            <div className="flex items-center gap-2 text-sm text-white/85">
+              <span
+                aria-hidden
+                className="h-2 w-2 animate-pulse rounded-full bg-accent-400"
+              />
+              Loading 3D scene
+            </div>
+            <div className="mt-1 font-mono text-xs text-white/55">
+              {Math.round(loadingProgress * 100)}%
+            </div>
+          </div>
         </div>
       ) : null}
       {loadError ? (
-        <div className="absolute inset-0 flex items-center justify-center bg-black/70 text-white">
-          <div className="max-w-md text-center">
-            <div className="font-medium">Failed to load model</div>
-            <div className="mt-2 text-sm text-white/60">{loadError}</div>
+        <div className="absolute inset-0 flex items-center justify-center bg-ink-950/85 text-white">
+          <div className="max-w-md rounded-md border border-severity-critical-500/30 bg-severity-critical-900/40 px-5 py-4 text-center shadow-elevated">
+            <div className="text-sm font-medium text-severity-critical-50">
+              Failed to load the 3D scene
+            </div>
+            <div className="mt-2 text-xs text-white/65">{loadError}</div>
           </div>
         </div>
       ) : null}
@@ -381,7 +406,7 @@ function HudButton({
       className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition ${
         active
           ? 'bg-ink-900 text-white'
-          : 'bg-white/95 text-ink-900 hover:bg-white'
+          : 'text-ink-900 hover:bg-ink-50'
       }`}
     >
       {children}
@@ -392,29 +417,31 @@ function HudButton({
 function HudCount({ value, tone = 'neutral' }: { value: number; tone?: 'neutral' | 'amber' }) {
   const cls =
     tone === 'amber'
-      ? 'bg-amber-400/90 text-ink-900'
-      : 'bg-black/15 text-current';
+      ? 'bg-status-processing-400 text-ink-950'
+      : 'bg-ink-700/15 text-current';
   return (
-    <span className={`rounded px-1.5 text-[10px] font-semibold ${cls}`}>{value}</span>
+    <span className={`min-w-[1.25rem] rounded px-1.5 text-center text-[10px] font-semibold tabular-nums ${cls}`}>
+      {value}
+    </span>
   );
 }
 
 const TIER_STYLES = {
-  good: 'bg-emerald-500/20 text-emerald-200 ring-emerald-400/40',
-  medium: 'bg-amber-500/20 text-amber-100 ring-amber-400/40',
-  heavy: 'bg-red-500/25 text-red-100 ring-red-400/40',
+  good: 'bg-status-ready-900/40 text-status-ready-300 ring-status-ready-500/40',
+  medium: 'bg-status-processing-900/40 text-status-processing-300 ring-status-processing-500/40',
+  heavy: 'bg-severity-critical-900/40 text-severity-critical-300 ring-severity-critical-500/40',
 } as const;
 
 const ISSUE_PIN_STYLES: Record<ViewerSceneIssueDto['severity'], string> = {
-  INFO: 'bg-blue-400',
-  WARNING: 'bg-amber-400',
-  CRITICAL: 'bg-red-500',
+  INFO: 'bg-severity-info-500',
+  WARNING: 'bg-severity-warning-500',
+  CRITICAL: 'bg-severity-critical-500',
 };
 
 const ISSUE_BADGE_STYLES: Record<ViewerSceneIssueDto['severity'], string> = {
-  INFO: 'bg-blue-500/15 text-blue-200 ring-blue-400/30',
-  WARNING: 'bg-amber-500/20 text-amber-200 ring-amber-400/30',
-  CRITICAL: 'bg-red-500/25 text-red-100 ring-red-400/40',
+  INFO: 'bg-severity-info-900/40 text-severity-info-300 ring-severity-info-500/30',
+  WARNING: 'bg-severity-warning-900/40 text-severity-warning-300 ring-severity-warning-500/30',
+  CRITICAL: 'bg-severity-critical-900/40 text-severity-critical-300 ring-severity-critical-500/35',
 };
 
 /**
@@ -443,53 +470,53 @@ function SidePanel({
   onOpenIssue: (id: string) => void;
 }) {
   return (
-    <div className="absolute right-4 top-16 w-[min(360px,90vw)] rounded-lg bg-ink-900/95 shadow-2xl ring-1 ring-white/10">
-      <div className="flex items-center justify-between px-4 pt-3">
-        <div className="inline-flex overflow-hidden rounded-md border border-white/15">
+    <div className="absolute right-4 top-16 w-[min(380px,92vw)] overflow-hidden rounded-card border border-white/10 bg-ink-900/90 shadow-elevated ring-1 ring-inset ring-white/5 backdrop-blur">
+      <div className="flex items-center justify-between border-b border-white/5 px-3 pb-2 pt-2.5">
+        <div className="inline-flex overflow-hidden rounded-md bg-ink-950/60 ring-1 ring-inset ring-white/5">
           <PanelTab active={tab === 'comments'} onClick={() => onTabChange('comments')}>
             Comments
-            <span className="ml-1.5 rounded bg-white/10 px-1 text-[10px] font-semibold">
-              {comments.length}
-            </span>
+            <PanelTabCount value={comments.length} active={tab === 'comments'} />
           </PanelTab>
           <PanelTab active={tab === 'issues'} onClick={() => onTabChange('issues')}>
             Issues
-            <span className="ml-1.5 rounded bg-white/10 px-1 text-[10px] font-semibold">
-              {issues.length}
-            </span>
+            <PanelTabCount value={issues.length} active={tab === 'issues'} tone="amber" />
           </PanelTab>
         </div>
         <button
           onClick={onClose}
           aria-label="Close panel"
-          className="text-xs text-white/60 hover:text-white"
+          className="rounded p-1 text-white/55 transition hover:bg-white/5 hover:text-white"
         >
-          Close
+          <svg viewBox="0 0 16 16" fill="none" className="h-3.5 w-3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+            <path d="M4 4l8 8M12 4l-8 8" />
+          </svg>
         </button>
       </div>
 
-      <div className="max-h-[60vh] overflow-y-auto px-4 pb-3 pt-2">
+      <div className="max-h-[60vh] overflow-y-auto p-3">
         {tab === 'issues' ? (
           issues.length === 0 ? (
             <PanelEmpty
-              title="No design issues detected."
+              title="No design issues detected"
               body="The deterministic scene analyzer flagged nothing on this model."
             />
           ) : (
-            <ul className="divide-y divide-white/10">
+            <ul className="space-y-1.5">
               {issues.map((issue) => (
                 <li key={issue.id}>
                   <button
                     onClick={() => onOpenIssue(issue.id)}
-                    className="w-full py-2 text-left hover:bg-white/5"
+                    className="w-full rounded-md border border-white/5 bg-ink-950/40 px-3 py-2 text-left transition hover:border-white/10 hover:bg-ink-800/60"
                   >
                     <div className="flex items-center gap-2">
                       <span
-                        className={`rounded px-2 py-0.5 text-[10px] uppercase tracking-wide ring-1 ${ISSUE_BADGE_STYLES[issue.severity]}`}
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ring-1 ${ISSUE_BADGE_STYLES[issue.severity]}`}
                       >
                         {issue.severity}
                       </span>
-                      <span className="text-sm font-medium text-white">{issue.title}</span>
+                      <span className="truncate text-sm font-medium text-white">
+                        {issue.title}
+                      </span>
                     </div>
                     <p className="mt-1 line-clamp-2 text-xs text-white/65">{issue.description}</p>
                   </button>
@@ -499,25 +526,27 @@ function SidePanel({
           )
         ) : comments.length === 0 ? (
           <PanelEmpty
-            title="No comments yet."
+            title="No comments yet"
             body={
               allowComments
-                ? 'Click anywhere on the model to leave a comment. Pins appear on the scene for the designer to review.'
-                : 'The designer hasn’t opened comments for this review link.'
+                ? 'Click anywhere on the model to leave a comment. Your pin appears on the scene for the designer to review.'
+                : "The designer hasn't opened comments for this review link."
             }
           />
         ) : (
-          <ul className="divide-y divide-white/10">
+          <ul className="space-y-1.5">
             {comments.map((c) => (
               <li key={c.id}>
                 <button
                   onClick={() => onOpenComment(c.id)}
-                  className="w-full py-2 text-left hover:bg-white/5"
+                  className="w-full rounded-md border border-white/5 bg-ink-950/40 px-3 py-2 text-left transition hover:border-white/10 hover:bg-ink-800/60"
                 >
                   <div className="flex items-center gap-2">
                     <span
                       className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold ${
-                        c.resolved ? 'bg-emerald-500/80 text-white' : 'bg-amber-400/95 text-black'
+                        c.resolved
+                          ? 'bg-status-ready-500/85 text-white'
+                          : 'bg-status-processing-400 text-ink-950'
                       }`}
                     >
                       {(c.authorName ?? 'A').slice(0, 1).toUpperCase()}
@@ -526,7 +555,7 @@ function SidePanel({
                       {c.authorName ?? 'Anonymous'}
                     </span>
                     {c.resolved ? (
-                      <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-emerald-200">
+                      <span className="rounded bg-status-ready-900/40 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-status-ready-300">
                         resolved
                       </span>
                     ) : null}
@@ -539,6 +568,29 @@ function SidePanel({
         )}
       </div>
     </div>
+  );
+}
+
+function PanelTabCount({
+  value,
+  active,
+  tone,
+}: {
+  value: number;
+  active: boolean;
+  tone?: 'amber';
+}) {
+  const cls = active
+    ? tone === 'amber'
+      ? 'bg-status-processing-400 text-ink-950'
+      : 'bg-white/15 text-white'
+    : 'bg-white/5 text-white/60';
+  return (
+    <span
+      className={`ml-1.5 inline-block min-w-[1rem] rounded px-1 text-center text-[10px] font-semibold tabular-nums ${cls}`}
+    >
+      {value}
+    </span>
   );
 }
 
@@ -555,8 +607,10 @@ function PanelTab({
     <button
       type="button"
       onClick={onClick}
-      className={`inline-flex items-center px-2.5 py-1 text-xs ${
-        active ? 'bg-white/15 text-white' : 'text-white/60 hover:bg-white/5 hover:text-white/85'
+      className={`inline-flex items-center px-3 py-1.5 text-[11px] font-medium uppercase tracking-wide transition ${
+        active
+          ? 'bg-white/10 text-white'
+          : 'text-white/55 hover:bg-white/5 hover:text-white/85'
       }`}
     >
       {children}
@@ -566,9 +620,9 @@ function PanelTab({
 
 function PanelEmpty({ title, body }: { title: string; body: string }) {
   return (
-    <div className="py-6 text-center">
+    <div className="rounded-md border border-dashed border-white/10 bg-ink-950/40 px-4 py-6 text-center">
       <p className="text-sm font-medium text-white/85">{title}</p>
-      <p className="mx-auto mt-1 max-w-[240px] text-xs text-white/55">{body}</p>
+      <p className="mx-auto mt-1 max-w-[260px] text-xs text-white/55">{body}</p>
     </div>
   );
 }
@@ -581,24 +635,30 @@ function IssuePopover({
   onClose: () => void;
 }) {
   return (
-    <div className="absolute right-6 top-32 w-[min(380px,90vw)] rounded-lg bg-ink-900/95 p-4 shadow-2xl ring-1 ring-white/10">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
+    <div className="absolute right-6 top-32 w-[min(380px,90vw)] rounded-card border border-white/10 bg-ink-900/90 p-4 shadow-elevated ring-1 ring-inset ring-white/5 backdrop-blur">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
           <span
-            className={`rounded px-2 py-0.5 text-[10px] uppercase tracking-wide ring-1 ${ISSUE_BADGE_STYLES[issue.severity]}`}
+            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ring-1 ${ISSUE_BADGE_STYLES[issue.severity]}`}
           >
             {issue.severity}
           </span>
           <span className="text-sm font-medium text-white">{issue.title}</span>
         </div>
-        <button onClick={onClose} className="text-xs text-white/60 hover:text-white">
-          Close
+        <button
+          onClick={onClose}
+          aria-label="Close"
+          className="rounded p-1 text-white/55 transition hover:bg-white/5 hover:text-white"
+        >
+          <svg viewBox="0 0 16 16" fill="none" className="h-3.5 w-3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+            <path d="M4 4l8 8M12 4l-8 8" />
+          </svg>
         </button>
       </div>
-      <p className="mt-2 text-sm text-white/90">{issue.description}</p>
-      <p className="mt-2 font-mono text-[10px] text-white/40">
+      <p className="mt-2.5 text-sm leading-relaxed text-white/90">{issue.description}</p>
+      <p className="mt-3 font-mono text-[10px] text-white/40">
         {issue.type}
-        {issue.meshName ? ` · mesh: ${issue.meshName}` : ''}
+        {issue.meshName ? ` · ${issue.meshName}` : ''}
       </p>
     </div>
   );
@@ -611,30 +671,39 @@ function SceneHealthPanel({
   meta: SceneMetadata;
   verdict: PerformanceVerdict;
 }) {
+  const tierLabel = verdict.tier[0]!.toUpperCase() + verdict.tier.slice(1);
   return (
-    <div className="pointer-events-none absolute bottom-4 right-4 w-[min(320px,90vw)] rounded-lg bg-black/65 p-3 text-xs text-white/85 ring-1 ring-white/10 backdrop-blur">
+    <div className="pointer-events-none absolute bottom-4 right-4 w-[min(340px,90vw)] rounded-card border border-white/10 bg-ink-950/65 p-3.5 text-xs text-white/85 shadow-elevated ring-1 ring-inset ring-white/5 backdrop-blur">
       <div className="flex items-center justify-between">
-        <div className="text-sm font-medium text-white">Scene health</div>
+        <div className="text-sm font-semibold tracking-tight text-white">Scene Health</div>
         <span
-          className={`rounded px-2 py-0.5 text-[10px] uppercase tracking-wide ring-1 ${TIER_STYLES[verdict.tier]}`}
+          className={`rounded-md px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ring-1 ${TIER_STYLES[verdict.tier]}`}
         >
-          {verdict.tier}
+          {tierLabel}
         </span>
       </div>
-      <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
-        <span className="text-white/55">Meshes</span>
-        <span className="text-right">{meta.renderableMeshCount.toLocaleString('en-US')}</span>
-        <span className="text-white/55">Materials</span>
-        <span className="text-right">{meta.materialCount.toLocaleString('en-US')}</span>
-        <span className="text-white/55">Triangles</span>
-        <span className="text-right">~ {meta.triangleCount.toLocaleString('en-US')}</span>
-        <span className="text-white/55">Bounds</span>
-        <span className="text-right">
+      <dl className="mt-2.5 grid grid-cols-2 gap-x-4 gap-y-1.5 text-[11px]">
+        <dt className="text-white/45">Meshes</dt>
+        <dd className="text-right font-mono tabular-nums text-white/90">
+          {meta.renderableMeshCount.toLocaleString('en-US')}
+        </dd>
+        <dt className="text-white/45">Materials</dt>
+        <dd className="text-right font-mono tabular-nums text-white/90">
+          {meta.materialCount.toLocaleString('en-US')}
+        </dd>
+        <dt className="text-white/45">Triangles</dt>
+        <dd className="text-right font-mono tabular-nums text-white/90">
+          ~{meta.triangleCount.toLocaleString('en-US')}
+        </dd>
+        <dt className="text-white/45">Bounds</dt>
+        <dd className="text-right font-mono tabular-nums text-white/90">
           {meta.bounds.size.x.toFixed(2)} × {meta.bounds.size.y.toFixed(2)} ×{' '}
           {meta.bounds.size.z.toFixed(2)}
-        </span>
-      </div>
-      <p className="mt-2 text-[10px] text-white/55">{verdict.reason}</p>
+        </dd>
+      </dl>
+      <p className="mt-2.5 border-t border-white/5 pt-2 text-[10px] leading-relaxed text-white/55">
+        {verdict.reason}
+      </p>
     </div>
   );
 }
@@ -654,31 +723,45 @@ function NewCommentPanel({
   const [error, setError] = useState<string | null>(null);
 
   return (
-    <div className="absolute bottom-6 left-1/2 w-[min(420px,90vw)] -translate-x-1/2 rounded-lg bg-ink-900/95 p-4 shadow-2xl ring-1 ring-white/10">
-      <div className="text-sm font-medium text-white">New comment</div>
-      <p className="mt-1 text-xs text-white/60">
+    <div className="absolute bottom-6 left-1/2 w-[min(440px,92vw)] -translate-x-1/2 rounded-card border border-white/10 bg-ink-900/90 p-4 shadow-elevated ring-1 ring-inset ring-white/5 backdrop-blur">
+      <div className="flex items-center gap-2">
+        <span
+          aria-hidden
+          className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-status-processing-400 text-[10px] font-bold text-ink-950"
+        >
+          +
+        </span>
+        <div className="text-sm font-semibold text-white">New comment</div>
+      </div>
+      <p className="mt-1 text-xs text-white/55">
         {anchor.meshName ? `mesh: ${anchor.meshName} · ` : ''}
-        pos:{' '}
-        {`${anchor.position.x.toFixed(2)}, ${anchor.position.y.toFixed(2)}, ${anchor.position.z.toFixed(2)}`}
+        <span className="font-mono">
+          {anchor.position.x.toFixed(2)}, {anchor.position.y.toFixed(2)},{' '}
+          {anchor.position.z.toFixed(2)}
+        </span>
       </p>
       <input
         value={authorName}
         onChange={(e) => setAuthorName(e.target.value)}
         placeholder="Your name (optional)"
-        className="mt-3 w-full rounded-md border border-ink-600 bg-ink-800 px-3 py-2 text-sm text-white outline-none focus:border-white"
+        className="mt-3 w-full rounded-md border border-white/10 bg-ink-950/60 px-3 py-2 text-sm text-white outline-none placeholder:text-white/35 focus:border-accent-400/60 focus:ring-1 focus:ring-accent-400/30"
       />
       <textarea
         value={body}
         onChange={(e) => setBody(e.target.value)}
         rows={3}
         placeholder="Leave a note for the designer…"
-        className="mt-2 w-full rounded-md border border-ink-600 bg-ink-800 px-3 py-2 text-sm text-white outline-none focus:border-white"
+        className="mt-2 w-full rounded-md border border-white/10 bg-ink-950/60 px-3 py-2 text-sm text-white outline-none placeholder:text-white/35 focus:border-accent-400/60 focus:ring-1 focus:ring-accent-400/30"
       />
-      {error ? <p className="mt-2 text-xs text-red-300">{error}</p> : null}
+      {error ? (
+        <p className="mt-2 rounded border border-severity-critical-500/30 bg-severity-critical-900/30 px-2 py-1 text-xs text-severity-critical-300">
+          {error}
+        </p>
+      ) : null}
       <div className="mt-3 flex justify-end gap-2">
         <button
           onClick={onCancel}
-          className="rounded-md border border-ink-600 px-3 py-1.5 text-sm text-white/80 hover:bg-ink-800"
+          className="rounded-md px-3 py-1.5 text-sm text-white/70 transition hover:bg-white/5 hover:text-white"
         >
           Cancel
         </button>
@@ -695,9 +778,9 @@ function NewCommentPanel({
               setBusy(false);
             }
           }}
-          className="rounded-md bg-white px-3 py-1.5 text-sm font-medium text-ink-900 hover:bg-ink-200 disabled:opacity-50"
+          className="rounded-md bg-white px-3 py-1.5 text-sm font-semibold text-ink-900 transition hover:bg-ink-100 disabled:opacity-50"
         >
-          {busy ? 'Posting…' : 'Post'}
+          {busy ? 'Posting…' : 'Post comment'}
         </button>
       </div>
     </div>
@@ -706,22 +789,42 @@ function NewCommentPanel({
 
 function CommentPopover({ comment, onClose }: { comment: CommentDto; onClose: () => void }) {
   return (
-    <div className="absolute right-6 top-16 w-[min(360px,90vw)] rounded-lg bg-ink-900/95 p-4 shadow-2xl ring-1 ring-white/10">
-      <div className="flex items-center justify-between">
-        <div className="text-sm font-medium text-white">
-          {comment.authorName ?? 'Anonymous'}{' '}
+    <div className="absolute right-6 top-16 w-[min(380px,90vw)] rounded-card border border-white/10 bg-ink-900/90 p-4 shadow-elevated ring-1 ring-inset ring-white/5 backdrop-blur">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <span
+            aria-hidden
+            className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-[10px] font-bold ${
+              comment.resolved
+                ? 'bg-status-ready-500/85 text-white'
+                : 'bg-status-processing-400 text-ink-950'
+            }`}
+          >
+            {(comment.authorName ?? 'A').slice(0, 1).toUpperCase()}
+          </span>
+          <div className="text-sm font-medium text-white">
+            {comment.authorName ?? 'Anonymous'}
+          </div>
           {comment.resolved ? (
-            <span className="ml-2 rounded bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-300">
+            <span className="rounded bg-status-ready-900/40 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-status-ready-300">
               resolved
             </span>
           ) : null}
         </div>
-        <button onClick={onClose} className="rounded text-xs text-white/60 hover:text-white">
-          Close
+        <button
+          onClick={onClose}
+          aria-label="Close"
+          className="rounded p-1 text-white/55 transition hover:bg-white/5 hover:text-white"
+        >
+          <svg viewBox="0 0 16 16" fill="none" className="h-3.5 w-3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+            <path d="M4 4l8 8M12 4l-8 8" />
+          </svg>
         </button>
       </div>
-      <p className="mt-2 text-sm text-white/90">{comment.body}</p>
-      <p className="mt-2 text-xs text-white/40">{new Date(comment.createdAt).toLocaleString()}</p>
+      <p className="mt-2.5 text-sm leading-relaxed text-white/90">{comment.body}</p>
+      <p className="mt-3 text-[11px] text-white/40">
+        {new Date(comment.createdAt).toLocaleString()}
+      </p>
     </div>
   );
 }

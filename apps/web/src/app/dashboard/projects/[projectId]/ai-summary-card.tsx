@@ -14,21 +14,16 @@ type Props = {
   modelVersionId: string | null;
   issues: SceneIssueDto[];
   sceneAnalysis: SceneAnalysisResponseDto | null;
-  /** Re-fetched by the parent on success/failure to pick up new metadata + clearedAiSummaryError. */
   onRegenerated: () => Promise<void>;
 };
 
 /**
- * Premium AI Review Summary card.
+ * AI Review Summary — the dashboard's premium card.
  *
- * Distinct from the rule-based Issues panel: this is the card a designer
- * sends to themself, the card we show to investors, the card that proves
- * the AI is doing something. It carries the violet accent everywhere AI
- * surfaces (badge, button, regenerate state).
- *
- * State derivation lives in `lib/intelligence.ts` so the Overview chip
- * and this card can never disagree about whether AI is "generated",
- * "failed", "awaiting analysis", or "not generated".
+ * Distinct violet accent + soft glow + slightly larger typography make
+ * this read as "the AI piece" without leaning on emoji or marketing
+ * copy. State machine lives in `lib/intelligence.ts` so the Overview
+ * chip and this card never disagree.
  */
 export function AiSummaryCard({ modelVersionId, issues, sceneAnalysis, onRegenerated }: Props) {
   const state = deriveAiSummaryUiState(issues, sceneAnalysis);
@@ -62,7 +57,8 @@ export function AiSummaryCard({ modelVersionId, issues, sceneAnalysis, onRegener
       } else if (status === 409) {
         setNotice({
           tone: 'warn',
-          message: 'Scene analysis has not run for this version yet. Try again once processing finishes.',
+          message:
+            'Scene analysis has not run for this version yet. Try again once processing finishes.',
         });
       } else {
         setNotice({
@@ -84,45 +80,43 @@ export function AiSummaryCard({ modelVersionId, issues, sceneAnalysis, onRegener
   return (
     <section
       aria-label="AI review summary"
-      className="overflow-hidden rounded-md border border-violet-500/25 bg-gradient-to-br from-violet-500/[0.08] to-violet-500/[0.02] p-5 ring-1 ring-inset ring-violet-400/10"
+      className="relative overflow-hidden rounded-card border border-accent-500/25 bg-gradient-to-br from-accent-700/15 via-ink-900/70 to-ink-900/90 p-5 shadow-elevated ring-1 ring-inset ring-accent-400/10"
     >
-      <Header
-        state={state}
-        busy={busy}
-        canRegenerate={Boolean(modelVersionId)}
-        onRegenerate={regenerate}
+      {/* Decorative accent glow — purely visual, sits behind content. */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute -right-24 -top-24 h-64 w-64 rounded-full bg-accent-500/15 blur-3xl"
       />
 
-      {notice ? (
-        <p
-          className={`mt-3 rounded-md border px-3 py-2 text-xs ${
-            notice.tone === 'success'
-              ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-100'
-              : notice.tone === 'warn'
-                ? 'border-amber-400/30 bg-amber-500/10 text-amber-100'
-                : 'border-red-400/30 bg-red-500/10 text-red-100'
-          }`}
-        >
-          {notice.message}
-        </p>
-      ) : null}
+      <div className="relative">
+        <Header
+          state={state}
+          busy={busy}
+          canRegenerate={Boolean(modelVersionId)}
+          onRegenerate={regenerate}
+        />
 
-      <div className="mt-4">
-        {state.kind === 'generated' ? (
-          <SummaryBody details={state.details} />
-        ) : state.kind === 'failed' ? (
-          <FailedBody state={state} />
-        ) : state.kind === 'not_generated' ? (
-          <EmptyState
-            title="No AI review yet."
-            body="Click Generate to produce a designer-focused summary, recommendations, and risk areas from the deterministic scene analysis."
-          />
-        ) : (
-          <EmptyState
-            title="Waiting on scene analysis."
-            body="The AI review runs after the deterministic scene analyzer has produced a snapshot. Upload a model — this card lights up automatically."
-          />
-        )}
+        {notice ? (
+          <Notice tone={notice.tone}>{notice.message}</Notice>
+        ) : null}
+
+        <div className="mt-5">
+          {state.kind === 'generated' ? (
+            <SummaryBody details={state.details} />
+          ) : state.kind === 'failed' ? (
+            <FailedBody state={state} />
+          ) : state.kind === 'not_generated' ? (
+            <EmptyState
+              title="No AI review yet."
+              body="Click Generate to produce a designer-focused summary, recommendations, and risk areas from the deterministic scene analysis."
+            />
+          ) : (
+            <EmptyState
+              title="Waiting on scene analysis."
+              body="The AI review runs after the deterministic scene analyzer has produced a snapshot. Upload a model — this card lights up automatically."
+            />
+          )}
+        </div>
       </div>
     </section>
   );
@@ -148,17 +142,19 @@ function Header({
 
   return (
     <div className="flex flex-wrap items-start justify-between gap-3">
-      <div>
-        <div className="flex items-center gap-2">
-          <span className="rounded bg-violet-500/20 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-violet-100 ring-1 ring-violet-400/40">
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1 rounded-md bg-accent-500/25 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-accent-50 ring-1 ring-accent-400/40">
             AI
           </span>
-          <h2 className="text-lg font-medium text-white">AI Review Summary</h2>
+          <h2 className="text-xl font-semibold tracking-tight text-white">
+            AI Review Summary
+          </h2>
           {isGenerated && state.details.priority ? (
             <PriorityChip priority={state.details.priority} />
           ) : null}
         </div>
-        <p className="mt-1 text-xs text-ink-200/60">
+        <p className="mt-1 max-w-xl text-sm text-ink-200/65">
           A designer-focused review of the scene, with practical next steps and a
           short note you can paste into a client email. Generated from the
           deterministic scene analysis — never a verdict.
@@ -169,9 +165,19 @@ function Header({
         type="button"
         onClick={onRegenerate}
         disabled={!enabled || busy}
-        className="rounded-md border border-violet-400/40 bg-violet-500/15 px-3 py-1.5 text-xs font-medium text-violet-50 hover:bg-violet-500/25 disabled:cursor-not-allowed disabled:opacity-40"
+        className="vm-btn-ai"
       >
-        {busy ? 'Generating…' : label}
+        {busy ? (
+          <>
+            <span aria-hidden className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent-300" />
+            Generating…
+          </>
+        ) : (
+          <>
+            <span aria-hidden>✦</span>
+            {label}
+          </>
+        )}
       </button>
     </div>
   );
@@ -179,24 +185,42 @@ function Header({
 
 function SummaryBody({ details }: { details: AiSummaryDetails }) {
   return (
-    <div className="space-y-4 text-sm text-ink-100/90">
+    <div className="space-y-5 text-sm text-ink-100/90">
       <p className="text-[15px] leading-relaxed text-white/95">{details.issue.description}</p>
 
-      {details.recommendations.length > 0 ? (
-        <List title="Recommendations" items={details.recommendations} accent="emerald" />
-      ) : null}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        {details.recommendations.length > 0 ? (
+          <Panel title="Recommendations" tone="ready">
+            <ul className="space-y-2">
+              {details.recommendations.map((item, i) => (
+                <li key={i} className="flex gap-2.5 text-[13px] leading-relaxed text-ink-100/95">
+                  <span aria-hidden className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-status-ready-400" />
+                  <span>{item}</span>
+                </li>
+              ))}
+            </ul>
+          </Panel>
+        ) : null}
 
-      {details.riskAreas.length > 0 ? (
-        <List title="Risk areas to double-check" items={details.riskAreas} accent="amber" />
-      ) : null}
+        {details.riskAreas.length > 0 ? (
+          <Panel title="Risk areas to double-check" tone="warning">
+            <ul className="space-y-2">
+              {details.riskAreas.map((item, i) => (
+                <li key={i} className="flex gap-2.5 text-[13px] leading-relaxed text-ink-100/95">
+                  <span aria-hidden className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-status-processing-400" />
+                  <span>{item}</span>
+                </li>
+              ))}
+            </ul>
+          </Panel>
+        ) : null}
+      </div>
 
       {details.clientFriendlySummary ? (
-        <div className="rounded-md border border-white/10 bg-black/20 px-3 py-2.5">
-          <div className="text-[10px] uppercase tracking-wide text-ink-200/60">
-            For the client
-          </div>
-          <p className="mt-1 text-[13px] italic text-ink-100/95">
-            {details.clientFriendlySummary}
+        <div className="rounded-md border border-white/10 bg-black/30 px-4 py-3 ring-1 ring-inset ring-white/5">
+          <div className="vm-label">For the client</div>
+          <p className="mt-1 text-[13px] italic leading-relaxed text-ink-100/95">
+            “{details.clientFriendlySummary}”
           </p>
         </div>
       ) : null}
@@ -206,43 +230,37 @@ function SummaryBody({ details }: { details: AiSummaryDetails }) {
   );
 }
 
-function List({
+function Panel({
   title,
-  items,
-  accent,
+  tone,
+  children,
 }: {
   title: string;
-  items: string[];
-  accent: 'emerald' | 'amber';
+  tone: 'ready' | 'warning';
+  children: React.ReactNode;
 }) {
-  const dot = accent === 'emerald' ? 'bg-emerald-400' : 'bg-amber-400';
+  const ring =
+    tone === 'ready'
+      ? 'ring-status-ready-500/15 bg-status-ready-900/10'
+      : 'ring-status-processing-500/15 bg-status-processing-900/10';
   return (
-    <div>
-      <div className="text-[11px] font-medium uppercase tracking-wide text-ink-200/65">
-        {title}
-      </div>
-      <ul className="mt-2 space-y-1.5">
-        {items.map((item, i) => (
-          <li key={i} className="flex items-start gap-2">
-            <span className={`mt-1.5 inline-block h-1.5 w-1.5 rounded-full ${dot}`} />
-            <span className="text-[13px] leading-relaxed text-ink-100/90">{item}</span>
-          </li>
-        ))}
-      </ul>
+    <div className={`rounded-md border border-white/5 px-4 py-3 ring-1 ring-inset ${ring}`}>
+      <div className="vm-label">{title}</div>
+      <div className="mt-2.5">{children}</div>
     </div>
   );
 }
 
 const PRIORITY_STYLES = {
-  low: 'bg-emerald-500/15 text-emerald-200 ring-emerald-400/40',
-  medium: 'bg-amber-500/15 text-amber-100 ring-amber-400/40',
-  high: 'bg-red-500/25 text-red-100 ring-red-400/50',
+  low: 'bg-status-ready-900/40 text-status-ready-300 ring-status-ready-500/30',
+  medium: 'bg-status-processing-900/40 text-status-processing-300 ring-status-processing-500/30',
+  high: 'bg-severity-critical-900/40 text-severity-critical-300 ring-severity-critical-500/40',
 } as const;
 
 function PriorityChip({ priority }: { priority: 'low' | 'medium' | 'high' }) {
   return (
     <span
-      className={`rounded px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide ring-1 ${PRIORITY_STYLES[priority]}`}
+      className={`rounded-md px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ring-1 ${PRIORITY_STYLES[priority]}`}
     >
       Priority: {priority}
     </span>
@@ -256,19 +274,17 @@ function FailedBody({
 }) {
   return (
     <div className="space-y-4">
-      <div className="rounded-md border border-red-400/30 bg-red-500/10 px-3 py-2.5 text-sm text-red-100">
+      <div className="rounded-md border border-severity-critical-500/30 bg-severity-critical-900/30 px-4 py-3 text-sm text-severity-critical-50">
         <div className="font-medium">Last regeneration failed</div>
-        <p className="mt-1 text-xs text-red-100/85">{state.error.message}</p>
-        <p className="mt-1 text-[10px] uppercase tracking-wide text-red-100/55">
+        <p className="mt-1 text-xs text-severity-critical-50/85">{state.error.message}</p>
+        <p className="mt-1 vm-label">
           {new Date(state.error.generatedAt).toLocaleString()}
           {state.error.model ? ` · ${state.error.model}` : ''}
         </p>
       </div>
       {state.previous ? (
         <div>
-          <div className="text-[11px] font-medium uppercase tracking-wide text-ink-200/60">
-            Showing previous summary (preserved on failure)
-          </div>
+          <div className="vm-label">Showing previous summary (preserved on failure)</div>
           <div className="mt-2">
             <SummaryBody details={state.previous} />
           </div>
@@ -280,10 +296,28 @@ function FailedBody({
 
 function EmptyState({ title, body }: { title: string; body: string }) {
   return (
-    <div className="rounded-md border border-dashed border-ink-700 bg-ink-900/30 px-4 py-6 text-center">
-      <p className="text-sm font-medium text-ink-100/95">{title}</p>
-      <p className="mx-auto mt-1 max-w-md text-xs text-ink-200/65">{body}</p>
+    <div className="rounded-md border border-dashed border-accent-500/20 bg-black/20 px-5 py-8 text-center">
+      <p className="text-sm font-medium text-ink-50">{title}</p>
+      <p className="mx-auto mt-1.5 max-w-md text-xs text-ink-200/65">{body}</p>
     </div>
+  );
+}
+
+function Notice({
+  tone,
+  children,
+}: {
+  tone: 'success' | 'warn' | 'error';
+  children: React.ReactNode;
+}) {
+  const cls =
+    tone === 'success'
+      ? 'border-status-ready-500/30 bg-status-ready-900/30 text-status-ready-100'
+      : tone === 'warn'
+        ? 'border-status-processing-500/30 bg-status-processing-900/30 text-status-processing-300'
+        : 'border-severity-critical-500/30 bg-severity-critical-900/30 text-severity-critical-50';
+  return (
+    <p className={`mt-3 rounded-md border px-3 py-2 text-xs ${cls}`}>{children}</p>
   );
 }
 
@@ -298,12 +332,8 @@ function OperatorDetails({ details }: { details: AiSummaryDetails }) {
         Run details
       </summary>
       <dl className="mt-2 grid grid-cols-[120px_1fr] gap-y-1 text-ink-200/85">
-        {details.model ? (
-          <Row label="Model" value={details.model} mono />
-        ) : null}
-        {details.provider ? (
-          <Row label="Provider" value={details.provider} />
-        ) : null}
+        {details.model ? <Row label="Model" value={details.model} mono /> : null}
+        {details.provider ? <Row label="Provider" value={details.provider} /> : null}
         {details.promptVersion != null ? (
           <Row label="Prompt version" value={`v${details.promptVersion}`} />
         ) : null}

@@ -163,27 +163,38 @@ export function ProjectDetailClient({
   return (
     <div className="space-y-6">
       {/* ────────── 1. Project header ────────── */}
-      <header className="flex flex-wrap items-start justify-between gap-4">
+      <header className="flex flex-wrap items-start justify-between gap-4 border-b border-ink-700/60 pb-5">
         <div className="min-w-0">
-          <h1 className="text-2xl font-semibold">{project.name}</h1>
+          <div className="flex items-center gap-2 text-[11px] uppercase tracking-[0.18em] text-ink-200/45">
+            <span aria-hidden className="h-px w-6 bg-ink-200/30" />
+            Project review
+          </div>
+          <h1 className="mt-1 text-3xl font-semibold tracking-tight text-ink-50">
+            {project.name}
+          </h1>
           {project.description ? (
-            <p className="mt-1 text-ink-200/70">{project.description}</p>
+            <p className="mt-1.5 max-w-2xl text-sm text-ink-200/65">
+              {project.description}
+            </p>
           ) : null}
-          <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-ink-200/65">
+          <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-ink-200/70">
             {activeVersion ? (
               <>
-                <span>
-                  Active v{activeVersion.version}
+                <span className="inline-flex items-center gap-1.5">
+                  <span aria-hidden className="text-ink-200/40">Active</span>
+                  <span className="font-mono text-ink-100">v{activeVersion.version}</span>
                 </span>
-                <span className="text-ink-200/35">·</span>
-                <span className="rounded bg-ink-700 px-2 py-0.5 text-[10px] uppercase text-ink-200/80">
+                <span aria-hidden className="text-ink-200/25">•</span>
+                <span className="rounded border border-ink-700 bg-ink-800/60 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-ink-100">
                   {activeVersion.sourceFormat}
                 </span>
-                <span className="text-ink-200/35">·</span>
+                <span aria-hidden className="text-ink-200/25">•</span>
                 <StatusBadge status={activeVersion.status} sourceFormat={activeVersion.sourceFormat} />
               </>
             ) : (
-              <span className="text-ink-200/50">No active model yet</span>
+              <span className="rounded border border-ink-700 bg-ink-800/40 px-2 py-1 text-ink-200/55">
+                No active model yet
+              </span>
             )}
           </div>
         </div>
@@ -196,21 +207,20 @@ export function ProjectDetailClient({
       </header>
 
       {/* ────────── 2. Model & uploads ────────── */}
-      <section className="rounded-md border border-ink-700 bg-ink-900/50 p-5">
+      <section className="vm-card vm-card-body">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-lg font-medium">Model</h2>
-            <p className="mt-0.5 text-xs text-ink-200/55">
-              Supported: <span className="text-ink-200/80">GLB</span>,{' '}
-              <span className="text-ink-200/80">GLTF</span>,{' '}
-              <span className="text-ink-200/80">
-                MAX <span className="ml-0.5 rounded bg-purple-500/10 px-1 text-[9px] uppercase text-purple-300">beta</span>
+            <h2 className="vm-section-title">Model</h2>
+            <p className="vm-section-hint">
+              Supported: <span className="text-ink-100">GLB</span>,{' '}
+              <span className="text-ink-100">GLTF</span>,{' '}
+              <span className="text-ink-100">
+                MAX <span className="ml-0.5 rounded bg-accent-500/15 px-1 text-[9px] font-semibold uppercase tracking-wide text-accent-200">beta</span>
               </span>
-              .
             </p>
           </div>
-          <label className="cursor-pointer rounded-md bg-white px-3 py-2 text-sm font-medium text-ink-900 hover:bg-ink-200">
-            {uploading ? 'Uploading…' : 'Upload .glb / .gltf / .max'}
+          <label className="vm-btn-primary cursor-pointer">
+            {uploading ? 'Uploading…' : 'Upload model'}
             <input
               ref={fileInputRef}
               type="file"
@@ -223,44 +233,59 @@ export function ProjectDetailClient({
         </div>
 
         {showMockNotice ? (
-          <p className="mt-3 rounded bg-purple-500/10 px-3 py-2 text-xs text-purple-200">
-            Dev only: this project is using a mocked .max conversion result. Real
-            conversion needs a Windows host with 3ds Max.
+          <div className="mt-3 flex items-start gap-2 rounded-md border border-accent-500/20 bg-accent-500/10 px-3 py-2 text-xs text-accent-50">
+            <span aria-hidden className="mt-0.5 text-accent-200">ⓘ</span>
+            <span>
+              Dev only: this project is using a mocked .max conversion result.
+              Real conversion needs a Windows host with 3ds Max.
+            </span>
+          </div>
+        ) : null}
+
+        {error ? (
+          <p className="mt-3 rounded-md border border-severity-critical-500/30 bg-severity-critical-900/40 px-3 py-2 text-sm text-severity-critical-50">
+            {error}
           </p>
         ) : null}
 
-        {error ? <p className="mt-3 text-sm text-red-400">{error}</p> : null}
-
         <div className="mt-4">
           {modelVersions.length === 0 ? (
-            <p className="text-sm text-ink-200/60">
-              No model uploaded yet. Drop in a .glb, .gltf, or .max to start a review.
-            </p>
+            <div className="vm-card-empty px-4 py-6 text-center">
+              <p className="text-sm font-medium text-ink-100">No model uploaded yet</p>
+              <p className="mx-auto mt-1 max-w-md text-xs text-ink-200/60">
+                Drop in a .glb, .gltf, or .max to start a review.
+              </p>
+            </div>
           ) : (
-            <ul className="divide-y divide-ink-700/70">
+            <ul className="vm-row-divider">
               {modelVersions.map((m) => {
                 const isActive = m.id === project.activeModelVersionId;
                 return (
-                  <li key={m.id} className="flex items-start justify-between gap-4 py-2 text-sm">
-                    <div>
-                      <div>
-                        v{m.version} ·{' '}
-                        <span className="rounded bg-ink-700 px-1.5 py-0.5 text-[10px] uppercase text-ink-200/80">
+                  <li
+                    key={m.id}
+                    className="flex flex-wrap items-start justify-between gap-3 py-2.5 text-sm"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-xs text-ink-100">v{m.version}</span>
+                        <span className="rounded border border-ink-700 bg-ink-800/60 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-ink-200">
                           {m.sourceFormat}
-                        </span>{' '}
-                        {m.originalFileName}{' '}
-                        <span className="text-ink-200/50">
-                          ({Math.round(m.originalSize / 1024)} KB)
+                        </span>
+                        <span className="truncate font-medium text-ink-100">
+                          {m.originalFileName}
+                        </span>
+                        <span className="text-xs text-ink-200/45">
+                          {Math.round(m.originalSize / 1024)} KB
                         </span>
                         {isActive ? (
-                          <span className="ml-2 rounded bg-blue-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-blue-300">
+                          <span className="rounded border border-status-ready-500/30 bg-status-ready-900/40 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-status-ready-300">
                             active
                           </span>
                         ) : null}
                       </div>
                       {m.status === 'FAILED' && m.errorMessage ? (
-                        <p className="mt-1 text-xs text-red-300/90">
-                          {m.errorMessage}{' '}
+                        <p className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-severity-critical-300">
+                          <span>{m.errorMessage}</span>
                           <button
                             onClick={async () => {
                               await api.reprocessModelVersion(m.id);
@@ -269,7 +294,7 @@ export function ProjectDetailClient({
                                 prev.map((x) => (x.id === updated.id ? updated : x)),
                               );
                             }}
-                            className="underline hover:text-red-200"
+                            className="rounded border border-severity-critical-500/40 bg-severity-critical-900/40 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-severity-critical-300 hover:bg-severity-critical-900/60"
                           >
                             Retry
                           </button>
@@ -319,68 +344,106 @@ export function ProjectDetailClient({
       />
 
       {/* ────────── 8. Client Review Link details ────────── */}
-      <section className="rounded-md border border-ink-700 bg-ink-900/50 p-5">
+      <section className="vm-card vm-card-body">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-lg font-medium">Client Review Link</h2>
-            <p className="mt-0.5 text-xs text-ink-200/55">
-              A public viewer URL clients can open without an account. Available
-              once the model is ready.
+            <h2 className="vm-section-title">Client Review Link</h2>
+            <p className="vm-section-hint">
+              A public viewer URL clients can open without an account.
+              Available once the model is ready.
             </p>
           </div>
           <button
             onClick={onCreateShareLink}
             disabled={!project.activeModelVersionId}
-            className="rounded-md border border-ink-600 px-3 py-2 text-sm hover:bg-ink-800 disabled:cursor-not-allowed disabled:opacity-50"
+            className="vm-btn-secondary"
           >
             {shareUrl ? 'Recreate link' : 'Create share link'}
           </button>
         </div>
         {shareUrl ? (
-          <p className="mt-3 break-all rounded-md bg-ink-800 px-3 py-2 text-sm text-ink-200/80">
-            {shareUrl} <span className="text-ink-200/50">(copied to clipboard)</span>
+          <div className="mt-3 flex flex-wrap items-center gap-2 rounded-md border border-status-ready-500/20 bg-status-ready-900/30 px-3 py-2 text-xs">
+            <span aria-hidden className="text-status-ready-300">↗</span>
+            <a
+              href={shareUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="break-all font-mono text-status-ready-100 hover:underline"
+            >
+              {shareUrl}
+            </a>
+            <span className="text-status-ready-300/65">copied to clipboard</span>
+          </div>
+        ) : !project.activeModelVersionId ? (
+          <p className="mt-3 text-xs text-ink-200/55">
+            Becomes available once the first model finishes processing.
           </p>
         ) : null}
       </section>
 
       {/* ────────── 9. Comments from the viewer ────────── */}
-      <section className="rounded-md border border-ink-700 bg-ink-900/50 p-5">
-        <h2 className="text-lg font-medium">Client comments</h2>
-        <p className="mt-0.5 text-xs text-ink-200/55">
-          Notes left on the model in the viewer. Pinned to a mesh + position.
-        </p>
+      <section className="vm-card vm-card-body">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h2 className="vm-section-title">Client comments</h2>
+            <p className="vm-section-hint">
+              Notes left on the model in the viewer. Each comment is pinned to
+              a mesh + 3D position.
+            </p>
+          </div>
+          {comments.length > 0 ? (
+            <span className="rounded-md border border-ink-700 bg-ink-800/40 px-2 py-1 text-[11px] text-ink-200/70">
+              {comments.length} {comments.length === 1 ? 'comment' : 'comments'}
+            </span>
+          ) : null}
+        </div>
         {comments.length === 0 ? (
-          <p className="mt-3 text-sm text-ink-200/60">
-            No comments yet. Comments appear here as clients drop pins in the viewer.
-          </p>
+          <div className="vm-card-empty mt-3 px-4 py-6 text-center">
+            <p className="text-sm font-medium text-ink-100">No comments yet</p>
+            <p className="mx-auto mt-1 max-w-md text-xs text-ink-200/60">
+              Comments appear here as clients drop pins in the viewer. Open the
+              Client Review Link above and click anywhere on the model.
+            </p>
+          </div>
         ) : (
-          <ul className="mt-3 divide-y divide-ink-700/70">
+          <ul className="vm-row-divider mt-3">
             {comments.map((c) => (
               <li key={c.id} className="flex items-start justify-between gap-4 py-3">
-                <div>
-                  <div className="text-sm">
-                    <span className="font-medium">{c.authorName ?? 'Anonymous'}</span>{' '}
-                    <span className="text-ink-200/50">
-                      · {new Date(c.createdAt).toLocaleString()}
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2 text-sm">
+                    <span
+                      aria-hidden
+                      className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold ${
+                        c.resolved
+                          ? 'bg-status-ready-500/80 text-white'
+                          : 'bg-status-processing-400/95 text-ink-950'
+                      }`}
+                    >
+                      {(c.authorName ?? 'A').slice(0, 1).toUpperCase()}
+                    </span>
+                    <span className="font-medium text-ink-100">
+                      {c.authorName ?? 'Anonymous'}
+                    </span>
+                    <span className="text-xs text-ink-200/45">
+                      {new Date(c.createdAt).toLocaleString()}
                     </span>
                     {c.resolved ? (
-                      <span className="ml-2 rounded bg-emerald-500/10 px-2 py-0.5 text-xs text-emerald-300">
+                      <span className="rounded border border-status-ready-500/30 bg-status-ready-900/40 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-status-ready-300">
                         resolved
                       </span>
                     ) : null}
                   </div>
-                  <p className="mt-1 text-sm text-ink-200/90">{c.body}</p>
-                  <p className="mt-1 text-xs text-ink-200/40">
+                  <p className="mt-1 text-sm text-ink-100/95">{c.body}</p>
+                  <p className="mt-1 text-[11px] text-ink-200/40">
                     {c.meshName ? `mesh: ${c.meshName} · ` : ''}
-                    pos:{' '}
-                    {`${c.position.x.toFixed(2)}, ${c.position.y.toFixed(2)}, ${c.position.z.toFixed(2)}`}
+                    <span className="font-mono">
+                      {c.position.x.toFixed(2)}, {c.position.y.toFixed(2)},{' '}
+                      {c.position.z.toFixed(2)}
+                    </span>
                   </p>
                 </div>
                 {!c.resolved ? (
-                  <button
-                    onClick={() => onResolveComment(c.id)}
-                    className="shrink-0 rounded-md border border-ink-600 px-2 py-1 text-xs hover:bg-ink-800"
-                  >
+                  <button onClick={() => onResolveComment(c.id)} className="vm-btn-ghost">
                     Resolve
                   </button>
                 ) : null}
@@ -410,23 +473,60 @@ export function ProjectDetailClient({
 
 // ---------------------------------------------------------------------------
 
-const STATUS_STYLES: Record<ModelVersionStatus, string> = {
-  UPLOADING: 'bg-amber-500/10 text-amber-300',
-  QUEUED: 'bg-amber-500/10 text-amber-300',
-  CONVERTING: 'bg-purple-500/10 text-purple-300',
-  OPTIMIZING: 'bg-amber-500/10 text-amber-300',
-  READY: 'bg-emerald-500/10 text-emerald-300',
-  FAILED: 'bg-red-500/10 text-red-300',
+/**
+ * Status badges share the same shape across the model list, header, and
+ * Intelligence Overview. A small live "dot" indicates processing — gives
+ * the demo a sense of "something is happening" without spinners.
+ */
+const STATUS_STYLES: Record<
+  ModelVersionStatus,
+  { wrapper: string; dot?: string; pulse?: boolean }
+> = {
+  UPLOADING: {
+    wrapper:
+      'bg-status-processing-900/40 text-status-processing-300 border-status-processing-500/30',
+    dot: 'bg-status-processing-400',
+    pulse: true,
+  },
+  QUEUED: {
+    wrapper:
+      'bg-status-processing-900/40 text-status-processing-300 border-status-processing-500/30',
+    dot: 'bg-status-processing-400',
+    pulse: true,
+  },
+  CONVERTING: {
+    wrapper: 'bg-accent-700/30 text-accent-200 border-accent-500/30',
+    dot: 'bg-accent-400',
+    pulse: true,
+  },
+  OPTIMIZING: {
+    wrapper:
+      'bg-status-processing-900/40 text-status-processing-300 border-status-processing-500/30',
+    dot: 'bg-status-processing-400',
+    pulse: true,
+  },
+  READY: {
+    wrapper: 'bg-status-ready-900/40 text-status-ready-300 border-status-ready-500/30',
+    dot: 'bg-status-ready-400',
+  },
+  FAILED: {
+    wrapper:
+      'bg-status-failed-900/40 text-status-failed-300 border-status-failed-500/30',
+    dot: 'bg-status-failed-400',
+  },
 };
 
 function statusLabel(
   status: ModelVersionStatus,
   sourceFormat: ModelVersionDto['sourceFormat'],
 ): string {
-  if (status === 'QUEUED' && sourceFormat === 'MAX') return 'queued for conversion';
-  if (status === 'CONVERTING') return 'converting .max';
-  if (status === 'OPTIMIZING') return 'optimizing';
-  return status.toLowerCase();
+  if (status === 'QUEUED' && sourceFormat === 'MAX') return 'Queued for conversion';
+  if (status === 'CONVERTING') return 'Converting .max';
+  if (status === 'OPTIMIZING') return 'Optimizing';
+  if (status === 'UPLOADING') return 'Uploading';
+  if (status === 'READY') return 'Ready';
+  if (status === 'FAILED') return 'Failed';
+  return status;
 }
 
 function StatusBadge({
@@ -436,8 +536,17 @@ function StatusBadge({
   status: ModelVersionStatus;
   sourceFormat: ModelVersionDto['sourceFormat'];
 }) {
+  const t = STATUS_STYLES[status];
   return (
-    <span className={`rounded px-2 py-0.5 text-xs ${STATUS_STYLES[status]}`}>
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium ${t.wrapper}`}
+    >
+      {t.dot ? (
+        <span
+          aria-hidden
+          className={`h-1.5 w-1.5 rounded-full ${t.dot} ${t.pulse ? 'animate-pulse' : ''}`}
+        />
+      ) : null}
       {statusLabel(status, sourceFormat)}
     </span>
   );
@@ -454,7 +563,8 @@ function ShareLinkCallout({
 }) {
   if (!activeVersionId) {
     return (
-      <span className="rounded-md border border-ink-700 bg-ink-900/40 px-3 py-1.5 text-xs text-ink-200/60">
+      <span className="inline-flex items-center gap-2 rounded-md border border-ink-700 bg-ink-800/40 px-3 py-1.5 text-xs text-ink-200/60">
+        <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-status-disabled-400" />
         Client Review Link available when ready
       </span>
     );
@@ -462,8 +572,9 @@ function ShareLinkCallout({
   return (
     <button
       onClick={onCreate}
-      className="rounded-md bg-emerald-500/85 px-3 py-1.5 text-xs font-medium text-emerald-50 shadow hover:bg-emerald-500"
+      className="inline-flex items-center gap-1.5 rounded-md bg-status-ready-500 px-3 py-1.5 text-xs font-semibold tracking-tight text-ink-950 shadow-card transition hover:bg-status-ready-400"
     >
+      <span aria-hidden>↗</span>
       {shareUrl ? 'Recreate Client Review Link' : 'Create Client Review Link'}
     </button>
   );
