@@ -1,6 +1,11 @@
 'use client';
 
-import type { ConversionReportDto, SceneIssueSummaryDto } from '@viewmark/contracts';
+import type {
+  ConversionReportDto,
+  SceneAnalysisResponseDto,
+  SceneIssueSummaryDto,
+  ScenePerformanceTier,
+} from '@viewmark/contracts';
 import { useEffect, useState } from 'react';
 
 import { api } from '@/lib/api';
@@ -22,6 +27,7 @@ type Props = {
 export function ConversionReport({ modelVersionId, refreshKey }: Props) {
   const [report, setReport] = useState<ConversionReportDto | null>(null);
   const [issuesSummary, setIssuesSummary] = useState<SceneIssueSummaryDto | null>(null);
+  const [sceneAnalysis, setSceneAnalysis] = useState<SceneAnalysisResponseDto | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -29,6 +35,7 @@ export function ConversionReport({ modelVersionId, refreshKey }: Props) {
     if (!modelVersionId) {
       setReport(null);
       setIssuesSummary(null);
+      setSceneAnalysis(null);
       return;
     }
     let cancelled = false;
@@ -37,11 +44,13 @@ export function ConversionReport({ modelVersionId, refreshKey }: Props) {
     Promise.all([
       api.getConversionReport(modelVersionId),
       api.getSceneIssueSummary(modelVersionId).catch(() => null),
+      api.getSceneAnalysis(modelVersionId).catch(() => null),
     ])
-      .then(([r, s]) => {
+      .then(([r, s, a]) => {
         if (cancelled) return;
         setReport(r);
         setIssuesSummary(s);
+        setSceneAnalysis(a);
       })
       .catch((err) => {
         if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load report');
@@ -74,7 +83,13 @@ export function ConversionReport({ modelVersionId, refreshKey }: Props) {
 
       {error ? <p className="mt-3 text-sm text-red-300">{error}</p> : null}
 
-      {report ? <ReportBody report={report} issuesSummary={issuesSummary} /> : null}
+      {report ? (
+        <ReportBody
+          report={report}
+          issuesSummary={issuesSummary}
+          sceneAnalysis={sceneAnalysis}
+        />
+      ) : null}
     </section>
   );
 }
@@ -82,9 +97,11 @@ export function ConversionReport({ modelVersionId, refreshKey }: Props) {
 function ReportBody({
   report,
   issuesSummary,
+  sceneAnalysis,
 }: {
   report: ConversionReportDto;
   issuesSummary: SceneIssueSummaryDto | null;
+  sceneAnalysis: SceneAnalysisResponseDto | null;
 }) {
   const provider = report.conversionProvider;
   const isMax = report.sourceFormat === 'MAX';
@@ -195,6 +212,46 @@ function ReportBody({
           )}
         </div>
       ) : null}
+
+      {sceneAnalysis?.available && sceneAnalysis.sceneAnalysis ? (
+        <SceneAnalysisCompactRow analysis={sceneAnalysis.sceneAnalysis} />
+      ) : null}
+    </div>
+  );
+}
+
+const PERF_BADGE_STYLES: Record<ScenePerformanceTier, string> = {
+  good: 'bg-emerald-500/15 text-emerald-200',
+  medium: 'bg-amber-500/15 text-amber-200',
+  heavy: 'bg-red-500/20 text-red-200',
+};
+
+function SceneAnalysisCompactRow({
+  analysis,
+}: {
+  analysis: NonNullable<SceneAnalysisResponseDto['sceneAnalysis']>;
+}) {
+  const { summary } = analysis;
+  return (
+    <div className="rounded border border-ink-700 bg-ink-900/40 px-3 py-2 text-xs">
+      <div className="font-medium text-ink-200/85">Scene metadata</div>
+      <div className="mt-1 flex flex-wrap gap-3 text-ink-200/75">
+        <span>
+          ~ <strong>{summary.triangleCount.toLocaleString('en-US')}</strong> triangles
+        </span>
+        <span>
+          <strong>{summary.renderableMeshCount.toLocaleString('en-US')}</strong> meshes
+        </span>
+        <span
+          className={`rounded px-2 py-0.5 text-[10px] uppercase tracking-wide ${PERF_BADGE_STYLES[summary.performance]}`}
+        >
+          {summary.performance}
+        </span>
+        <span className="text-ink-200/55">
+          analyzed {new Date(analysis.analyzedAt).toLocaleString()}
+        </span>
+        <span className="text-ink-200/55">See "Scene metadata" below for details.</span>
+      </div>
     </div>
   );
 }

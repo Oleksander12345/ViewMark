@@ -2,7 +2,9 @@ import type { PrismaClient } from '@viewmark/db';
 import type { StorageAdapter } from '@viewmark/storage';
 
 import { analyzeBuffer } from './analyzer';
+import { persistSceneAnalysis, persistSceneAnalysisError } from './analysis-store';
 import { persistRuleIssues } from './persist';
+import { buildPersistableAnalysis } from './persistable';
 import { runRules } from './rules';
 import type { RuleIssueCandidate, SceneAnalysisResult } from './types';
 
@@ -52,8 +54,14 @@ export async function runSceneAnalysis(
       input.prisma,
       input.modelVersionId,
     );
+    // Run rules against the FULL in-memory analysis, then persist the
+    // sanitized (possibly capped) snapshot separately. This means the
+    // dashboard's `metadata.sceneAnalysis` can be capped without ever
+    // affecting which issues land in DB.
     const issues = runRules(analysis, { missingTextures });
     const persisted = await persistRuleIssues(input.prisma, input.modelVersionId, issues);
+    const persistable = buildPersistableAnalysis(analysis);
+    await persistSceneAnalysis(input.prisma, input.modelVersionId, persistable);
 
     input.onEvent?.('success', {
       modelVersionId: input.modelVersionId,
@@ -64,6 +72,9 @@ export async function runSceneAnalysis(
       materials: analysis.materialCount,
       textures: analysis.textureCount,
       perMeshEntries: analysis.perMesh.length,
+      perMeshPersisted: persistable.perMesh.length,
+      perMeshTruncated: persistable.perMeshTruncated,
+      performance: persistable.summary.performance,
       missingTextures: missingTextures?.length ?? 0,
       issues: issues.length,
       ruleIssuesPersisted: persisted.created,
@@ -94,6 +105,11 @@ export async function runSceneAnalysis(
     } catch {
       // Best effort — we already failed once, don't compound the error.
     }
+
+    // Record the failure on ModelVersion.metadata WITHOUT clobbering any
+    // prior good snapshot. The dashboard then shows "last successful
+    // analysis: X" plus "latest re-run failed: <reason>".
+    await persistSceneAnalysisError(input.prisma, input.modelVersionId, message);
 
     return { ok: false, error: message };
   }

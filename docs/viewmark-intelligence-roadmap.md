@@ -148,3 +148,44 @@ Object-level analysis lights up real issues for designers:
 - Tests: 21 in `scene-analyzer` (was 10) — adds per-mesh extraction on
   an in-memory glTF document, all four new rules, and the
   missing-texture side-channel contract.
+
+## Level 4 increment ✅ — persistent scene intelligence snapshot
+
+The analysis result is now durable on `ModelVersion.metadata.sceneAnalysis`,
+so the dashboard, future reports, and future AI consumers all read the
+same versioned shape. See
+[`scene-analysis-metadata.md`](scene-analysis-metadata.md) for the full
+contract.
+
+- `buildPersistableAnalysis()` + `persistSceneAnalysis()` /
+  `persistSceneAnalysisError()` in `@viewmark/scene-analyzer` —
+  versioned snapshot, safe merge (`metadata` keys are preserved),
+  truncation policy.
+- **perMesh cap:** `SCENE_ANALYSIS_PERMESH_LIMIT = 2_000`. The rule
+  engine always sees the **full** in-memory `perMesh`; only the
+  persisted snapshot is capped. Truncation rank is
+  `(triangleCount desc, bounds.diagonal desc)` so heavy meshes always
+  survive.
+- `GET /model-versions/:id/scene-analysis` (dashboard-only) returns
+  `{ available, sceneAnalysis, error }`.
+- Dashboard **Scene metadata** panel: summary numbers, performance
+  badge, analyzed timestamp, perMesh count with truncation note, and a
+  collapsible "Top heavy meshes" table (sorted by triangle count).
+- Conversion Report shows a compact `Scene metadata: ~ N tris · N
+  meshes · <tier> · analyzed X` line directly under the scene-checks
+  summary.
+- **Error policy:** a failed re-run records `sceneAnalysisError`
+  *without* clobbering a previously valid snapshot — the dashboard
+  shows both side by side. The next successful run clears the marker.
+- This is the canonical input for:
+  - **Level 5 — AI explanations** (snapshot is stable per
+    `ModelVersion`, ideal Anthropic prompt-cache key);
+  - **spatial rules** (below-floor, intersections, floating-object —
+    all need persisted per-mesh bounds);
+  - **version comparison** (diff two snapshots);
+  - **PDF reports**.
+- Tests: scene-analyzer up to **33** (was 21) — adds
+  `persistable.test.ts` (truncation, performance verdict) and
+  `analysis-store.test.ts` (merge preserves keys, success clears prior
+  error, failure does NOT overwrite a valid snapshot, error message is
+  truncated for safety).

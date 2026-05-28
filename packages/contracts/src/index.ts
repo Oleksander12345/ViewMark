@@ -173,6 +173,69 @@ export type SceneIssueSummaryDto = {
 };
 
 /**
+ * Dashboard-only snapshot persisted on `ModelVersion.metadata.sceneAnalysis`
+ * by the worker after each successful READY transition. Public viewer
+ * does NOT receive this — it computes its own client-side metadata.
+ */
+export type ScenePerformanceTier = 'good' | 'medium' | 'heavy';
+
+export type PersistedPerMeshEntryDto = {
+  name: string;
+  vertexCount?: number;
+  triangleCount?: number;
+  materialName?: string;
+  bounds?: {
+    min: { x: number; y: number; z: number };
+    max: { x: number; y: number; z: number };
+    center: { x: number; y: number; z: number };
+    size: { x: number; y: number; z: number };
+    diagonal: number;
+  };
+};
+
+export type PersistedSceneAnalysisDto = {
+  version: number;
+  analyzedAt: string;
+  source: 'scene-analyzer';
+  summary: {
+    meshCount: number;
+    renderableMeshCount: number;
+    materialCount: number;
+    textureCount: number;
+    vertexCount: number;
+    triangleCount: number;
+    rootNodeCount: number;
+    sceneCount: number;
+    fileSize: number;
+    bounds: {
+      min: { x: number; y: number; z: number };
+      max: { x: number; y: number; z: number };
+      size: { x: number; y: number; z: number };
+      diagonal: number;
+    } | null;
+    performance: ScenePerformanceTier;
+  };
+  perMesh: PersistedPerMeshEntryDto[];
+  perMeshTruncated: boolean;
+  originalPerMeshCount: number;
+  limit: number;
+};
+
+/**
+ * Response from `GET /model-versions/:id/scene-analysis`.
+ *
+ * Always 200. The dashboard reads `available` to decide whether to
+ * render "Not analyzed yet" vs. the full panel, and `error` to surface
+ * a re-run failure side-by-side with the last good snapshot.
+ */
+export type SceneAnalysisResponseDto = {
+  modelVersionId: string;
+  available: boolean;
+  sceneAnalysis: PersistedSceneAnalysisDto | null;
+  error: { message: string; analyzedAt: string } | null;
+};
+
+/**
  * Trimmed shape we put in the public viewer payload. Excludes timestamps,
  * status (only OPEN issues are shipped), and source (always RULE/AI from
  * the viewer's perspective).

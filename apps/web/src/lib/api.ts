@@ -4,6 +4,7 @@ import type {
   ConversionReportDto,
   ModelVersionDto,
   ProjectDto,
+  SceneAnalysisResponseDto,
   SceneIssueDto,
   SceneIssueSummaryDto,
   ShareLinkDto,
@@ -67,6 +68,8 @@ export const api = {
     request<{ processingJobId: string }>(`/model-versions/${id}/reprocess`, { method: 'POST' }),
   getConversionReport: (id: string) =>
     request<ConversionReportDto>(`/model-versions/${id}/conversion-report`),
+  getSceneAnalysis: (id: string) =>
+    request<SceneAnalysisResponseDto>(`/model-versions/${id}/scene-analysis`),
 
   // Scene issues
   listSceneIssues: (modelVersionId: string) =>

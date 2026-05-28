@@ -8,10 +8,16 @@ import { ConversionReportController } from './conversion-report.controller';
 import { ModelVersionsController } from './model-versions.controller';
 import { ModelVersionsService } from './model-versions.service';
 import { ProcessingTriggerController } from './processing-trigger.controller';
+import { SceneAnalysisController } from './scene-analysis.controller';
 
 @Module({
   imports: [AuthModule, FilesModule, ProcessingModule, ProjectsModule],
-  controllers: [ModelVersionsController, ProcessingTriggerController, ConversionReportController],
+  controllers: [
+    ModelVersionsController,
+    ProcessingTriggerController,
+    ConversionReportController,
+    SceneAnalysisController,
+  ],
   providers: [ModelVersionsService],
   exports: [ModelVersionsService],
 })
