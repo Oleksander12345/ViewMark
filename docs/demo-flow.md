@@ -4,6 +4,12 @@ Use this script when demoing ViewMark to a designer, a client, or an
 investor. The dashboard and viewer are arranged so the order below is
 the path of least resistance.
 
+> **Pre-demo rehearsal.** Before any live demo, run
+> [`demo-smoke-test.md`](demo-smoke-test.md) — a 15-minute,
+> command-by-command verification that every product surface still
+> works on a fresh checkout. Demo-day red flags should surface during
+> the rehearsal, not in front of a designer.
+
 ## TL;DR
 
 > "Upload a 3D interior scene, get a browser review link, automatic

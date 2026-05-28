@@ -1,9 +1,18 @@
 # Windows .max conversion — pre-flight & test checklist
 
-This is the runbook for the first real `.max` test on a Windows machine.
-Work through it top-to-bottom. If anything fails, fix it before moving on —
-the converter intentionally fails loud rather than papering over a bad
-config.
+This is the **setup runbook** for the cross-machine topology (Mac dev
+infra + Windows worker) used during the first real `.max` POC. Work
+through it top-to-bottom. The converter intentionally fails loud rather
+than papering over a bad config.
+
+> **Companion docs.** Pair this with
+> [`windows-max-test-ladder.md`](windows-max-test-ladder.md) — the
+> rented-server test plan that lists the rungs we climb, the data we
+> record per rung, and the readiness gate that says "we're ready to
+> spend money on this server."
+>
+> Use [`demo-smoke-test.md`](demo-smoke-test.md) on the laptop first;
+> it gates every box on the ladder.
 
 > The mock pipeline running on the MacOS dev machine has already proven the
 > DB schema, queue routing, storage layout, viewer load and 3D comments.
