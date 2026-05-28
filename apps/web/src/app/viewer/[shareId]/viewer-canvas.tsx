@@ -1,6 +1,10 @@
 'use client';
 
-import type { CommentDto, ViewerPayloadDto } from '@viewmark/contracts';
+import type {
+  CommentDto,
+  ViewerPayloadDto,
+  ViewerSceneIssueDto,
+} from '@viewmark/contracts';
 import {
   addDevHelpers,
   computeSceneBounds,
@@ -26,6 +30,8 @@ export function ViewerCanvas({ payload }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
   const pinElementsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
+  // Issue pins are tracked separately so a comment id can't collide with an issue id.
+  const issuePinElementsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
   const sceneRef = useRef<Awaited<ReturnType<typeof createViewerEngine>> | null>(null);
   const helpersRef = useRef<DevHelpers | null>(null);
 
@@ -35,8 +41,17 @@ export function ViewerCanvas({ payload }: Props) {
     commentsRef.current = comments;
   }, [comments]);
 
+  const issues = payload.issues;
+  const positionedIssues = useMemo(() => issues.filter((i) => i.position != null), [issues]);
+  const positionedIssuesRef = useRef(positionedIssues);
+  useEffect(() => {
+    positionedIssuesRef.current = positionedIssues;
+  }, [positionedIssues]);
+
   const [pendingAnchor, setPendingAnchor] = useState<CommentAnchor | null>(null);
   const [openCommentId, setOpenCommentId] = useState<string | null>(null);
+  const [openIssueId, setOpenIssueId] = useState<string | null>(null);
+  const [showIssuesPanel, setShowIssuesPanel] = useState(false);
   const [loadingProgress, setLoadingProgress] = useState<number | null>(0);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [metadata, setMetadata] = useState<SceneMetadata | null>(null);
@@ -84,23 +99,43 @@ export function ViewerCanvas({ payload }: Props) {
           });
         }
 
-        // Per-frame: project comment pins to DOM coordinates without going
-        // through React state.
+        // Per-frame: project comment + issue pins to DOM coordinates without
+        // going through React state. Both maps are written imperatively so
+        // we stay at ~16 ms/frame regardless of count.
         engine.scene.onBeforeRenderObservable.add(() => {
           const list = commentsRef.current;
-          if (!list.length || !pinElementsRef.current.size) return;
-          const projected = projectPins(
-            engine.scene,
-            list.map((c) => ({ id: c.id, position: c.position })),
-          );
-          for (const p of projected) {
-            const el = pinElementsRef.current.get(p.id);
-            if (!el) continue;
-            if (p.visible) {
-              el.style.transform = `translate3d(${p.x}px, ${p.y}px, 0) translate(-50%, -50%)`;
-              el.style.display = '';
-            } else {
-              el.style.display = 'none';
+          if (list.length && pinElementsRef.current.size) {
+            const projected = projectPins(
+              engine.scene,
+              list.map((c) => ({ id: c.id, position: c.position })),
+            );
+            for (const p of projected) {
+              const el = pinElementsRef.current.get(p.id);
+              if (!el) continue;
+              if (p.visible) {
+                el.style.transform = `translate3d(${p.x}px, ${p.y}px, 0) translate(-50%, -50%)`;
+                el.style.display = '';
+              } else {
+                el.style.display = 'none';
+              }
+            }
+          }
+
+          const issuesList = positionedIssuesRef.current;
+          if (issuesList.length && issuePinElementsRef.current.size) {
+            const projected = projectPins(
+              engine.scene,
+              issuesList.map((i) => ({ id: i.id, position: i.position! })),
+            );
+            for (const p of projected) {
+              const el = issuePinElementsRef.current.get(p.id);
+              if (!el) continue;
+              if (p.visible) {
+                el.style.transform = `translate3d(${p.x}px, ${p.y}px, 0) translate(-50%, -50%)`;
+                el.style.display = '';
+              } else {
+                el.style.display = 'none';
+              }
             }
           }
         });
@@ -171,10 +206,16 @@ export function ViewerCanvas({ payload }: Props) {
   const openComment = openCommentId
     ? comments.find((c) => c.id === openCommentId) ?? null
     : null;
+  const openIssue = openIssueId ? issues.find((i) => i.id === openIssueId) ?? null : null;
 
   const registerPinRef = (id: string) => (el: HTMLButtonElement | null) => {
     if (el) pinElementsRef.current.set(id, el);
     else pinElementsRef.current.delete(id);
+  };
+
+  const registerIssuePinRef = (id: string) => (el: HTMLButtonElement | null) => {
+    if (el) issuePinElementsRef.current.set(id, el);
+    else issuePinElementsRef.current.delete(id);
   };
 
   const verdict = useMemo<PerformanceVerdict | null>(
@@ -210,6 +251,21 @@ export function ViewerCanvas({ payload }: Props) {
             {(c.authorName ?? 'A').slice(0, 1).toUpperCase()}
           </button>
         ))}
+        {positionedIssues.map((issue) => (
+          <button
+            key={issue.id}
+            ref={registerIssuePinRef(issue.id)}
+            style={{ display: 'none', left: 0, top: 0 }}
+            onClick={() => {
+              setOpenIssueId(issue.id);
+              setShowIssuesPanel(false);
+            }}
+            className={`pointer-events-auto absolute h-5 w-5 rounded-sm shadow ring-2 ring-white/80 ${ISSUE_PIN_STYLES[issue.severity]}`}
+            title={issue.title}
+          >
+            <span className="sr-only">{issue.title}</span>
+          </button>
+        ))}
       </div>
 
       <div className="pointer-events-none absolute left-4 top-4 rounded-md bg-black/60 px-3 py-2 text-sm text-white/90">
@@ -227,6 +283,18 @@ export function ViewerCanvas({ payload }: Props) {
         >
           Reset camera
         </button>
+        {issues.length > 0 ? (
+          <button
+            onClick={() => setShowIssuesPanel((v) => !v)}
+            title="Scene issues"
+            className="pointer-events-auto inline-flex items-center gap-1 rounded-md bg-amber-400/95 px-3 py-1.5 text-xs font-medium text-ink-900 shadow hover:bg-amber-300"
+          >
+            Issues
+            <span className="rounded bg-black/15 px-1.5 text-[10px] font-semibold">
+              {issues.length}
+            </span>
+          </button>
+        ) : null}
         {devHelpersEnabled ? (
           <span className="pointer-events-none rounded bg-purple-500/30 px-2 py-0.5 text-[10px] uppercase tracking-wide text-purple-100">
             dev helpers on
@@ -261,6 +329,21 @@ export function ViewerCanvas({ payload }: Props) {
       {openComment ? (
         <CommentPopover comment={openComment} onClose={() => setOpenCommentId(null)} />
       ) : null}
+
+      {openIssue ? (
+        <IssuePopover issue={openIssue} onClose={() => setOpenIssueId(null)} />
+      ) : null}
+
+      {showIssuesPanel ? (
+        <IssuesPanel
+          issues={issues}
+          onClose={() => setShowIssuesPanel(false)}
+          onOpenIssue={(id) => {
+            setShowIssuesPanel(false);
+            setOpenIssueId(id);
+          }}
+        />
+      ) : null}
     </div>
   );
 }
@@ -270,6 +353,90 @@ const TIER_STYLES = {
   medium: 'bg-amber-500/20 text-amber-100 ring-amber-400/40',
   heavy: 'bg-red-500/25 text-red-100 ring-red-400/40',
 } as const;
+
+const ISSUE_PIN_STYLES: Record<ViewerSceneIssueDto['severity'], string> = {
+  INFO: 'bg-blue-400',
+  WARNING: 'bg-amber-400',
+  CRITICAL: 'bg-red-500',
+};
+
+const ISSUE_BADGE_STYLES: Record<ViewerSceneIssueDto['severity'], string> = {
+  INFO: 'bg-blue-500/15 text-blue-200 ring-blue-400/30',
+  WARNING: 'bg-amber-500/20 text-amber-200 ring-amber-400/30',
+  CRITICAL: 'bg-red-500/25 text-red-100 ring-red-400/40',
+};
+
+function IssuesPanel({
+  issues,
+  onClose,
+  onOpenIssue,
+}: {
+  issues: ViewerSceneIssueDto[];
+  onClose: () => void;
+  onOpenIssue: (id: string) => void;
+}) {
+  return (
+    <div className="absolute left-4 top-16 w-[min(360px,90vw)] rounded-lg bg-ink-900/95 p-4 shadow-2xl ring-1 ring-white/10">
+      <div className="flex items-center justify-between">
+        <div className="text-sm font-medium text-white">Scene issues ({issues.length})</div>
+        <button onClick={onClose} className="text-xs text-white/60 hover:text-white">
+          Close
+        </button>
+      </div>
+      <ul className="mt-2 max-h-[60vh] divide-y divide-white/10 overflow-y-auto">
+        {issues.map((issue) => (
+          <li key={issue.id}>
+            <button
+              onClick={() => onOpenIssue(issue.id)}
+              className="w-full py-2 text-left hover:bg-white/5"
+            >
+              <div className="flex items-center gap-2">
+                <span
+                  className={`rounded px-2 py-0.5 text-[10px] uppercase tracking-wide ring-1 ${ISSUE_BADGE_STYLES[issue.severity]}`}
+                >
+                  {issue.severity}
+                </span>
+                <span className="text-sm font-medium text-white">{issue.title}</span>
+              </div>
+              <p className="mt-1 line-clamp-2 text-xs text-white/65">{issue.description}</p>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function IssuePopover({
+  issue,
+  onClose,
+}: {
+  issue: ViewerSceneIssueDto;
+  onClose: () => void;
+}) {
+  return (
+    <div className="absolute right-6 top-32 w-[min(380px,90vw)] rounded-lg bg-ink-900/95 p-4 shadow-2xl ring-1 ring-white/10">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <span
+            className={`rounded px-2 py-0.5 text-[10px] uppercase tracking-wide ring-1 ${ISSUE_BADGE_STYLES[issue.severity]}`}
+          >
+            {issue.severity}
+          </span>
+          <span className="text-sm font-medium text-white">{issue.title}</span>
+        </div>
+        <button onClick={onClose} className="text-xs text-white/60 hover:text-white">
+          Close
+        </button>
+      </div>
+      <p className="mt-2 text-sm text-white/90">{issue.description}</p>
+      <p className="mt-2 font-mono text-[10px] text-white/40">
+        {issue.type}
+        {issue.meshName ? ` · mesh: ${issue.meshName}` : ''}
+      </p>
+    </div>
+  );
+}
 
 function SceneHealthPanel({
   meta,

@@ -1,55 +1,54 @@
 /**
- * SceneIssue — the unified shape rule-based checks, AI explanations, and
- * manual flags will all surface through. **Not** yet persisted: there is no
- * `SceneIssue` Prisma model. When we add one, the schema should mirror this
- * type 1:1 plus the standard `createdAt`/`updatedAt` columns; see
- * `docs/viewmark-intelligence-roadmap.md` for the migration plan.
+ * Cross-app types for the scene-issue pipeline.
  *
- * Producers (planned, in order of arrival):
- *   - source='rule'   — `apps/worker` runs deterministic checks after import
- *                       (high triangle counts, missing textures, etc.).
- *   - source='ai'     — a separate analysis step calls an LLM with the
- *                       scene metadata and converts the response into
- *                       SceneIssue rows.
- *   - source='manual' — designers flag things directly from the dashboard.
+ * Persistence: mirrored 1:1 by Prisma's `SceneIssue` model and the
+ * `SceneIssueSeverity` / `SceneIssueSource` / `SceneIssueStatus` enums.
+ * When a new value is added here, add it to the schema + migrate.
+ *
+ * Producers:
+ *   - source='RULE'   — `packages/scene-analyzer` runs deterministic checks
+ *                       after each `READY` transition.
+ *   - source='AI'     — reserved for the upcoming LLM summarizer (Level 5).
+ *   - source='MANUAL' — designers flag things directly from the dashboard.
  */
 
-export const SCENE_ISSUE_SEVERITIES = ['info', 'warning', 'critical'] as const;
+export const SCENE_ISSUE_SEVERITIES = ['INFO', 'WARNING', 'CRITICAL'] as const;
 export type SceneIssueSeverity = (typeof SCENE_ISSUE_SEVERITIES)[number];
 
-export const SCENE_ISSUE_SOURCES = ['rule', 'ai', 'manual'] as const;
+export const SCENE_ISSUE_SOURCES = ['RULE', 'AI', 'MANUAL'] as const;
 export type SceneIssueSource = (typeof SCENE_ISSUE_SOURCES)[number];
 
-export const SCENE_ISSUE_STATUSES = ['open', 'ignored', 'resolved'] as const;
+export const SCENE_ISSUE_STATUSES = ['OPEN', 'IGNORED', 'RESOLVED'] as const;
 export type SceneIssueStatus = (typeof SCENE_ISSUE_STATUSES)[number];
 
 /**
- * Stable, machine-readable identifiers for known checks. We hand these out
- * carefully because a new code is essentially a public API: dashboards may
- * filter by it, designers may build muscle memory around it. Add new codes;
- * never repurpose existing ones.
+ * Stable, machine-readable identifiers for known rules. Treat these like a
+ * public API: dashboards may filter by them, designers build muscle memory
+ * around them. Add new codes freely; never repurpose existing ones.
  */
 export const SCENE_ISSUE_TYPES = [
-  'rule.geometry.tri-count-heavy',
-  'rule.geometry.mesh-count-high',
-  'rule.geometry.bounds-empty',
-  'rule.texture.missing',
-  'rule.materials.renderer-specific',
+  'scene.geometry.tri-count-heavy',
+  'scene.geometry.mesh-count-high',
+  'scene.geometry.no-renderable-meshes',
+  'scene.bounds.too-large',
+  'scene.bounds.too-small',
+  'scene.performance.mobile-warning',
+  'scene.materials.none',
+  'scene.analysis.failed',
   'ai.summary',
   'manual.comment',
 ] as const;
-export type SceneIssueType = (typeof SCENE_ISSUE_TYPES)[number];
+export type SceneIssueType = (typeof SCENE_ISSUE_TYPES)[number] | (string & {});
 
 export type SceneIssue = {
   id: string;
   modelVersionId: string;
-  type: SceneIssueType | (string & {});
+  type: SceneIssueType;
   severity: SceneIssueSeverity;
   title: string;
   description: string;
-  /** Optional 3D anchor so the dashboard can deep-link to the offending mesh. */
-  position?: { x: number; y: number; z: number } | null;
   meshName?: string | null;
+  position?: { x: number; y: number; z: number } | null;
   source: SceneIssueSource;
   status: SceneIssueStatus;
 };

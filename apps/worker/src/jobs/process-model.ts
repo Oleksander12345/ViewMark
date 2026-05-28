@@ -1,4 +1,5 @@
 import type { PrismaClient } from '@viewmark/db';
+import { runSceneAnalysis } from '@viewmark/scene-analyzer';
 import type { StorageAdapter } from '@viewmark/storage';
 import type { Job } from 'bullmq';
 
@@ -146,6 +147,20 @@ export async function processModelJob({
         data: { activeModelVersionId: modelVersionId },
       }),
     ]);
+
+    // Non-fatal: a failure here is logged and stored as a single INFO issue.
+    // The model version stays READY either way.
+    await runSceneAnalysis({
+      prisma,
+      storage,
+      modelVersionId,
+      processedKey,
+      format: mv.sourceFormat === 'GLTF' ? 'GLTF' : 'GLB',
+      onEvent: (event, payload) => {
+        // eslint-disable-next-line no-console
+        console.log(JSON.stringify({ ts: new Date().toISOString(), tag: 'glb-worker', event: `scene-analysis.${event}`, ...payload }));
+      },
+    });
 
     return { status: 'READY', processedKey };
   } catch (err) {

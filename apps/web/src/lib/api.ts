@@ -4,6 +4,8 @@ import type {
   ConversionReportDto,
   ModelVersionDto,
   ProjectDto,
+  SceneIssueDto,
+  SceneIssueSummaryDto,
   ShareLinkDto,
   ViewerPayloadDto,
 } from '@viewmark/contracts';
@@ -65,6 +67,18 @@ export const api = {
     request<{ processingJobId: string }>(`/model-versions/${id}/reprocess`, { method: 'POST' }),
   getConversionReport: (id: string) =>
     request<ConversionReportDto>(`/model-versions/${id}/conversion-report`),
+
+  // Scene issues
+  listSceneIssues: (modelVersionId: string) =>
+    request<SceneIssueDto[]>(`/model-versions/${modelVersionId}/issues`),
+  getSceneIssueSummary: (modelVersionId: string) =>
+    request<SceneIssueSummaryDto>(`/model-versions/${modelVersionId}/issues/summary`),
+  resolveSceneIssue: (issueId: string) =>
+    request<SceneIssueDto>(`/scene-issues/${issueId}/resolve`, { method: 'PATCH' }),
+  ignoreSceneIssue: (issueId: string) =>
+    request<SceneIssueDto>(`/scene-issues/${issueId}/ignore`, { method: 'PATCH' }),
+  reopenSceneIssue: (issueId: string) =>
+    request<SceneIssueDto>(`/scene-issues/${issueId}/reopen`, { method: 'PATCH' }),
 
   // Share links
   createShareLink: (projectId: string, input: CreateShareLinkInput) =>

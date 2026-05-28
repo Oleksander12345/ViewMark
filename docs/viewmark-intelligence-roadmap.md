@@ -39,28 +39,47 @@ Metadata is currently extracted client-side per session. Persisting it
 on `ModelVersion.metadata` is the natural next step so the dashboard can
 show health without opening the viewer.
 
-## Level 4 — Rule-based issues 🔜
+## Level 4 — Rule-based issues ✅ (this milestone)
 
-Deterministic checks runnable without an LLM. Examples:
+Deterministic checks runnable without an LLM. The first set:
 
-- `rule.geometry.tri-count-heavy` — over the heavy threshold.
-- `rule.geometry.mesh-count-high` — over the heavy mesh threshold.
-- `rule.texture.missing` — MAXScript already collects this; we'll surface
-  the list from `ProcessingJob.metadata.notes`.
-- `rule.materials.renderer-specific` — flag V-Ray / Corona / Arnold
-  materials that won't survive glTF round-trip.
+- `scene.geometry.no-renderable-meshes`
+- `scene.geometry.tri-count-heavy` (WARNING + CRITICAL escalation)
+- `scene.geometry.mesh-count-high`
+- `scene.performance.mobile-warning`
+- `scene.materials.none`
+- `scene.bounds.too-small` / `scene.bounds.too-large`
+- `scene.analysis.failed` (only when the analyzer itself throws)
 
-The shape is already defined: `SceneIssue` in
-`packages/shared/src/scene-issues.ts`. **Persistence not yet added** —
-when we wire this up:
+Thresholds, severities, and planned rules live in
+[`scene-issue-rules.md`](scene-issue-rules.md).
 
-1. Prisma model `SceneIssue` mirroring the type, indexed by
-   `(modelVersionId, status)`.
-2. Producer side: rules run in `apps/worker` after each `READY`
-   transition (or after Level 5 metadata extraction). Idempotent
-   upsert keyed by `(modelVersionId, type, meshName ?? '')`.
-3. Consumer side: dashboard adds an "Issues" tab next to the conversion
-   report; viewer overlays a numbered badge per issue with a 3D anchor.
+### Architecture as shipped
+
+- **Producer:** `packages/scene-analyzer` reads the processed `.glb` via
+  `@gltf-transform/core`, returns a typed `SceneAnalysisResult`. A pure
+  `runRules()` consumes that and emits `RuleIssueCandidate[]`.
+- **Persistence:** Prisma model `SceneIssue` with `SceneIssueSeverity`,
+  `SceneIssueSource`, `SceneIssueStatus` enums and
+  `(modelVersionId, status)`, `(modelVersionId, type)`, `(severity)`
+  indexes. `persistRuleIssues()` does a delete-then-create inside a
+  single transaction so a reprocess is idempotent and never loses
+  MANUAL / AI issues.
+- **Trigger:** both workers (`apps/worker` for native GLB,
+  `apps/max-converter-worker` for `.max`) call `runSceneAnalysis()`
+  after a successful `READY` transition. Analyzer failures are
+  non-fatal — the version stays `READY` and a single `scene.analysis.failed`
+  INFO issue is persisted.
+- **API:** `GET /model-versions/:id/issues` (full list, dashboard) and
+  `…/issues/summary` (counts), plus `PATCH /scene-issues/:id/resolve|ignore|reopen`.
+- **Viewer:** the share-link payload now ships an `issues` array
+  (OPEN issues only, trimmed shape). The HUD shows an Issues counter
+  button; positioned issues become a square ring-pin in a colour
+  matched to severity. Comments and issue pins are tracked in
+  separate maps so they cannot collide.
+- **Dashboard:** new Issues section with severity badges + resolve /
+  ignore / reopen buttons. Conversion Report now shows critical /
+  warning / info counts directly under the timing summary.
 
 ## Level 5 — AI explanations
 
@@ -90,10 +109,17 @@ in per-project.
 
 ---
 
-## What lands today (Level 2 + Level 3 + Level 4 prep)
+## What lands today (Level 4)
 
-- Conversion report API endpoint + dashboard panel.
-- Scene metadata extraction + Scene Health panel in the viewer.
-- `SceneIssue` shared type, ready to be wired to rules in the next step.
-- `viewer-core` framing/lighting/helpers split so the camera reset and
-  dev helpers don't bloat the dashboard bundle.
+- `packages/scene-analyzer` — GLB analyzer (via `@gltf-transform/core`),
+  pure rule engine, idempotent persistence helper.
+- Prisma `SceneIssue` model + migration `scene_issues`.
+- API endpoints: list / summary / resolve / ignore / reopen.
+- Both workers automatically run scene analysis after `READY`.
+- Dashboard Issues section + Conversion Report integration with
+  critical / warning / info counts.
+- Viewer HUD Issues badge, side panel, and per-issue popovers; pins
+  for issues that carry a 3D anchor.
+- Unit tests for the rule engine thresholds and the dedup contract.
+- Docs: [`scene-issue-rules.md`](scene-issue-rules.md) describes the
+  full rule catalog + planned ones.

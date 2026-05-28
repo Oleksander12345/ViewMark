@@ -135,10 +135,60 @@ model ModelVersion {
   project          Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
   comments         Comment[]
   processingJobs   ProcessingJob[]
+  sceneIssues      SceneIssue[]
   activeForProject Project?        @relation("ActiveModelVersion")
 
   @@unique([projectId, version])
   @@index([projectId])
+}
+
+// -----------------------------------------------------------------------------
+// Scene Issues — produced by the rule engine, AI summarizer, or designers
+// directly. The shape mirrors @viewmark/shared SceneIssue 1:1.
+// -----------------------------------------------------------------------------
+
+enum SceneIssueSeverity {
+  INFO
+  WARNING
+  CRITICAL
+}
+
+enum SceneIssueSource {
+  RULE
+  AI
+  MANUAL
+}
+
+enum SceneIssueStatus {
+  OPEN
+  IGNORED
+  RESOLVED
+}
+
+model SceneIssue {
+  id             String             @id @default(cuid())
+  modelVersionId String
+  // Stable string identifier — `scene.geometry.tri-count-heavy` etc.
+  // Not a Prisma enum because we add new rule codes frequently.
+  type           String
+  severity       SceneIssueSeverity
+  title          String
+  description    String
+  meshName       String?
+  // Optional 3D anchor so the viewer can render a pin at the offending mesh.
+  positionJson   Json?
+  metadata       Json?
+  source         SceneIssueSource   @default(RULE)
+  status         SceneIssueStatus   @default(OPEN)
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  resolvedAt     DateTime?
+
+  modelVersion ModelVersion @relation(fields: [modelVersionId], references: [id], onDelete: Cascade)
+
+  @@index([modelVersionId, status])
+  @@index([modelVersionId, type])
+  @@index([severity])
 }
 
 // -----------------------------------------------------------------------------

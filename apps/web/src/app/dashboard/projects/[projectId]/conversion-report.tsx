@@ -1,6 +1,6 @@
 'use client';
 
-import type { ConversionReportDto } from '@viewmark/contracts';
+import type { ConversionReportDto, SceneIssueSummaryDto } from '@viewmark/contracts';
 import { useEffect, useState } from 'react';
 
 import { api } from '@/lib/api';
@@ -21,21 +21,27 @@ type Props = {
  */
 export function ConversionReport({ modelVersionId, refreshKey }: Props) {
   const [report, setReport] = useState<ConversionReportDto | null>(null);
+  const [issuesSummary, setIssuesSummary] = useState<SceneIssueSummaryDto | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     if (!modelVersionId) {
       setReport(null);
+      setIssuesSummary(null);
       return;
     }
     let cancelled = false;
     setLoading(true);
     setError(null);
-    api
-      .getConversionReport(modelVersionId)
-      .then((r) => {
-        if (!cancelled) setReport(r);
+    Promise.all([
+      api.getConversionReport(modelVersionId),
+      api.getSceneIssueSummary(modelVersionId).catch(() => null),
+    ])
+      .then(([r, s]) => {
+        if (cancelled) return;
+        setReport(r);
+        setIssuesSummary(s);
       })
       .catch((err) => {
         if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load report');
@@ -68,12 +74,18 @@ export function ConversionReport({ modelVersionId, refreshKey }: Props) {
 
       {error ? <p className="mt-3 text-sm text-red-300">{error}</p> : null}
 
-      {report ? <ReportBody report={report} /> : null}
+      {report ? <ReportBody report={report} issuesSummary={issuesSummary} /> : null}
     </section>
   );
 }
 
-function ReportBody({ report }: { report: ConversionReportDto }) {
+function ReportBody({
+  report,
+  issuesSummary,
+}: {
+  report: ConversionReportDto;
+  issuesSummary: SceneIssueSummaryDto | null;
+}) {
   const provider = report.conversionProvider;
   const isMax = report.sourceFormat === 'MAX';
   const isMock = provider === 'MOCK';
@@ -159,10 +171,30 @@ function ReportBody({ report }: { report: ConversionReportDto }) {
         </details>
       )}
 
-      <p className="text-[10px] text-ink-200/40">
-        Warnings will appear here once rule-based scene checks ship — see the
-        ViewMark Intelligence roadmap.
-      </p>
+      {issuesSummary ? (
+        <div className="rounded border border-ink-700 bg-ink-900/40 px-3 py-2 text-xs">
+          <div className="font-medium text-ink-200/85">Scene checks</div>
+          {issuesSummary.total === 0 ? (
+            <p className="mt-1 text-ink-200/55">No scene issues detected.</p>
+          ) : (
+            <div className="mt-1 flex flex-wrap gap-3 text-ink-200/75">
+              <span className="text-red-300">
+                <strong>{issuesSummary.bySeverity.CRITICAL}</strong> critical
+              </span>
+              <span className="text-amber-200">
+                <strong>{issuesSummary.bySeverity.WARNING}</strong> warning
+              </span>
+              <span className="text-blue-200">
+                <strong>{issuesSummary.bySeverity.INFO}</strong> info
+              </span>
+              <span className="text-ink-200/55">
+                ({issuesSummary.open} open · {issuesSummary.ignored} ignored ·{' '}
+                {issuesSummary.resolved} resolved)
+              </span>
+            </div>
+          )}
+        </div>
+      ) : null}
     </div>
   );
 }

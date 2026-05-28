@@ -4,6 +4,10 @@ import type {
   ModelVersionStatus,
   ProcessingJobStatus,
   ProcessingJobType,
+  SceneIssueSeverity,
+  SceneIssueSource,
+  SceneIssueStatus,
+  SceneIssueType,
 } from '@viewmark/shared';
 
 export type ProjectDto = {
@@ -138,6 +142,45 @@ export type ConversionReportDto = {
   attempt: ConversionAttemptMetadataDto | null;
 };
 
+export type SceneIssueDto = {
+  id: string;
+  modelVersionId: string;
+  type: SceneIssueType;
+  severity: SceneIssueSeverity;
+  title: string;
+  description: string;
+  meshName: string | null;
+  position: { x: number; y: number; z: number } | null;
+  source: SceneIssueSource;
+  status: SceneIssueStatus;
+  createdAt: string;
+  updatedAt: string;
+  resolvedAt: string | null;
+};
+
+export type SceneIssueSummaryDto = {
+  total: number;
+  open: number;
+  ignored: number;
+  resolved: number;
+  bySeverity: { INFO: number; WARNING: number; CRITICAL: number };
+};
+
+/**
+ * Trimmed shape we put in the public viewer payload. Excludes timestamps,
+ * status (only OPEN issues are shipped), and source (always RULE/AI from
+ * the viewer's perspective).
+ */
+export type ViewerSceneIssueDto = {
+  id: string;
+  type: SceneIssueType;
+  severity: SceneIssueSeverity;
+  title: string;
+  description: string;
+  meshName: string | null;
+  position: { x: number; y: number; z: number } | null;
+};
+
 /** Public viewer payload — everything the share link needs, nothing more. */
 export type ViewerPayloadDto = {
   shareId: string;
@@ -147,4 +190,5 @@ export type ViewerPayloadDto = {
     modelUrl: string;
   };
   comments: CommentDto[];
+  issues: ViewerSceneIssueDto[];
 };

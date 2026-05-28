@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 
 import { ConversionReport } from './conversion-report';
+import { SceneIssuesSection } from './scene-issues';
 
 type Props = {
   project: ProjectDto;
@@ -189,6 +190,11 @@ export function ProjectDetailClient({
       </section>
 
       <ConversionReport
+        modelVersionId={project.activeModelVersionId ?? latest?.id ?? null}
+        refreshKey={`${project.activeModelVersionId ?? ''}|${latest?.status ?? ''}|${latest?.updatedAt ?? ''}`}
+      />
+
+      <SceneIssuesSection
         modelVersionId={project.activeModelVersionId ?? latest?.id ?? null}
         refreshKey={`${project.activeModelVersionId ?? ''}|${latest?.status ?? ''}|${latest?.updatedAt ?? ''}`}
       />

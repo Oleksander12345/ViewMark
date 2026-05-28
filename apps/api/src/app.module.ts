@@ -9,6 +9,7 @@ import { ModelVersionsModule } from './modules/model-versions/model-versions.mod
 import { PrismaModule } from './modules/prisma/prisma.module';
 import { ProcessingModule } from './modules/processing/processing.module';
 import { ProjectsModule } from './modules/projects/projects.module';
+import { SceneIssuesModule } from './modules/scene-issues/scene-issues.module';
 import { ShareLinksModule } from './modules/share-links/share-links.module';
 import { StorageModule } from './modules/storage/storage.module';
 import { WorkspacesModule } from './modules/workspaces/workspaces.module';
@@ -26,6 +27,7 @@ import { WorkspacesModule } from './modules/workspaces/workspaces.module';
     CommentsModule,
     ShareLinksModule,
     ProcessingModule,
+    SceneIssuesModule,
     BillingModule,
   ],
 })

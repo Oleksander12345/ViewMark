@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@viewmark/db": "workspace:*",
+    "@viewmark/scene-analyzer": "workspace:*",
     "@viewmark/shared": "workspace:*",
     "@viewmark/storage": "workspace:*",
     "bullmq": "^5.8.0",

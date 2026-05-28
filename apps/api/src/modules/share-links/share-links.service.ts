@@ -105,6 +105,23 @@ export class ShareLinksService {
 
     const comments = await this.comments.list(modelVersion.id);
 
+    // Only OPEN issues are exposed to the public viewer. Status/source are
+    // intentionally omitted from the trimmed shape — the viewer doesn't
+    // need them, and excluding them keeps the payload small.
+    const issuesRaw = await this.prisma.sceneIssue.findMany({
+      where: { modelVersionId: modelVersion.id, status: 'OPEN' },
+      orderBy: [{ severity: 'desc' }, { createdAt: 'desc' }],
+    });
+    const issues = issuesRaw.map((row) => ({
+      id: row.id,
+      type: row.type,
+      severity: row.severity,
+      title: row.title,
+      description: row.description,
+      meshName: row.meshName,
+      position: parsePosition(row.positionJson),
+    }));
+
     return {
       shareId: link.shareId,
       projectName: link.project.name,
@@ -126,8 +143,16 @@ export class ShareLinksService {
         modelUrl,
       },
       comments,
+      issues,
     };
   }
+}
+
+function parsePosition(raw: unknown): { x: number; y: number; z: number } | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const p = raw as Record<string, unknown>;
+  if (typeof p.x !== 'number' || typeof p.y !== 'number' || typeof p.z !== 'number') return null;
+  return { x: p.x, y: p.y, z: p.z };
 }
 
 function toShareLinkDto(row: {

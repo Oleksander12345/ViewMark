@@ -1,6 +1,7 @@
 import 'dotenv/config';
 
 import { prisma } from '@viewmark/db';
+import { runSceneAnalysis } from '@viewmark/scene-analyzer';
 import { JOB_NAMES, QUEUE_NAMES, type ConversionMode } from '@viewmark/shared';
 import { createStorageFromEnv } from '@viewmark/storage';
 import { Worker, type Job } from 'bullmq';
@@ -8,7 +9,7 @@ import { resolve } from 'node:path';
 
 import { convertMockJob } from './converters/mock';
 import { convertWindowsLocalJob } from './converters/windows-local';
-import type { MaxConversionJobData } from './converters/types';
+import type { ConversionResult, MaxConversionJobData } from './converters/types';
 
 function resolveMode(): ConversionMode {
   const raw = (process.env.MAX_CONVERTER_MODE ?? 'mock').toLowerCase();
@@ -43,10 +44,36 @@ async function main(): Promise<void> {
         // Unknown job in this queue — ignore rather than crash.
         return { skipped: true, reason: `unknown job name: ${job.name}` };
       }
-      if (mode === 'mock') {
-        return convertMockJob({ job, prisma, storage, env: process.env });
+      const result: ConversionResult =
+        mode === 'mock'
+          ? await convertMockJob({ job, prisma, storage, env: process.env })
+          : await convertWindowsLocalJob({ job, prisma, storage, env: process.env });
+
+      // Non-fatal scene analysis after a successful conversion. Both mock
+      // and windows-local produce a .glb at processedKey, so the analyzer
+      // doesn't need to care which path produced it.
+      if (result.status === 'READY') {
+        await runSceneAnalysis({
+          prisma,
+          storage,
+          modelVersionId: job.data.modelVersionId,
+          processedKey: result.processedKey,
+          format: 'GLB',
+          onEvent: (event, payload) => {
+            // eslint-disable-next-line no-console
+            console.log(
+              JSON.stringify({
+                ts: new Date().toISOString(),
+                tag: 'max-converter',
+                event: `scene-analysis.${event}`,
+                ...payload,
+              }),
+            );
+          },
+        });
       }
-      return convertWindowsLocalJob({ job, prisma, storage, env: process.env });
+
+      return result;
     },
     {
       connection: {
