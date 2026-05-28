@@ -51,7 +51,9 @@ export function ViewerCanvas({ payload }: Props) {
   const [pendingAnchor, setPendingAnchor] = useState<CommentAnchor | null>(null);
   const [openCommentId, setOpenCommentId] = useState<string | null>(null);
   const [openIssueId, setOpenIssueId] = useState<string | null>(null);
-  const [showIssuesPanel, setShowIssuesPanel] = useState(false);
+  // Single side panel — tabs swap between Issues and Comments. Replaces
+  // the older two-toggle pattern so the HUD stays uncluttered.
+  const [panelTab, setPanelTab] = useState<'comments' | 'issues' | null>(null);
   const [loadingProgress, setLoadingProgress] = useState<number | null>(0);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [metadata, setMetadata] = useState<SceneMetadata | null>(null);
@@ -258,7 +260,7 @@ export function ViewerCanvas({ payload }: Props) {
             style={{ display: 'none', left: 0, top: 0 }}
             onClick={() => {
               setOpenIssueId(issue.id);
-              setShowIssuesPanel(false);
+              setPanelTab(null);
             }}
             className={`pointer-events-auto absolute h-5 w-5 rounded-sm shadow ring-2 ring-white/80 ${ISSUE_PIN_STYLES[issue.severity]}`}
             title={issue.title}
@@ -276,25 +278,29 @@ export function ViewerCanvas({ payload }: Props) {
       </div>
 
       <div className="pointer-events-none absolute right-4 top-4 flex flex-col items-end gap-2">
-        <button
-          onClick={onResetCamera}
-          title="Re-center camera around the model"
-          className="pointer-events-auto rounded-md bg-white/95 px-3 py-1.5 text-xs font-medium text-ink-900 shadow hover:bg-white"
-        >
-          Reset camera
-        </button>
-        {issues.length > 0 ? (
-          <button
-            onClick={() => setShowIssuesPanel((v) => !v)}
-            title="Scene issues"
-            className="pointer-events-auto inline-flex items-center gap-1 rounded-md bg-amber-400/95 px-3 py-1.5 text-xs font-medium text-ink-900 shadow hover:bg-amber-300"
+        <div className="pointer-events-auto inline-flex overflow-hidden rounded-md shadow ring-1 ring-black/10">
+          <HudButton onClick={onResetCamera} title="Re-center camera around the model">
+            Reset camera
+          </HudButton>
+          <HudButton
+            onClick={() => setPanelTab((t) => (t === 'comments' ? null : 'comments'))}
+            active={panelTab === 'comments'}
+            title="Client comments left on this model"
           >
-            Issues
-            <span className="rounded bg-black/15 px-1.5 text-[10px] font-semibold">
-              {issues.length}
-            </span>
-          </button>
-        ) : null}
+            <span>Comments</span>
+            <HudCount value={comments.length} />
+          </HudButton>
+          {issues.length > 0 ? (
+            <HudButton
+              onClick={() => setPanelTab((t) => (t === 'issues' ? null : 'issues'))}
+              active={panelTab === 'issues'}
+              title="Design QA issues detected by ViewMark"
+            >
+              <span>Issues</span>
+              <HudCount value={issues.length} tone="amber" />
+            </HudButton>
+          ) : null}
+        </div>
         {devHelpersEnabled ? (
           <span className="pointer-events-none rounded bg-purple-500/30 px-2 py-0.5 text-[10px] uppercase tracking-wide text-purple-100">
             dev helpers on
@@ -334,17 +340,62 @@ export function ViewerCanvas({ payload }: Props) {
         <IssuePopover issue={openIssue} onClose={() => setOpenIssueId(null)} />
       ) : null}
 
-      {showIssuesPanel ? (
-        <IssuesPanel
+      {panelTab ? (
+        <SidePanel
+          tab={panelTab}
+          onTabChange={setPanelTab}
+          onClose={() => setPanelTab(null)}
+          comments={comments}
           issues={issues}
-          onClose={() => setShowIssuesPanel(false)}
+          allowComments={payload.allowComments}
+          onOpenComment={(id) => {
+            setPanelTab(null);
+            setOpenCommentId(id);
+          }}
           onOpenIssue={(id) => {
-            setShowIssuesPanel(false);
+            setPanelTab(null);
             setOpenIssueId(id);
           }}
         />
       ) : null}
     </div>
+  );
+}
+
+function HudButton({
+  onClick,
+  active,
+  title,
+  children,
+}: {
+  onClick: () => void;
+  active?: boolean;
+  title?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={title}
+      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition ${
+        active
+          ? 'bg-ink-900 text-white'
+          : 'bg-white/95 text-ink-900 hover:bg-white'
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function HudCount({ value, tone = 'neutral' }: { value: number; tone?: 'neutral' | 'amber' }) {
+  const cls =
+    tone === 'amber'
+      ? 'bg-amber-400/90 text-ink-900'
+      : 'bg-black/15 text-current';
+  return (
+    <span className={`rounded px-1.5 text-[10px] font-semibold ${cls}`}>{value}</span>
   );
 }
 
@@ -366,43 +417,158 @@ const ISSUE_BADGE_STYLES: Record<ViewerSceneIssueDto['severity'], string> = {
   CRITICAL: 'bg-red-500/25 text-red-100 ring-red-400/40',
 };
 
-function IssuesPanel({
-  issues,
+/**
+ * Unified side panel. Tabs let a client jump between issues and comments
+ * without juggling two HUD toggles. Empty states explain how to interact
+ * (drop a comment by clicking the model, etc.) so a first-time visitor
+ * isn't staring at a blank list.
+ */
+function SidePanel({
+  tab,
+  onTabChange,
   onClose,
+  comments,
+  issues,
+  allowComments,
+  onOpenComment,
   onOpenIssue,
 }: {
-  issues: ViewerSceneIssueDto[];
+  tab: 'comments' | 'issues';
+  onTabChange: (t: 'comments' | 'issues') => void;
   onClose: () => void;
+  comments: CommentDto[];
+  issues: ViewerSceneIssueDto[];
+  allowComments: boolean;
+  onOpenComment: (id: string) => void;
   onOpenIssue: (id: string) => void;
 }) {
   return (
-    <div className="absolute left-4 top-16 w-[min(360px,90vw)] rounded-lg bg-ink-900/95 p-4 shadow-2xl ring-1 ring-white/10">
-      <div className="flex items-center justify-between">
-        <div className="text-sm font-medium text-white">Scene issues ({issues.length})</div>
-        <button onClick={onClose} className="text-xs text-white/60 hover:text-white">
+    <div className="absolute right-4 top-16 w-[min(360px,90vw)] rounded-lg bg-ink-900/95 shadow-2xl ring-1 ring-white/10">
+      <div className="flex items-center justify-between px-4 pt-3">
+        <div className="inline-flex overflow-hidden rounded-md border border-white/15">
+          <PanelTab active={tab === 'comments'} onClick={() => onTabChange('comments')}>
+            Comments
+            <span className="ml-1.5 rounded bg-white/10 px-1 text-[10px] font-semibold">
+              {comments.length}
+            </span>
+          </PanelTab>
+          <PanelTab active={tab === 'issues'} onClick={() => onTabChange('issues')}>
+            Issues
+            <span className="ml-1.5 rounded bg-white/10 px-1 text-[10px] font-semibold">
+              {issues.length}
+            </span>
+          </PanelTab>
+        </div>
+        <button
+          onClick={onClose}
+          aria-label="Close panel"
+          className="text-xs text-white/60 hover:text-white"
+        >
           Close
         </button>
       </div>
-      <ul className="mt-2 max-h-[60vh] divide-y divide-white/10 overflow-y-auto">
-        {issues.map((issue) => (
-          <li key={issue.id}>
-            <button
-              onClick={() => onOpenIssue(issue.id)}
-              className="w-full py-2 text-left hover:bg-white/5"
-            >
-              <div className="flex items-center gap-2">
-                <span
-                  className={`rounded px-2 py-0.5 text-[10px] uppercase tracking-wide ring-1 ${ISSUE_BADGE_STYLES[issue.severity]}`}
+
+      <div className="max-h-[60vh] overflow-y-auto px-4 pb-3 pt-2">
+        {tab === 'issues' ? (
+          issues.length === 0 ? (
+            <PanelEmpty
+              title="No design issues detected."
+              body="The deterministic scene analyzer flagged nothing on this model."
+            />
+          ) : (
+            <ul className="divide-y divide-white/10">
+              {issues.map((issue) => (
+                <li key={issue.id}>
+                  <button
+                    onClick={() => onOpenIssue(issue.id)}
+                    className="w-full py-2 text-left hover:bg-white/5"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`rounded px-2 py-0.5 text-[10px] uppercase tracking-wide ring-1 ${ISSUE_BADGE_STYLES[issue.severity]}`}
+                      >
+                        {issue.severity}
+                      </span>
+                      <span className="text-sm font-medium text-white">{issue.title}</span>
+                    </div>
+                    <p className="mt-1 line-clamp-2 text-xs text-white/65">{issue.description}</p>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )
+        ) : comments.length === 0 ? (
+          <PanelEmpty
+            title="No comments yet."
+            body={
+              allowComments
+                ? 'Click anywhere on the model to leave a comment. Pins appear on the scene for the designer to review.'
+                : 'The designer hasn’t opened comments for this review link.'
+            }
+          />
+        ) : (
+          <ul className="divide-y divide-white/10">
+            {comments.map((c) => (
+              <li key={c.id}>
+                <button
+                  onClick={() => onOpenComment(c.id)}
+                  className="w-full py-2 text-left hover:bg-white/5"
                 >
-                  {issue.severity}
-                </span>
-                <span className="text-sm font-medium text-white">{issue.title}</span>
-              </div>
-              <p className="mt-1 line-clamp-2 text-xs text-white/65">{issue.description}</p>
-            </button>
-          </li>
-        ))}
-      </ul>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold ${
+                        c.resolved ? 'bg-emerald-500/80 text-white' : 'bg-amber-400/95 text-black'
+                      }`}
+                    >
+                      {(c.authorName ?? 'A').slice(0, 1).toUpperCase()}
+                    </span>
+                    <span className="text-sm font-medium text-white">
+                      {c.authorName ?? 'Anonymous'}
+                    </span>
+                    {c.resolved ? (
+                      <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-emerald-200">
+                        resolved
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="mt-1 line-clamp-2 text-xs text-white/65">{c.body}</p>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function PanelTab({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`inline-flex items-center px-2.5 py-1 text-xs ${
+        active ? 'bg-white/15 text-white' : 'text-white/60 hover:bg-white/5 hover:text-white/85'
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function PanelEmpty({ title, body }: { title: string; body: string }) {
+  return (
+    <div className="py-6 text-center">
+      <p className="text-sm font-medium text-white/85">{title}</p>
+      <p className="mx-auto mt-1 max-w-[240px] text-xs text-white/55">{body}</p>
     </div>
   );
 }

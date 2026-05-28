@@ -1,14 +1,27 @@
 'use client';
 
-import type { SceneAnalysisResponseDto, SceneIssueDto } from '@viewmark/contracts';
-import type { SceneIssueSeverity, SceneIssueStatus } from '@viewmark/shared';
-import { useEffect, useState } from 'react';
+import type { SceneIssueDto } from '@viewmark/contracts';
+import type {
+  SceneIssueSeverity,
+  SceneIssueSource,
+  SceneIssueStatus,
+} from '@viewmark/shared';
+import { useMemo, useState } from 'react';
 
 import { api } from '@/lib/api';
+import {
+  DEFAULT_ISSUE_FILTERS,
+  ISSUE_GROUP_ORDER,
+  filterIssues,
+  groupIssuesBySeverity,
+  type IssueFilters,
+  type IssueGroupKey,
+} from '@/lib/intelligence';
 
 type Props = {
   modelVersionId: string | null;
-  refreshKey: unknown;
+  issues: SceneIssueDto[];
+  onIssuesChanged: (next: SceneIssueDto[]) => void;
 };
 
 const SEVERITY_STYLES: Record<SceneIssueSeverity, string> = {
@@ -23,57 +36,38 @@ const STATUS_STYLES: Record<SceneIssueStatus, string> = {
   RESOLVED: 'text-emerald-300',
 };
 
-export function SceneIssuesSection({ modelVersionId, refreshKey }: Props) {
-  const [issues, setIssues] = useState<SceneIssueDto[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [sceneAnalysis, setSceneAnalysis] = useState<SceneAnalysisResponseDto | null>(null);
-  // AI regenerate UX state: drives the inline button/banner. Reset on
-  // every modelVersion change so a previous error doesn't leak.
-  const [aiBusy, setAiBusy] = useState(false);
-  const [aiNotice, setAiNotice] = useState<{
-    tone: 'success' | 'warn' | 'error';
-    message: string;
-  } | null>(null);
+const SOURCE_LABELS: Record<SceneIssueSource, string> = {
+  RULE: 'Rule',
+  AI: 'AI',
+  MANUAL: 'Manual',
+};
 
-  async function reloadIssues() {
-    if (!modelVersionId) return;
-    const rows = await api.listSceneIssues(modelVersionId);
-    setIssues(rows);
-  }
+const GROUP_LABELS: Record<IssueGroupKey, string> = {
+  CRITICAL: 'Critical',
+  WARNING: 'Warning',
+  INFO: 'Info',
+};
 
-  useEffect(() => {
-    if (!modelVersionId) {
-      setIssues(null);
-      setSceneAnalysis(null);
-      setAiNotice(null);
-      return;
-    }
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-    setAiNotice(null);
-    Promise.all([
-      api.listSceneIssues(modelVersionId),
-      api.getSceneAnalysis(modelVersionId).catch(() => null),
-    ])
-      .then(([rows, analysis]) => {
-        if (cancelled) return;
-        setIssues(rows);
-        setSceneAnalysis(analysis);
-      })
-      .catch((err) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load issues');
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [modelVersionId, refreshKey]);
+/**
+ * Design QA panel: deterministic + manual issue list, filterable and
+ * grouped by severity. The `ai.summary` issue is intentionally **not**
+ * rendered here — it lives in its own `<AiSummaryCard>` so the AI
+ * surface stays premium-looking.
+ *
+ * Filter / group rules live in `lib/intelligence.ts` and are exercised
+ * by unit tests in `lib/intelligence.test.ts`.
+ */
+export function SceneIssuesSection({ modelVersionId, issues, onIssuesChanged }: Props) {
+  const [filters, setFilters] = useState<IssueFilters>(DEFAULT_ISSUE_FILTERS);
 
-  async function applyAction(action: 'resolve' | 'ignore' | 'reopen', issueId: string) {
+  const visible = useMemo(() => filterIssues(issues, filters), [issues, filters]);
+  const groups = useMemo(() => groupIssuesBySeverity(visible), [visible]);
+  const visibleCount = ISSUE_GROUP_ORDER.reduce((n, k) => n + groups[k].length, 0);
+
+  async function applyAction(
+    action: 'resolve' | 'ignore' | 'reopen',
+    issueId: string,
+  ) {
     const fn =
       action === 'resolve'
         ? api.resolveSceneIssue
@@ -81,230 +75,249 @@ export function SceneIssuesSection({ modelVersionId, refreshKey }: Props) {
           ? api.ignoreSceneIssue
           : api.reopenSceneIssue;
     const updated = await fn(issueId);
-    setIssues((prev) => (prev ? prev.map((i) => (i.id === updated.id ? updated : i)) : prev));
+    onIssuesChanged(issues.map((i) => (i.id === updated.id ? updated : i)));
   }
-
-  async function handleRegenerateAi() {
-    if (!modelVersionId || aiBusy) return;
-    setAiBusy(true);
-    setAiNotice(null);
-    try {
-      const { status, body, raw } = await api.regenerateAiSummary(modelVersionId);
-      if (status === 200 && body?.status === 'persisted') {
-        setAiNotice({
-          tone: 'success',
-          message: `AI summary regenerated (model: ${body.model}, prompt v${body.promptVersion}).`,
-        });
-        await reloadIssues();
-        // Pick up the freshly cleared aiSummaryError marker.
-        const next = await api.getSceneAnalysis(modelVersionId).catch(() => null);
-        setSceneAnalysis(next);
-      } else if (status === 503 && body?.status === 'skipped') {
-        setAiNotice({
-          tone: 'warn',
-          message: `AI summary is disabled: ${body.reason}. Set ANTHROPIC_API_KEY and unset AI_SUMMARY_DISABLED to enable.`,
-        });
-      } else if (status === 502 && body?.status === 'failed') {
-        // The previous valid summary is preserved on the server, so we don't
-        // touch the rendered issues list — just surface the failure.
-        setAiNotice({ tone: 'error', message: `AI summary failed: ${body.error}` });
-        const next = await api.getSceneAnalysis(modelVersionId).catch(() => null);
-        setSceneAnalysis(next);
-      } else if (status === 409) {
-        setAiNotice({
-          tone: 'warn',
-          message:
-            'Scene analysis has not run for this version yet. Wait for processing to complete and try again.',
-        });
-      } else {
-        setAiNotice({
-          tone: 'error',
-          message: `AI summary failed (HTTP ${status}): ${raw || 'unknown error'}`,
-        });
-      }
-    } catch (err) {
-      setAiNotice({
-        tone: 'error',
-        message: err instanceof Error ? err.message : 'AI summary network error',
-      });
-    } finally {
-      setAiBusy(false);
-    }
-  }
-
-  const list = issues ?? [];
-  const open = list.filter((i) => i.status === 'OPEN').length;
-  const ignored = list.filter((i) => i.status === 'IGNORED').length;
-  const resolved = list.filter((i) => i.status === 'RESOLVED').length;
-  const hasAiSummary = list.some((i) => i.source === 'AI' && i.type === 'ai.summary');
-  const canRegenerateAi = Boolean(modelVersionId && sceneAnalysis?.available);
-  const aiSummaryError = sceneAnalysis?.aiSummaryError ?? null;
 
   return (
-    <section className="rounded-md border border-ink-700 bg-ink-900/50 p-5">
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="text-lg font-medium">Issues</h2>
-        <div className="flex items-center gap-2">
-          {loading ? <span className="text-xs text-ink-200/50">refreshing…</span> : null}
-          <button
-            type="button"
-            onClick={handleRegenerateAi}
-            disabled={!canRegenerateAi || aiBusy}
-            title={
-              canRegenerateAi
-                ? hasAiSummary
-                  ? 'Re-run the AI summary for this model version'
-                  : 'Generate the AI summary for this model version'
-                : 'Scene analysis has not produced a snapshot yet'
-            }
-            className="rounded-md border border-violet-400/30 bg-violet-500/10 px-2.5 py-1 text-[11px] font-medium text-violet-100 hover:bg-violet-500/20 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            {aiBusy
-              ? 'Generating…'
-              : hasAiSummary
-                ? 'Regenerate AI summary'
-                : 'Generate AI summary'}
-          </button>
+    <section
+      aria-label="Design QA"
+      className="rounded-md border border-ink-700 bg-ink-900/50 p-5"
+    >
+      <header className="flex flex-wrap items-baseline justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-medium">Design QA</h2>
+          <p className="mt-0.5 text-xs text-ink-200/55">
+            Issues detected by the deterministic scene analyzer. The AI
+            review is shown separately above.
+          </p>
         </div>
-      </div>
-
-      {aiNotice ? (
-        <p
-          className={`mt-3 rounded-md border px-3 py-2 text-xs ${
-            aiNotice.tone === 'success'
-              ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-100'
-              : aiNotice.tone === 'warn'
-                ? 'border-amber-400/30 bg-amber-500/10 text-amber-100'
-                : 'border-red-400/30 bg-red-500/10 text-red-100'
-          }`}
-        >
-          {aiNotice.message}
-        </p>
-      ) : null}
-
-      {aiSummaryError && (!aiNotice || aiNotice.tone !== 'success') ? (
-        <p className="mt-3 rounded-md border border-red-400/30 bg-red-500/5 px-3 py-2 text-xs text-red-100/85">
-          <span className="font-medium">Last AI summary error:</span> {aiSummaryError.message}
-          <span className="ml-2 text-red-100/55">
-            ({new Date(aiSummaryError.generatedAt).toLocaleString()}
-            {aiSummaryError.model ? `, ${aiSummaryError.model}` : ''})
+        {modelVersionId ? (
+          <span className="text-[11px] text-ink-200/50">
+            Showing <strong className="text-ink-200/90">{visibleCount}</strong> of{' '}
+            {issues.filter((i) => !(i.source === 'AI' && i.type === 'ai.summary')).length}
           </span>
-        </p>
-      ) : null}
-
-      {error ? <p className="mt-3 text-sm text-red-300">{error}</p> : null}
+        ) : null}
+      </header>
 
       {!modelVersionId ? (
-        <p className="mt-2 text-sm text-ink-200/60">
-          Issues are computed after a model becomes ready.
-        </p>
-      ) : list.length === 0 ? (
-        <p className="mt-2 text-sm text-ink-200/60">No scene issues detected yet.</p>
+        <EmptyState title="Issues are computed after a model becomes ready." />
       ) : (
         <>
-          <div className="mt-2 flex flex-wrap gap-3 text-xs text-ink-200/75">
-            <span>
-              <strong className="text-ink-200">{list.length}</strong> total
-            </span>
-            <span>
-              <strong className="text-amber-200">{open}</strong> open
-            </span>
-            <span>
-              <strong className="text-ink-200/55">{ignored}</strong> ignored
-            </span>
-            <span>
-              <strong className="text-emerald-300">{resolved}</strong> resolved
-            </span>
-          </div>
-          <ul className="mt-3 divide-y divide-ink-700">
-            {list.map((issue) => (
-              <li key={issue.id} className="py-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className={`rounded px-2 py-0.5 text-[10px] uppercase tracking-wide ring-1 ${SEVERITY_STYLES[issue.severity]}`}
-                      >
-                        {issue.severity}
-                      </span>
-                      {issue.source === 'AI' ? (
-                        <span
-                          className="rounded bg-violet-500/15 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-violet-200 ring-1 ring-violet-400/30"
-                          title="Generated by AI from the deterministic scene analysis"
-                        >
-                          AI
-                        </span>
-                      ) : null}
-                      <span className="text-sm font-medium">{issue.title}</span>
-                      {issue.meshName ? (
-                        <span className="rounded bg-ink-700 px-2 py-0.5 text-[10px] font-medium text-ink-200/90">
-                          mesh:{' '}
-                          <span className="font-mono">{issue.meshName}</span>
-                        </span>
-                      ) : null}
-                      <span className={`text-[10px] uppercase ${STATUS_STYLES[issue.status]}`}>
-                        {issue.status.toLowerCase()}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-xs text-ink-200/75">{issue.description}</p>
-                    <p className="mt-1 font-mono text-[10px] text-ink-200/40">{issue.type}</p>
-                    <IssueDetails issue={issue} />
-                  </div>
-                  <div className="flex shrink-0 flex-col gap-1">
-                    {issue.status !== 'RESOLVED' ? (
-                      <button
-                        onClick={() => applyAction('resolve', issue.id)}
-                        className="rounded-md border border-ink-600 px-2 py-1 text-[10px] hover:bg-ink-800"
-                      >
-                        Resolve
-                      </button>
-                    ) : null}
-                    {issue.status !== 'IGNORED' && issue.status !== 'RESOLVED' ? (
-                      <button
-                        onClick={() => applyAction('ignore', issue.id)}
-                        className="rounded-md border border-ink-600 px-2 py-1 text-[10px] hover:bg-ink-800"
-                      >
-                        Ignore
-                      </button>
-                    ) : null}
-                    {issue.status !== 'OPEN' ? (
-                      <button
-                        onClick={() => applyAction('reopen', issue.id)}
-                        className="rounded-md border border-ink-600 px-2 py-1 text-[10px] hover:bg-ink-800"
-                      >
-                        Reopen
-                      </button>
-                    ) : null}
-                  </div>
-                </div>
-              </li>
-            ))}
-          </ul>
+          <Filters filters={filters} onChange={setFilters} />
+
+          {visibleCount === 0 ? (
+            <EmptyState
+              title={
+                issues.length === 0
+                  ? 'No scene issues detected yet.'
+                  : 'No issues match the current filters.'
+              }
+              subtitle={
+                issues.length === 0
+                  ? 'Issues appear here once scene analysis finishes.'
+                  : 'Try widening status or severity.'
+              }
+            />
+          ) : (
+            <ul className="mt-4 space-y-5">
+              {ISSUE_GROUP_ORDER.map((g) => {
+                const rows = groups[g];
+                if (rows.length === 0) return null;
+                return (
+                  <li key={g}>
+                    <GroupHeading kind={g} count={rows.length} />
+                    <ul className="mt-2 divide-y divide-ink-700/70 rounded-md border border-ink-700/70 bg-ink-900/30">
+                      {rows.map((issue) => (
+                        <li key={issue.id} className="px-4 py-3">
+                          <IssueRow issue={issue} onAction={applyAction} />
+                        </li>
+                      ))}
+                    </ul>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </>
       )}
     </section>
   );
 }
 
+// ---------------------------------------------------------------------------
+
+function Filters({
+  filters,
+  onChange,
+}: {
+  filters: IssueFilters;
+  onChange: (next: IssueFilters) => void;
+}) {
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-[11px]">
+      <Toggle
+        label="Status"
+        value={filters.status}
+        options={[
+          { v: 'OPEN', l: 'Open' },
+          { v: 'IGNORED', l: 'Ignored' },
+          { v: 'RESOLVED', l: 'Resolved' },
+          { v: 'ALL', l: 'All' },
+        ]}
+        onChange={(v) => onChange({ ...filters, status: v as IssueFilters['status'] })}
+      />
+      <Toggle
+        label="Severity"
+        value={filters.severity}
+        options={[
+          { v: 'CRITICAL', l: 'Critical' },
+          { v: 'WARNING', l: 'Warning' },
+          { v: 'INFO', l: 'Info' },
+          { v: 'ALL', l: 'All' },
+        ]}
+        onChange={(v) => onChange({ ...filters, severity: v as IssueFilters['severity'] })}
+      />
+      <Toggle
+        label="Source"
+        value={filters.source}
+        options={[
+          { v: 'RULE', l: 'Rule' },
+          { v: 'AI', l: 'AI' },
+          { v: 'MANUAL', l: 'Manual' },
+          { v: 'ALL', l: 'All' },
+        ]}
+        onChange={(v) => onChange({ ...filters, source: v as IssueFilters['source'] })}
+      />
+    </div>
+  );
+}
+
+function Toggle<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: Array<{ v: T; l: string }>;
+  onChange: (v: T) => void;
+}) {
+  return (
+    <div className="flex items-center gap-1.5">
+      <span className="text-ink-200/45">{label}</span>
+      <div className="inline-flex overflow-hidden rounded-md border border-ink-700">
+        {options.map((opt) => (
+          <button
+            key={opt.v}
+            type="button"
+            onClick={() => onChange(opt.v)}
+            className={`px-2 py-0.5 text-[11px] transition ${
+              opt.v === value
+                ? 'bg-ink-700/80 text-ink-50'
+                : 'text-ink-200/65 hover:bg-ink-800/60'
+            }`}
+          >
+            {opt.l}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function GroupHeading({ kind, count }: { kind: IssueGroupKey; count: number }) {
+  const tone =
+    kind === 'CRITICAL'
+      ? 'text-red-200'
+      : kind === 'WARNING'
+        ? 'text-amber-200'
+        : 'text-blue-200';
+  return (
+    <h3 className="flex items-baseline gap-2 text-[11px] font-medium uppercase tracking-wide">
+      <span className={tone}>{GROUP_LABELS[kind]}</span>
+      <span className="text-ink-200/40">·</span>
+      <span className="text-ink-200/55">{count}</span>
+    </h3>
+  );
+}
+
+function IssueRow({
+  issue,
+  onAction,
+}: {
+  issue: SceneIssueDto;
+  onAction: (action: 'resolve' | 'ignore' | 'reopen', id: string) => Promise<void>;
+}) {
+  return (
+    <div className="flex items-start justify-between gap-3">
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className={`rounded px-2 py-0.5 text-[10px] uppercase tracking-wide ring-1 ${SEVERITY_STYLES[issue.severity]}`}
+          >
+            {issue.severity}
+          </span>
+          <span className="rounded bg-ink-700/70 px-2 py-0.5 text-[10px] uppercase tracking-wide text-ink-200/80">
+            {SOURCE_LABELS[issue.source]}
+          </span>
+          <span className="text-sm font-medium">{issue.title}</span>
+          {issue.meshName ? (
+            <span className="rounded bg-ink-800 px-2 py-0.5 text-[10px] font-medium text-ink-200/90">
+              mesh: <span className="font-mono">{issue.meshName}</span>
+            </span>
+          ) : null}
+          <span className={`text-[10px] uppercase ${STATUS_STYLES[issue.status]}`}>
+            {issue.status.toLowerCase()}
+          </span>
+        </div>
+        <p className="mt-1 text-xs text-ink-200/75">{issue.description}</p>
+        <p className="mt-1 font-mono text-[10px] text-ink-200/40">{issue.type}</p>
+        <IssueDetails issue={issue} />
+      </div>
+      <div className="flex shrink-0 flex-col gap-1">
+        {issue.status !== 'RESOLVED' ? (
+          <button
+            onClick={() => onAction('resolve', issue.id)}
+            className="rounded-md border border-ink-600 px-2 py-1 text-[10px] hover:bg-ink-800"
+          >
+            Resolve
+          </button>
+        ) : null}
+        {issue.status !== 'IGNORED' && issue.status !== 'RESOLVED' ? (
+          <button
+            onClick={() => onAction('ignore', issue.id)}
+            className="rounded-md border border-ink-600 px-2 py-1 text-[10px] hover:bg-ink-800"
+          >
+            Ignore
+          </button>
+        ) : null}
+        {issue.status !== 'OPEN' ? (
+          <button
+            onClick={() => onAction('reopen', issue.id)}
+            className="rounded-md border border-ink-600 px-2 py-1 text-[10px] hover:bg-ink-800"
+          >
+            Reopen
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 /**
- * Compact `<details>` disclosure for per-issue metadata. Missing-texture
- * paths get a dedicated collapsed list; other metadata renders as
- * tabular key/value pairs.
+ * Per-row collapsible technical metadata. AI summary rows are handled by
+ * `<AiSummaryCard>` and never reach this renderer.
  */
 function IssueDetails({ issue }: { issue: SceneIssueDto }) {
   const meta = issue.metadata;
   if (!meta) return null;
-
-  if (issue.source === 'AI' && issue.type === 'ai.summary') {
-    return <AiSummaryDetails meta={meta} />;
-  }
 
   const isMissingTextures = issue.type === 'scene.texture.missing';
   const paths = Array.isArray(meta.paths)
     ? (meta.paths.filter((p) => typeof p === 'string') as string[])
     : [];
 
-  // Filter out fields we render specially.
   const rest = Object.entries(meta).filter(
     ([k]) => !(isMissingTextures && (k === 'paths' || k === 'count')),
   );
@@ -314,7 +327,7 @@ function IssueDetails({ issue }: { issue: SceneIssueDto }) {
 
   return (
     <details className="mt-2 rounded border border-ink-700 bg-ink-900/40 px-3 py-2 text-[11px]">
-      <summary className="cursor-pointer select-none text-ink-200/85">Details</summary>
+      <summary className="cursor-pointer select-none text-ink-200/85">Technical details</summary>
       {isMissingTextures && paths.length > 0 ? (
         <div className="mt-2">
           <div className="text-ink-200/70">
@@ -343,77 +356,13 @@ function IssueDetails({ issue }: { issue: SceneIssueDto }) {
   );
 }
 
-const AI_PRIORITY_STYLES: Record<'low' | 'medium' | 'high', string> = {
-  low: 'bg-emerald-500/15 text-emerald-200 ring-emerald-400/30',
-  medium: 'bg-amber-500/15 text-amber-200 ring-amber-400/30',
-  high: 'bg-red-500/20 text-red-100 ring-red-400/40',
-};
-
-/**
- * Dedicated renderer for `ai.summary` issues. Pulls structured fields out
- * of metadata and lays them out as the AI step intended — no fallthrough to
- * the raw key/value renderer.
- */
-function AiSummaryDetails({ meta }: { meta: Record<string, unknown> }) {
-  const priorityRaw = typeof meta.priority === 'string' ? meta.priority.toLowerCase() : null;
-  const priority =
-    priorityRaw === 'low' || priorityRaw === 'medium' || priorityRaw === 'high' ? priorityRaw : null;
-  const recommendations = pickStringArray(meta.recommendations);
-  const riskAreas = pickStringArray(meta.riskAreas);
-  const clientSummary =
-    typeof meta.clientFriendlySummary === 'string' ? meta.clientFriendlySummary : null;
-  const model = typeof meta.model === 'string' ? meta.model : null;
-
+function EmptyState({ title, subtitle }: { title: string; subtitle?: string }) {
   return (
-    <div className="mt-2 space-y-2 rounded border border-violet-500/20 bg-violet-500/[0.04] px-3 py-2 text-[11px]">
-      <div className="flex flex-wrap items-center gap-2">
-        {priority ? (
-          <span
-            className={`rounded px-2 py-0.5 text-[10px] font-medium uppercase ring-1 ${AI_PRIORITY_STYLES[priority]}`}
-          >
-            priority: {priority}
-          </span>
-        ) : null}
-        {model ? (
-          <span className="font-mono text-[10px] text-ink-200/45">{model}</span>
-        ) : null}
-      </div>
-
-      {recommendations.length > 0 ? (
-        <div>
-          <div className="text-ink-200/70">Recommendations</div>
-          <ul className="mt-1 list-disc space-y-1 pl-4 text-ink-200/90">
-            {recommendations.map((r, i) => (
-              <li key={i}>{r}</li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-
-      {riskAreas.length > 0 ? (
-        <div>
-          <div className="text-ink-200/70">Risk areas to double-check</div>
-          <ul className="mt-1 list-disc space-y-1 pl-4 text-ink-200/90">
-            {riskAreas.map((r, i) => (
-              <li key={i}>{r}</li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-
-      {clientSummary ? (
-        <div>
-          <div className="text-ink-200/70">For the client</div>
-          <p className="mt-1 italic text-ink-200/85">{clientSummary}</p>
-        </div>
-      ) : null}
+    <div className="mt-4 rounded-md border border-dashed border-ink-700 bg-ink-900/30 px-4 py-5 text-center text-sm">
+      <p className="text-ink-100/90">{title}</p>
+      {subtitle ? <p className="mt-1 text-xs text-ink-200/55">{subtitle}</p> : null}
     </div>
   );
-}
-
-function pickStringArray(v: unknown): string[] {
-  if (!Array.isArray(v)) return [];
-  return v.filter((x): x is string => typeof x === 'string' && x.length > 0);
 }
 
 function formatValue(v: unknown): string {

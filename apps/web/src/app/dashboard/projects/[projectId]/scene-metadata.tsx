@@ -10,6 +10,8 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { api } from '@/lib/api';
 
+import { CollapsibleSection } from './collapsible-section';
+
 type Props = {
   modelVersionId: string | null;
   refreshKey: unknown;
@@ -54,20 +56,19 @@ export function SceneMetadataSection({ modelVersionId, refreshKey }: Props) {
   }, [modelVersionId, refreshKey]);
 
   return (
-    <section className="rounded-md border border-ink-700 bg-ink-900/50 p-5">
-      <div className="flex items-center justify-between">
-        <h2 className="text-lg font-medium">Scene metadata</h2>
-        {loading ? <span className="text-xs text-ink-200/50">refreshing…</span> : null}
-      </div>
-
-      {error ? <p className="mt-3 text-sm text-red-300">{error}</p> : null}
+    <CollapsibleSection
+      title="Scene Metadata"
+      hint="Mesh / triangle / material counts, bounds, and the heaviest meshes."
+      trailing={loading ? <span className="text-xs text-ink-200/50">refreshing…</span> : null}
+    >
+      {error ? <p className="mb-3 text-sm text-red-300">{error}</p> : null}
 
       {!modelVersionId ? (
-        <p className="mt-2 text-sm text-ink-200/60">
+        <p className="text-sm text-ink-200/60">
           Computed automatically after a model becomes ready.
         </p>
       ) : !data ? null : !data.available ? (
-        <p className="mt-2 text-sm text-ink-200/60">
+        <p className="text-sm text-ink-200/60">
           {data.error
             ? 'Scene analysis is not available yet. The latest run failed — see details below.'
             : 'Scene analysis has not run for this version yet.'}
@@ -83,7 +84,7 @@ export function SceneMetadataSection({ modelVersionId, refreshKey }: Props) {
       ) : data.sceneAnalysis ? (
         <SceneMetadataBody analysis={data.sceneAnalysis} error={data.error} />
       ) : null}
-    </section>
+    </CollapsibleSection>
   );
 }
 

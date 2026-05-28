@@ -10,6 +10,8 @@ import { useEffect, useState } from 'react';
 
 import { api } from '@/lib/api';
 
+import { CollapsibleSection } from './collapsible-section';
+
 type Props = {
   modelVersionId: string | null;
   /** Re-fetch when the active version flips. */
@@ -63,34 +65,35 @@ export function ConversionReport({ modelVersionId, refreshKey }: Props) {
     };
   }, [modelVersionId, refreshKey]);
 
-  if (!modelVersionId) {
-    return (
-      <section className="rounded-md border border-ink-700 bg-ink-900/50 p-5">
-        <h2 className="text-lg font-medium">Conversion report</h2>
-        <p className="mt-2 text-sm text-ink-200/60">
-          Upload a model to see its conversion details here.
-        </p>
-      </section>
-    );
-  }
+  const hint = !modelVersionId
+    ? 'Upload a model to see its conversion details here.'
+    : 'Conversion provider, duration, file sizes, and logs.';
 
   return (
-    <section className="rounded-md border border-ink-700 bg-ink-900/50 p-5">
-      <div className="flex items-center justify-between">
-        <h2 className="text-lg font-medium">Conversion report</h2>
-        {loading ? <span className="text-xs text-ink-200/50">refreshing…</span> : null}
-      </div>
-
-      {error ? <p className="mt-3 text-sm text-red-300">{error}</p> : null}
-
-      {report ? (
-        <ReportBody
-          report={report}
-          issuesSummary={issuesSummary}
-          sceneAnalysis={sceneAnalysis}
-        />
-      ) : null}
-    </section>
+    <CollapsibleSection
+      title="Conversion Report"
+      hint={hint}
+      trailing={
+        loading ? <span className="text-xs text-ink-200/50">refreshing…</span> : null
+      }
+    >
+      {!modelVersionId ? (
+        <p className="text-sm text-ink-200/60">
+          Upload a model to see its conversion details here.
+        </p>
+      ) : (
+        <>
+          {error ? <p className="text-sm text-red-300">{error}</p> : null}
+          {report ? (
+            <ReportBody
+              report={report}
+              issuesSummary={issuesSummary}
+              sceneAnalysis={sceneAnalysis}
+            />
+          ) : null}
+        </>
+      )}
+    </CollapsibleSection>
   );
 }
 
