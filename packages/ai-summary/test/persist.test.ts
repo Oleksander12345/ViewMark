@@ -72,7 +72,7 @@ describe('persistAiSummary', () => {
       { id: 'ai-other', source: 'AI', type: 'ai.compliance-hint' },
     ]);
 
-    const result = await persistAiSummary(prisma, 'mv1', SUMMARY, { model: 'claude-opus-4-7' });
+    const result = await persistAiSummary(prisma, 'mv1', SUMMARY, { model: 'claude-opus-4-7', provider: 'anthropic', promptVersion: 1, issueCountUsed: 0, perMeshCountUsed: 0 });
 
     expect(result).toEqual({ deleted: 1, created: 1 });
     const survived = store.map((r) => `${r.source}:${r.type}`).sort();
@@ -88,7 +88,23 @@ describe('persistAiSummary', () => {
       priority: 'low',
       recommendations: SUMMARY.recommendations,
       model: 'claude-opus-4-7',
+      provider: 'anthropic',
+      promptVersion: 1,
+      issueCountUsed: 0,
+      perMeshCountUsed: 0,
     });
+    // Metadata privacy: never store the rendered prompt, the input
+    // payload, or any provider secret on the persisted issue.
+    const md = (aiSummaryRow?.metadata ?? {}) as Record<string, unknown>;
+    expect(md).not.toHaveProperty('prompt');
+    expect(md).not.toHaveProperty('systemPrompt');
+    expect(md).not.toHaveProperty('userPayload');
+    expect(md).not.toHaveProperty('input');
+    expect(md).not.toHaveProperty('apiKey');
+    expect(md).not.toHaveProperty('ANTHROPIC_API_KEY');
+    expect(JSON.stringify(md)).not.toMatch(/\/Users\//);
+    expect(JSON.stringify(md)).not.toMatch(/[A-Z]:\\\\/);
+    expect(JSON.stringify(md)).not.toMatch(/sk-ant-/);
   });
 
   it('inserts cleanly when no prior AI summary exists', async () => {
@@ -96,7 +112,7 @@ describe('persistAiSummary', () => {
       { id: 'rule-1', source: 'RULE', type: 'scene.geometry.tri-count-heavy' },
     ]);
 
-    const result = await persistAiSummary(prisma, 'mv1', SUMMARY, { model: 'claude-opus-4-7' });
+    const result = await persistAiSummary(prisma, 'mv1', SUMMARY, { model: 'claude-opus-4-7', provider: 'anthropic', promptVersion: 1, issueCountUsed: 0, perMeshCountUsed: 0 });
     expect(result).toEqual({ deleted: 0, created: 1 });
     expect(store).toHaveLength(2);
   });

@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 
+import { AiSummaryModule } from './modules/ai-summary/ai-summary.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { BillingModule } from './modules/billing/billing.module';
 import { CommentsModule } from './modules/comments/comments.module';
@@ -28,6 +29,7 @@ import { WorkspacesModule } from './modules/workspaces/workspaces.module';
     ShareLinksModule,
     ProcessingModule,
     SceneIssuesModule,
+    AiSummaryModule,
     BillingModule,
   ],
 })

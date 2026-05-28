@@ -233,7 +233,41 @@ export type SceneAnalysisResponseDto = {
   available: boolean;
   sceneAnalysis: PersistedSceneAnalysisDto | null;
   error: { message: string; analyzedAt: string } | null;
+  /**
+   * Most recent failure from the AI summary step, if any. Independent of
+   * `error` — the deterministic analysis can succeed while AI summary
+   * fails (or vice versa). `null` after a successful AI summary run.
+   */
+  aiSummaryError: {
+    message: string;
+    generatedAt: string;
+    model: string | null;
+  } | null;
 };
+
+/**
+ * Response from `POST /model-versions/:id/ai-summary/regenerate`.
+ *
+ * Discriminated by `status`:
+ *  - `persisted` — AI ran, parsed cleanly, and the new `ai.summary`
+ *    SceneIssue replaced the previous one (if any).
+ *  - `skipped`   — provider was disabled (no API key, AI_SUMMARY_DISABLED,
+ *    etc.). Caller surfaces a soft "AI is off" badge.
+ *  - `failed`    — provider/parse/DB failure. The PREVIOUS valid summary
+ *    is preserved on the version; the error is also recorded on
+ *    `metadata.aiSummaryError` so it survives a page refresh.
+ */
+export type AiSummaryRegenerateResponseDto =
+  | {
+      status: 'persisted';
+      issueId: string;
+      model: string;
+      promptVersion: number;
+      issueCountUsed: number;
+      perMeshCountUsed: number;
+    }
+  | { status: 'skipped'; reason: string }
+  | { status: 'failed'; error: string };
 
 /**
  * Trimmed shape we put in the public viewer payload. Excludes timestamps,

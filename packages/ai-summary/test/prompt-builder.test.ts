@@ -197,4 +197,14 @@ describe('AI_SUMMARY_SYSTEM_PROMPT', () => {
     expect(AI_SUMMARY_SYSTEM_PROMPT).toMatch(/ViewMark/);
     expect(AI_SUMMARY_SYSTEM_PROMPT).toMatch(/JSON/);
   });
+
+  it('forbids verdict-style language (approved/rejected/passed/failed)', () => {
+    expect(AI_SUMMARY_SYSTEM_PROMPT).toMatch(/approved/i);
+    expect(AI_SUMMARY_SYSTEM_PROMPT).toMatch(/rejected/i);
+    expect(AI_SUMMARY_SYSTEM_PROMPT).toMatch(/never a verdict/i);
+  });
+
+  it('explicitly forbids exposing file paths and raw logs', () => {
+    expect(AI_SUMMARY_SYSTEM_PROMPT).toMatch(/file paths/i);
+  });
 });

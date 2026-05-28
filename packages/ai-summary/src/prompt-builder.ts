@@ -10,6 +10,20 @@ const MAX_ISSUES = 50;
 const MAX_MISSING_TEXTURE_SAMPLES = 8;
 
 /**
+ * Bump this whenever the system prompt or input shape changes in a way that
+ * a future reader couldn't reproduce from the persisted issue alone.
+ *
+ *  - Persisted on every `ai.summary` issue's metadata so we can A/B compare.
+ *  - Echoed in docs and on the dashboard's regenerate UI for transparency.
+ *
+ * History:
+ *  - v1 (initial)   — first prompt: forbids legal/compliance language, host
+ *                     paths, internal tooling names; demands JSON-only
+ *                     output; adds approved/rejected guard rail.
+ */
+export const AI_SUMMARY_PROMPT_VERSION = 1;
+
+/**
  * Whitelist of metadata keys that are safe to pass to the AI. We allow
  * scalar numbers/strings/booleans we control, never raw paths or commands
  * captured by the windows-local converter.
@@ -146,6 +160,7 @@ You MUST:
 
 You MUST NOT:
 - Claim the design is invalid, illegal, or non-compliant with any building / safety / accessibility code. Do not mention legal compliance at all.
+- Say the project is "approved", "rejected", "passed", "failed", "ready to ship", or otherwise rule on the project's outcome. You produce review notes — never a verdict.
 - Speak as though you have access to the file beyond the JSON you were given.
 - Mention internal implementation details: do not name ViewMark, the analyzer, the worker queue, MinIO, Postgres, file paths, environment variables, container names, or any conversion-host detail.
 - Use emoji, markdown formatting, or backticks inside JSON string values.

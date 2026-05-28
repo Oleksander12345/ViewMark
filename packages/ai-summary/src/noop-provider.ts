@@ -1,4 +1,4 @@
-import type { AiSummaryProvider } from './provider';
+import type { AiProviderName, AiSummaryProvider } from './provider';
 
 /**
  * Returned by the factory when the env intentionally disables AI summaries
@@ -9,6 +9,7 @@ import type { AiSummaryProvider } from './provider';
 export class NoopAiSummaryProvider implements AiSummaryProvider {
   readonly enabled = false;
   readonly model = 'noop';
+  readonly providerName: AiProviderName = 'noop';
   readonly disabledReason: string;
 
   constructor(reason: string) {

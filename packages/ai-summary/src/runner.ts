@@ -2,7 +2,7 @@ import type { PrismaClient } from '@viewmark/db';
 import type { PersistedSceneAnalysis, RuleIssueCandidate } from '@viewmark/scene-analyzer';
 
 import { clearAiSummaryError, recordAiSummaryError } from './error-store';
-import { buildAiSummaryInput } from './prompt-builder';
+import { AI_SUMMARY_PROMPT_VERSION, buildAiSummaryInput } from './prompt-builder';
 import { persistAiSummary } from './persist';
 import type { AiSummaryProvider } from './provider';
 import type { AiSummary, AiSummaryEvent } from './types';
@@ -59,6 +59,10 @@ export async function runAiSummary(input: RunAiSummaryInput): Promise<RunAiSumma
     const summary = await provider.generate(promptInput);
     await persistAiSummary(input.prisma, input.modelVersionId, summary, {
       model: provider.model,
+      provider: provider.providerName,
+      promptVersion: AI_SUMMARY_PROMPT_VERSION,
+      issueCountUsed: promptInput.detectedIssues.length,
+      perMeshCountUsed: promptInput.heaviestMeshes.length,
     });
     await clearAiSummaryError(input.prisma, input.modelVersionId);
 

@@ -1,4 +1,5 @@
 import type {
+  AiSummaryRegenerateResponseDto,
   CommentDto,
   CommentReplyDto,
   ConversionReportDto,
@@ -38,6 +39,37 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
+/**
+ * Variant of `request` that returns the parsed body even when the HTTP
+ * status is in the 4xx/5xx range, surfacing the status code so the caller
+ * can render it inline rather than as a thrown exception. Used by AI
+ * regenerate: 503 (skipped) and 502 (failed) are "expected" outcomes the
+ * dashboard should render in the UI, not log to the console.
+ */
+async function requestWithStatus<T>(
+  path: string,
+  init?: RequestInit,
+): Promise<{ status: number; body: T | null; raw: string }> {
+  const res = await fetch(`${API_URL}${path}`, {
+    ...init,
+    headers: {
+      ...(init?.body && !(init.body instanceof FormData) ? { 'content-type': 'application/json' } : {}),
+      ...(init?.headers ?? {}),
+    },
+    cache: 'no-store',
+  });
+  const raw = await res.text().catch(() => '');
+  let body: T | null = null;
+  if (raw) {
+    try {
+      body = JSON.parse(raw) as T;
+    } catch {
+      body = null;
+    }
+  }
+  return { status: res.status, body, raw };
+}
+
 export const api = {
   // Projects
   listProjects: () => request<ProjectDto[]>('/projects'),
@@ -70,6 +102,23 @@ export const api = {
     request<ConversionReportDto>(`/model-versions/${id}/conversion-report`),
   getSceneAnalysis: (id: string) =>
     request<SceneAnalysisResponseDto>(`/model-versions/${id}/scene-analysis`),
+
+  /**
+   * AI summary regeneration. Returns the discriminated DTO from the
+   * server alongside the HTTP status so the caller can render skipped /
+   * failed states inline. A network-level error still throws.
+   */
+  regenerateAiSummary: async (
+    modelVersionId: string,
+  ): Promise<{
+    status: number;
+    body: AiSummaryRegenerateResponseDto | null;
+    raw: string;
+  }> =>
+    requestWithStatus<AiSummaryRegenerateResponseDto>(
+      `/model-versions/${modelVersionId}/ai-summary/regenerate`,
+      { method: 'POST' },
+    ),
 
   // Scene issues
   listSceneIssues: (modelVersionId: string) =>

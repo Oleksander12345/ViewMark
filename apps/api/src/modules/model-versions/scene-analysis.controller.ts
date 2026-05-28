@@ -32,12 +32,14 @@ export class SceneAnalysisController {
     const meta = parseObject(mv.metadata);
     const sceneAnalysis = parseSceneAnalysis(meta?.sceneAnalysis);
     const error = parseAnalysisError(meta?.sceneAnalysisError);
+    const aiSummaryError = parseAiSummaryError(meta?.aiSummaryError);
 
     return {
       modelVersionId,
       available: Boolean(sceneAnalysis),
       sceneAnalysis,
       error,
+      aiSummaryError,
     };
   }
 }
@@ -67,4 +69,14 @@ function parseAnalysisError(
   if (!obj) return null;
   if (typeof obj.message !== 'string' || typeof obj.analyzedAt !== 'string') return null;
   return { message: obj.message, analyzedAt: obj.analyzedAt };
+}
+
+function parseAiSummaryError(
+  raw: unknown,
+): SceneAnalysisResponseDto['aiSummaryError'] {
+  const obj = parseObject(raw);
+  if (!obj) return null;
+  if (typeof obj.message !== 'string' || typeof obj.generatedAt !== 'string') return null;
+  const model = typeof obj.model === 'string' ? obj.model : null;
+  return { message: obj.message, generatedAt: obj.generatedAt, model };
 }

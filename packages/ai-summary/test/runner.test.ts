@@ -81,6 +81,7 @@ function makePrisma(store: Store) {
 class StubProvider implements AiSummaryProvider {
   enabled = true;
   model = 'stub-model';
+  providerName = 'anthropic' as const;
   constructor(private readonly impl: (i: AiSummaryInput) => Promise<AiSummary>) {}
   generate(input: AiSummaryInput): Promise<AiSummary> {
     return this.impl(input);
@@ -134,11 +135,50 @@ describe('runAiSummary', () => {
     });
 
     expect(result).toMatchObject({ ok: 'persisted' });
-    // RULE issue untouched, new AI summary issue created.
+    // RULE issue untouched, new AI summary issue created with run metadata.
     const summary = store.issues.find((r) => r.type === 'ai.summary');
     expect(summary?.source).toBe('AI');
+    expect(summary?.metadata).toMatchObject({
+      promptVersion: 1,
+      provider: 'anthropic',
+      model: 'stub-model',
+    });
     expect(store.metadata).not.toHaveProperty('aiSummaryError');
     expect(events[0]).toMatchObject({ kind: 'success' });
+  });
+
+  it('preserves the previous valid AI summary when regeneration fails', async () => {
+    // Existing valid AI summary from an earlier run.
+    const store: Store = {
+      issues: [
+        { source: 'AI', type: 'ai.summary', metadata: { priority: 'low', stale: false } },
+        { source: 'RULE', type: 'scene.geometry.tri-count-heavy' },
+      ],
+      metadata: {},
+    };
+
+    const result = await runAiSummary({
+      prisma: makePrisma(store),
+      provider: new StubProvider(async () => {
+        throw new Error('anthropic 529 overloaded');
+      }),
+      modelVersionId: 'mv1',
+      sourceFormat: 'GLB',
+      conversionProvider: null,
+      conversionErrorMessage: null,
+      analysis: makeAnalysis(),
+      issues: [],
+      missingTextureSamples: [],
+      missingTextureCount: null,
+    });
+
+    expect(result).toMatchObject({ ok: 'failed' });
+    // Previous summary still there.
+    const summary = store.issues.find((r) => r.type === 'ai.summary');
+    expect(summary).toBeDefined();
+    expect((summary?.metadata as Record<string, unknown> | undefined)?.stale).toBe(false);
+    // Error marker recorded so dashboard can show it.
+    expect(store.metadata).toHaveProperty('aiSummaryError');
   });
 
   it('records an error marker without throwing when the provider fails', async () => {

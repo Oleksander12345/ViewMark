@@ -1,6 +1,6 @@
 'use client';
 
-import type { SceneIssueDto } from '@viewmark/contracts';
+import type { SceneAnalysisResponseDto, SceneIssueDto } from '@viewmark/contracts';
 import type { SceneIssueSeverity, SceneIssueStatus } from '@viewmark/shared';
 import { useEffect, useState } from 'react';
 
@@ -27,19 +27,40 @@ export function SceneIssuesSection({ modelVersionId, refreshKey }: Props) {
   const [issues, setIssues] = useState<SceneIssueDto[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [sceneAnalysis, setSceneAnalysis] = useState<SceneAnalysisResponseDto | null>(null);
+  // AI regenerate UX state: drives the inline button/banner. Reset on
+  // every modelVersion change so a previous error doesn't leak.
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiNotice, setAiNotice] = useState<{
+    tone: 'success' | 'warn' | 'error';
+    message: string;
+  } | null>(null);
+
+  async function reloadIssues() {
+    if (!modelVersionId) return;
+    const rows = await api.listSceneIssues(modelVersionId);
+    setIssues(rows);
+  }
 
   useEffect(() => {
     if (!modelVersionId) {
       setIssues(null);
+      setSceneAnalysis(null);
+      setAiNotice(null);
       return;
     }
     let cancelled = false;
     setLoading(true);
     setError(null);
-    api
-      .listSceneIssues(modelVersionId)
-      .then((rows) => {
-        if (!cancelled) setIssues(rows);
+    setAiNotice(null);
+    Promise.all([
+      api.listSceneIssues(modelVersionId),
+      api.getSceneAnalysis(modelVersionId).catch(() => null),
+    ])
+      .then(([rows, analysis]) => {
+        if (cancelled) return;
+        setIssues(rows);
+        setSceneAnalysis(analysis);
       })
       .catch((err) => {
         if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load issues');
@@ -63,17 +84,113 @@ export function SceneIssuesSection({ modelVersionId, refreshKey }: Props) {
     setIssues((prev) => (prev ? prev.map((i) => (i.id === updated.id ? updated : i)) : prev));
   }
 
+  async function handleRegenerateAi() {
+    if (!modelVersionId || aiBusy) return;
+    setAiBusy(true);
+    setAiNotice(null);
+    try {
+      const { status, body, raw } = await api.regenerateAiSummary(modelVersionId);
+      if (status === 200 && body?.status === 'persisted') {
+        setAiNotice({
+          tone: 'success',
+          message: `AI summary regenerated (model: ${body.model}, prompt v${body.promptVersion}).`,
+        });
+        await reloadIssues();
+        // Pick up the freshly cleared aiSummaryError marker.
+        const next = await api.getSceneAnalysis(modelVersionId).catch(() => null);
+        setSceneAnalysis(next);
+      } else if (status === 503 && body?.status === 'skipped') {
+        setAiNotice({
+          tone: 'warn',
+          message: `AI summary is disabled: ${body.reason}. Set ANTHROPIC_API_KEY and unset AI_SUMMARY_DISABLED to enable.`,
+        });
+      } else if (status === 502 && body?.status === 'failed') {
+        // The previous valid summary is preserved on the server, so we don't
+        // touch the rendered issues list — just surface the failure.
+        setAiNotice({ tone: 'error', message: `AI summary failed: ${body.error}` });
+        const next = await api.getSceneAnalysis(modelVersionId).catch(() => null);
+        setSceneAnalysis(next);
+      } else if (status === 409) {
+        setAiNotice({
+          tone: 'warn',
+          message:
+            'Scene analysis has not run for this version yet. Wait for processing to complete and try again.',
+        });
+      } else {
+        setAiNotice({
+          tone: 'error',
+          message: `AI summary failed (HTTP ${status}): ${raw || 'unknown error'}`,
+        });
+      }
+    } catch (err) {
+      setAiNotice({
+        tone: 'error',
+        message: err instanceof Error ? err.message : 'AI summary network error',
+      });
+    } finally {
+      setAiBusy(false);
+    }
+  }
+
   const list = issues ?? [];
   const open = list.filter((i) => i.status === 'OPEN').length;
   const ignored = list.filter((i) => i.status === 'IGNORED').length;
   const resolved = list.filter((i) => i.status === 'RESOLVED').length;
+  const hasAiSummary = list.some((i) => i.source === 'AI' && i.type === 'ai.summary');
+  const canRegenerateAi = Boolean(modelVersionId && sceneAnalysis?.available);
+  const aiSummaryError = sceneAnalysis?.aiSummaryError ?? null;
 
   return (
     <section className="rounded-md border border-ink-700 bg-ink-900/50 p-5">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-3">
         <h2 className="text-lg font-medium">Issues</h2>
-        {loading ? <span className="text-xs text-ink-200/50">refreshing…</span> : null}
+        <div className="flex items-center gap-2">
+          {loading ? <span className="text-xs text-ink-200/50">refreshing…</span> : null}
+          <button
+            type="button"
+            onClick={handleRegenerateAi}
+            disabled={!canRegenerateAi || aiBusy}
+            title={
+              canRegenerateAi
+                ? hasAiSummary
+                  ? 'Re-run the AI summary for this model version'
+                  : 'Generate the AI summary for this model version'
+                : 'Scene analysis has not produced a snapshot yet'
+            }
+            className="rounded-md border border-violet-400/30 bg-violet-500/10 px-2.5 py-1 text-[11px] font-medium text-violet-100 hover:bg-violet-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {aiBusy
+              ? 'Generating…'
+              : hasAiSummary
+                ? 'Regenerate AI summary'
+                : 'Generate AI summary'}
+          </button>
+        </div>
       </div>
+
+      {aiNotice ? (
+        <p
+          className={`mt-3 rounded-md border px-3 py-2 text-xs ${
+            aiNotice.tone === 'success'
+              ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-100'
+              : aiNotice.tone === 'warn'
+                ? 'border-amber-400/30 bg-amber-500/10 text-amber-100'
+                : 'border-red-400/30 bg-red-500/10 text-red-100'
+          }`}
+        >
+          {aiNotice.message}
+        </p>
+      ) : null}
+
+      {aiSummaryError && (!aiNotice || aiNotice.tone !== 'success') ? (
+        <p className="mt-3 rounded-md border border-red-400/30 bg-red-500/5 px-3 py-2 text-xs text-red-100/85">
+          <span className="font-medium">Last AI summary error:</span> {aiSummaryError.message}
+          <span className="ml-2 text-red-100/55">
+            ({new Date(aiSummaryError.generatedAt).toLocaleString()}
+            {aiSummaryError.model ? `, ${aiSummaryError.model}` : ''})
+          </span>
+        </p>
+      ) : null}
 
       {error ? <p className="mt-3 text-sm text-red-300">{error}</p> : null}
 

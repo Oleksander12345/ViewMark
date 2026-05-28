@@ -1,5 +1,7 @@
 import type { AiSummary, AiSummaryInput } from './types';
 
+export type AiProviderName = 'anthropic' | 'noop';
+
 /**
  * Stable surface every concrete provider implements. The runner only ever
  * talks to this — making it trivial to swap Anthropic for a mock in tests
@@ -14,6 +16,9 @@ export interface AiSummaryProvider {
 
   /** Reported in dashboard metadata so designers can see what produced the summary. */
   readonly model: string;
+
+  /** Vendor tag — persisted on `ai.summary` issue metadata for provenance. */
+  readonly providerName: AiProviderName;
 
   /** Human-readable reason `enabled === false`. Only set on the noop provider. */
   readonly disabledReason?: string;
