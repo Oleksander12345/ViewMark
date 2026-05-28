@@ -6,6 +6,8 @@ import { useEffect, useRef, useState } from 'react';
 
 import { api } from '@/lib/api';
 
+import { ConversionReport } from './conversion-report';
+
 type Props = {
   project: ProjectDto;
   initialModelVersions: ModelVersionDto[];
@@ -185,6 +187,11 @@ export function ProjectDetailClient({
           )}
         </div>
       </section>
+
+      <ConversionReport
+        modelVersionId={project.activeModelVersionId ?? latest?.id ?? null}
+        refreshKey={`${project.activeModelVersionId ?? ''}|${latest?.status ?? ''}|${latest?.updatedAt ?? ''}`}
+      />
 
       <section className="rounded-md border border-ink-700 bg-ink-900/50 p-5">
         <div className="flex items-center justify-between">

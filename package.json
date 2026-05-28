@@ -8,6 +8,7 @@
   },
   "scripts": {
     "dev": "pnpm --parallel --filter @viewmark/web --filter @viewmark/api --filter @viewmark/worker --filter @viewmark/max-converter-worker run dev",
+    "dev:mac": "pnpm --parallel --filter @viewmark/web --filter @viewmark/api --filter @viewmark/worker run dev",
     "dev:web": "pnpm --filter @viewmark/web run dev",
     "dev:api": "pnpm --filter @viewmark/api run dev",
     "dev:worker": "pnpm --filter @viewmark/worker run dev",

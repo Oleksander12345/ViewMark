@@ -1,6 +1,7 @@
 import type {
   CommentDto,
   CommentReplyDto,
+  ConversionReportDto,
   ModelVersionDto,
   ProjectDto,
   ShareLinkDto,
@@ -62,6 +63,8 @@ export const api = {
     ),
   reprocessModelVersion: (id: string) =>
     request<{ processingJobId: string }>(`/model-versions/${id}/reprocess`, { method: 'POST' }),
+  getConversionReport: (id: string) =>
+    request<ConversionReportDto>(`/model-versions/${id}/conversion-report`),
 
   // Share links
   createShareLink: (projectId: string, input: CreateShareLinkInput) =>

@@ -1,9 +1,22 @@
 'use client';
 
 import type { CommentDto, ViewerPayloadDto } from '@viewmark/contracts';
-import { createViewerEngine, loadGltfModel, pickAnchor, projectPins } from '@viewmark/viewer-core';
+import {
+  addDevHelpers,
+  computeSceneBounds,
+  createViewerEngine,
+  extractSceneMetadata,
+  frameCameraOnBounds,
+  loadGltfModel,
+  pickAnchor,
+  projectPins,
+  scorePerformance,
+  type DevHelpers,
+  type PerformanceVerdict,
+  type SceneMetadata,
+} from '@viewmark/viewer-core';
 import type { CommentAnchor } from '@viewmark/shared';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { api } from '@/lib/api';
 
@@ -14,6 +27,7 @@ export function ViewerCanvas({ payload }: Props) {
   const overlayRef = useRef<HTMLDivElement>(null);
   const pinElementsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
   const sceneRef = useRef<Awaited<ReturnType<typeof createViewerEngine>> | null>(null);
+  const helpersRef = useRef<DevHelpers | null>(null);
 
   const [comments, setComments] = useState<CommentDto[]>(payload.comments);
   const commentsRef = useRef(comments);
@@ -25,9 +39,15 @@ export function ViewerCanvas({ payload }: Props) {
   const [openCommentId, setOpenCommentId] = useState<string | null>(null);
   const [loadingProgress, setLoadingProgress] = useState<number | null>(0);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [metadata, setMetadata] = useState<SceneMetadata | null>(null);
 
-  // Click vs. drag: only treat the pointer-up as a click when the pointer
-  // barely moved between down and up.
+  // Dev helpers toggle: enabled via ?dev=1 on the URL. Off in production
+  // viewer for clients. Reading once at mount is enough — no SSR.
+  const devHelpersEnabled = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).has('dev');
+  }, []);
+
   const pointerDownAt = useRef<{ x: number; y: number; t: number } | null>(null);
 
   useEffect(() => {
@@ -50,9 +70,22 @@ export function ViewerCanvas({ payload }: Props) {
         });
         setLoadingProgress(null);
 
-        // Update pin DOM positions every frame WITHOUT going through React.
-        // React only owns the list of pins; per-frame transforms are written
-        // directly to each button element via refs.
+        const bounds = computeSceneBounds(engine.scene);
+        frameCameraOnBounds(engine.camera, bounds);
+
+        const meta = extractSceneMetadata(engine.scene);
+        setMetadata(meta);
+
+        if (devHelpersEnabled) {
+          helpersRef.current = addDevHelpers(engine.scene, bounds, {
+            grid: true,
+            axes: true,
+            boundingBox: true,
+          });
+        }
+
+        // Per-frame: project comment pins to DOM coordinates without going
+        // through React state.
         engine.scene.onBeforeRenderObservable.add(() => {
           const list = commentsRef.current;
           if (!list.length || !pinElementsRef.current.size) return;
@@ -82,10 +115,21 @@ export function ViewerCanvas({ payload }: Props) {
     return () => {
       cancelled = true;
       observer?.disconnect();
+      helpersRef.current?.dispose();
+      helpersRef.current = null;
       sceneRef.current?.dispose();
       sceneRef.current = null;
     };
-  }, [payload.modelVersion.modelUrl]);
+  }, [payload.modelVersion.modelUrl, devHelpersEnabled]);
+
+  const onResetCamera = useCallback(() => {
+    const engine = sceneRef.current;
+    if (!engine) return;
+    // Recompute bounds: if helpers were added they don't count, but a model
+    // that animated/streamed in might have new geometry.
+    const bounds = computeSceneBounds(engine.scene);
+    frameCameraOnBounds(engine.camera, bounds);
+  }, []);
 
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     pointerDownAt.current = { x: e.clientX, y: e.clientY, t: Date.now() };
@@ -98,7 +142,7 @@ export function ViewerCanvas({ payload }: Props) {
       if (!down) return;
       const moved =
         Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4 || Date.now() - down.t > 400;
-      if (moved) return; // drag -> let camera handle it
+      if (moved) return; // drag → camera
       if (!sceneRef.current || !payload.allowComments) return;
 
       const anchor = pickAnchor(sceneRef.current.scene, sceneRef.current.camera);
@@ -128,12 +172,15 @@ export function ViewerCanvas({ payload }: Props) {
     ? comments.find((c) => c.id === openCommentId) ?? null
     : null;
 
-  // Ref callback factory so each pin registers itself in the map and we can
-  // imperatively move it from the render loop.
   const registerPinRef = (id: string) => (el: HTMLButtonElement | null) => {
     if (el) pinElementsRef.current.set(id, el);
     else pinElementsRef.current.delete(id);
   };
+
+  const verdict = useMemo<PerformanceVerdict | null>(
+    () => (metadata ? scorePerformance(metadata) : null),
+    [metadata],
+  );
 
   return (
     <div className="relative h-full w-full">
@@ -153,7 +200,6 @@ export function ViewerCanvas({ payload }: Props) {
           <button
             key={c.id}
             ref={registerPinRef(c.id)}
-            // Hidden until first projection writes a transform onto it.
             style={{ display: 'none', left: 0, top: 0 }}
             onClick={() => setOpenCommentId(c.id)}
             className={`pointer-events-auto absolute rounded-full px-2 py-1 text-xs font-semibold shadow ring-2 ring-white/80 ${
@@ -172,6 +218,23 @@ export function ViewerCanvas({ payload }: Props) {
           v{payload.modelVersion.version} · {payload.modelVersion.sourceFormat}
         </div>
       </div>
+
+      <div className="pointer-events-none absolute right-4 top-4 flex flex-col items-end gap-2">
+        <button
+          onClick={onResetCamera}
+          title="Re-center camera around the model"
+          className="pointer-events-auto rounded-md bg-white/95 px-3 py-1.5 text-xs font-medium text-ink-900 shadow hover:bg-white"
+        >
+          Reset camera
+        </button>
+        {devHelpersEnabled ? (
+          <span className="pointer-events-none rounded bg-purple-500/30 px-2 py-0.5 text-[10px] uppercase tracking-wide text-purple-100">
+            dev helpers on
+          </span>
+        ) : null}
+      </div>
+
+      {metadata && verdict ? <SceneHealthPanel meta={metadata} verdict={verdict} /> : null}
 
       {loadingProgress !== null ? (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/60 text-white/80">
@@ -198,6 +261,47 @@ export function ViewerCanvas({ payload }: Props) {
       {openComment ? (
         <CommentPopover comment={openComment} onClose={() => setOpenCommentId(null)} />
       ) : null}
+    </div>
+  );
+}
+
+const TIER_STYLES = {
+  good: 'bg-emerald-500/20 text-emerald-200 ring-emerald-400/40',
+  medium: 'bg-amber-500/20 text-amber-100 ring-amber-400/40',
+  heavy: 'bg-red-500/25 text-red-100 ring-red-400/40',
+} as const;
+
+function SceneHealthPanel({
+  meta,
+  verdict,
+}: {
+  meta: SceneMetadata;
+  verdict: PerformanceVerdict;
+}) {
+  return (
+    <div className="pointer-events-none absolute bottom-4 right-4 w-[min(320px,90vw)] rounded-lg bg-black/65 p-3 text-xs text-white/85 ring-1 ring-white/10 backdrop-blur">
+      <div className="flex items-center justify-between">
+        <div className="text-sm font-medium text-white">Scene health</div>
+        <span
+          className={`rounded px-2 py-0.5 text-[10px] uppercase tracking-wide ring-1 ${TIER_STYLES[verdict.tier]}`}
+        >
+          {verdict.tier}
+        </span>
+      </div>
+      <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
+        <span className="text-white/55">Meshes</span>
+        <span className="text-right">{meta.renderableMeshCount.toLocaleString('en-US')}</span>
+        <span className="text-white/55">Materials</span>
+        <span className="text-right">{meta.materialCount.toLocaleString('en-US')}</span>
+        <span className="text-white/55">Triangles</span>
+        <span className="text-right">~ {meta.triangleCount.toLocaleString('en-US')}</span>
+        <span className="text-white/55">Bounds</span>
+        <span className="text-right">
+          {meta.bounds.size.x.toFixed(2)} × {meta.bounds.size.y.toFixed(2)} ×{' '}
+          {meta.bounds.size.z.toFixed(2)}
+        </span>
+      </div>
+      <p className="mt-2 text-[10px] text-white/55">{verdict.reason}</p>
     </div>
   );
 }
@@ -269,7 +373,7 @@ function NewCommentPanel({
 
 function CommentPopover({ comment, onClose }: { comment: CommentDto; onClose: () => void }) {
   return (
-    <div className="absolute right-6 top-6 w-[min(360px,90vw)] rounded-lg bg-ink-900/95 p-4 shadow-2xl ring-1 ring-white/10">
+    <div className="absolute right-6 top-16 w-[min(360px,90vw)] rounded-lg bg-ink-900/95 p-4 shadow-2xl ring-1 ring-white/10">
       <div className="flex items-center justify-between">
         <div className="text-sm font-medium text-white">
           {comment.authorName ?? 'Anonymous'}{' '}

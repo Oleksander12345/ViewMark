@@ -1,12 +1,13 @@
 import {
   ArcRotateCamera,
-  Color4,
   Engine,
-  HemisphericLight,
   Scene,
   Vector3,
   WebGPUEngine,
 } from '@babylonjs/core';
+
+import { addDefaultLighting } from './lighting';
+import { setStudioBackground } from './helpers';
 
 export type ViewerEngine = {
   engine: Engine | WebGPUEngine;
@@ -18,6 +19,10 @@ export type ViewerEngine = {
 /**
  * Initialize a Babylon scene with WebGPU when available, falling back to WebGL.
  * Returns the engine + scene plus a disposer the caller must invoke on unmount.
+ *
+ * The camera here is intentionally generic; the actual framing
+ * (target/radius/limits) is set by `frameCameraOnBounds` after the model
+ * loads, because we don't know the model's scale until then.
  */
 export async function createViewerEngine(canvas: HTMLCanvasElement): Promise<ViewerEngine> {
   const useWebGPU =
@@ -35,12 +40,12 @@ export async function createViewerEngine(canvas: HTMLCanvasElement): Promise<Vie
   }
 
   const scene = new Scene(engine);
-  scene.clearColor = new Color4(0.07, 0.08, 0.1, 1);
+  setStudioBackground(scene);
 
   const camera = new ArcRotateCamera(
-    'camera',
-    Math.PI / 3,
-    Math.PI / 3,
+    'viewmark.camera',
+    -Math.PI / 4,
+    Math.PI / 2.6,
     8,
     Vector3.Zero(),
     scene,
@@ -51,7 +56,7 @@ export async function createViewerEngine(canvas: HTMLCanvasElement): Promise<Vie
   camera.maxZ = 1000;
   camera.lowerRadiusLimit = 0.2;
 
-  new HemisphericLight('light', new Vector3(0, 1, 0), scene);
+  addDefaultLighting(scene);
 
   const onResize = () => engine.resize();
   window.addEventListener('resize', onResize);

@@ -4,13 +4,14 @@ import { AuthModule } from '../auth/auth.module';
 import { FilesModule } from '../files/files.module';
 import { ProcessingModule } from '../processing/processing.module';
 import { ProjectsModule } from '../projects/projects.module';
+import { ConversionReportController } from './conversion-report.controller';
 import { ModelVersionsController } from './model-versions.controller';
 import { ModelVersionsService } from './model-versions.service';
 import { ProcessingTriggerController } from './processing-trigger.controller';
 
 @Module({
   imports: [AuthModule, FilesModule, ProcessingModule, ProjectsModule],
-  controllers: [ModelVersionsController, ProcessingTriggerController],
+  controllers: [ModelVersionsController, ProcessingTriggerController, ConversionReportController],
   providers: [ModelVersionsService],
   exports: [ModelVersionsService],
 })

@@ -83,6 +83,61 @@ export type ProcessingJobDto = {
   createdAt: string;
 };
 
+/**
+ * Whitelisted fields from ProcessingJob.metadata that are SAFE to render in
+ * the dashboard. Excludes anything that might leak host paths or credentials
+ * to the public viewer payload.
+ */
+export type ConversionAttemptMetadataDto = {
+  mode: string | null;
+  platform: string | null;
+  inputFileSize: number | null;
+  outputFileSize: number | null;
+  /** Path to the MAXScript on the converter host. Dashboard-only, never in viewer payload. */
+  scriptPath: string | null;
+  /** Temp dir used by the windows-local converter. Dashboard-only. */
+  tempDir: string | null;
+  /** Full spawn command. Dashboard-only. */
+  command: string | null;
+  notes: Record<string, unknown> | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  durationMs: number | null;
+};
+
+/**
+ * Dashboard-only conversion report. Combines the user-visible ModelVersion
+ * timing with the operator-facing job metadata.
+ *
+ * Returned by `GET /model-versions/:id/conversion-report`. Never embedded
+ * in the public viewer payload because `attempt.tempDir`, `attempt.command`
+ * and `attempt.scriptPath` can carry host paths.
+ */
+export type ConversionReportDto = {
+  modelVersionId: string;
+  sourceFormat: ModelSourceFormat;
+  status: ModelVersionStatus;
+  conversionProvider: ConversionProvider | null;
+  conversionStartedAt: string | null;
+  conversionFinishedAt: string | null;
+  durationMs: number | null;
+  originalFileName: string;
+  originalSize: number;
+  errorMessage: string | null;
+  /** True when conversion-logs were captured (windows-local mode). */
+  hasLogs: boolean;
+  /** Storage key for the captured logs. Dashboard-only. */
+  logsKey: string | null;
+  job: {
+    id: string;
+    type: ProcessingJobType;
+    status: ProcessingJobStatus;
+    attempts: number;
+    createdAt: string;
+  } | null;
+  attempt: ConversionAttemptMetadataDto | null;
+};
+
 /** Public viewer payload — everything the share link needs, nothing more. */
 export type ViewerPayloadDto = {
   shareId: string;
