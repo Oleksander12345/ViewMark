@@ -46,7 +46,13 @@ export async function runSceneAnalysis(
       fileSize: buffer.byteLength,
       format: input.format,
     });
-    const issues = runRules(analysis);
+    // Side-channel data the analyzer can't extract from the GLB: today
+    // just the missing-texture list from the MAXScript report.
+    const missingTextures = await readMissingTextures(
+      input.prisma,
+      input.modelVersionId,
+    );
+    const issues = runRules(analysis, { missingTextures });
     const persisted = await persistRuleIssues(input.prisma, input.modelVersionId, issues);
 
     input.onEvent?.('success', {
@@ -57,6 +63,8 @@ export async function runSceneAnalysis(
       triangles: analysis.triangleCount,
       materials: analysis.materialCount,
       textures: analysis.textureCount,
+      perMeshEntries: analysis.perMesh.length,
+      missingTextures: missingTextures?.length ?? 0,
       issues: issues.length,
       ruleIssuesPersisted: persisted.created,
       ruleIssuesReplaced: persisted.deleted,
@@ -98,4 +106,60 @@ async function readObjectBuffer(storage: StorageAdapter, key: string): Promise<U
     chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array));
   }
   return new Uint8Array(Buffer.concat(chunks));
+}
+
+/**
+ * Look at the most recent ProcessingJob for this model version. The
+ * MAXScript export records `missingTextures` under `metadata.notes` when
+ * running in windows-local mode; we fall back to the older
+ * `metadata.report.missingTextures` shape and to `metadata.missingTextures`
+ * so the rule survives layout drift.
+ *
+ * Returns `null` (not `[]`) when the field isn't present at all, so the
+ * rule engine can distinguish "no MAXScript report" from "report ran,
+ * no textures missing".
+ */
+export async function readMissingTextures(
+  prisma: PrismaClient,
+  modelVersionId: string,
+): Promise<string[] | null> {
+  try {
+    const job = await prisma.processingJob.findFirst({
+      where: { modelVersionId },
+      orderBy: { createdAt: 'desc' },
+      select: { metadata: true },
+    });
+    if (!job?.metadata || typeof job.metadata !== 'object' || Array.isArray(job.metadata)) {
+      return null;
+    }
+    return extractMissingTextures(job.metadata as Record<string, unknown>);
+  } catch {
+    return null;
+  }
+}
+
+function extractMissingTextures(meta: Record<string, unknown>): string[] | null {
+  const candidates: unknown[] = [];
+
+  // metadata.notes.missingTextures — current MAXScript shape.
+  const notes = meta.notes;
+  if (notes && typeof notes === 'object' && !Array.isArray(notes)) {
+    const v = (notes as Record<string, unknown>).missingTextures;
+    if (Array.isArray(v)) candidates.push(...v);
+  }
+  // metadata.report.missingTextures — alternate older shape.
+  const report = meta.report;
+  if (report && typeof report === 'object' && !Array.isArray(report)) {
+    const v = (report as Record<string, unknown>).missingTextures;
+    if (Array.isArray(v)) candidates.push(...v);
+  }
+  // metadata.missingTextures — defensive fallback.
+  if (Array.isArray(meta.missingTextures)) {
+    candidates.push(...(meta.missingTextures as unknown[]));
+  }
+
+  const strings = candidates.filter((v): v is string => typeof v === 'string' && v.length > 0);
+  // Deduplicate (different shapes can list the same texture).
+  const unique = Array.from(new Set(strings));
+  return unique.length === candidates.length || unique.length > 0 ? unique : null;
 }

@@ -1,6 +1,11 @@
-import { NodeIO, type Document, type Primitive } from '@gltf-transform/core';
+import { NodeIO, type Document, type Node, type Primitive } from '@gltf-transform/core';
 
-import type { SceneAnalysisResult, SceneBoundsApprox } from './types';
+import type {
+  PerMeshBounds,
+  PerMeshEntry,
+  SceneAnalysisResult,
+  SceneBoundsApprox,
+} from './types';
 
 export type AnalyzeOptions = {
   /** Logical file size (bytes). Reported as-is on the result. */
@@ -13,10 +18,11 @@ export type AnalyzeOptions = {
 };
 
 /**
- * Read a processed asset buffer and produce a typed analysis result.
+ * Read a processed asset buffer into a glTF Document and analyze it.
  *
- * Throws on completely unreadable buffers; bounds extraction can quietly
- * yield `null` so the rule engine can still run on the other counts.
+ * Throws on completely unreadable buffers; per-mesh bounds and scene
+ * bounds quietly degrade when min/max accessors are absent, so the rule
+ * engine can still run on the remaining counts.
  */
 export async function analyzeBuffer(
   buffer: Uint8Array,
@@ -32,6 +38,15 @@ export async function analyzeBuffer(
     doc = await io.readBinary(buffer);
   }
 
+  return analyzeDocument(doc, opts);
+}
+
+/**
+ * Analyze an already-parsed glTF Document. Exposed so tests can build
+ * documents in-memory via `@gltf-transform/core` without round-tripping
+ * through binary IO.
+ */
+export function analyzeDocument(doc: Document, opts: AnalyzeOptions): SceneAnalysisResult {
   const root = doc.getRoot();
   const meshes = root.listMeshes();
   const materials = root.listMaterials();
@@ -55,6 +70,10 @@ export async function analyzeBuffer(
     if (meshHasGeometry) renderableMeshCount += 1;
   }
 
+  // Single graph walk that emits both scene-level bounds and per-node-instance
+  // entries. Walking nodes once keeps the analyzer linear in scene size.
+  const walk = collectFromNodes(doc);
+
   return {
     meshCount: meshes.length,
     renderableMeshCount,
@@ -65,7 +84,8 @@ export async function analyzeBuffer(
     rootNodeCount: nodes.length,
     sceneCount: scenes.length,
     fileSize: opts.fileSize,
-    bounds: computeBoundsApprox(doc),
+    bounds: walk.sceneBounds,
+    perMesh: walk.perMesh,
   };
 }
 
@@ -82,39 +102,155 @@ function countPrimitiveTriangles(prim: Primitive): number {
 }
 
 /**
- * Compute a quick world-space bounding box by walking the node graph and
- * combining each primitive's accessor min/max with its accumulated matrix.
+ * Walk the first scene's node graph once and collect both aggregate scene
+ * bounds and per-node-instance entries.
  *
- * This is best-effort: skinned/morphed meshes still report rest-pose bounds.
- * Returns `null` when no positional data was found at all.
+ * Instancing note: glTF allows one Mesh to be referenced from many Nodes.
+ * The visitor records one entry per visited node-with-mesh, so a chair
+ * instanced 50× contributes 50 entries with identical `triangleCount`
+ * and different `bounds`. That's what later lets the scale-anomaly rule
+ * spot a single instance that ended up the wrong size.
  */
-function computeBoundsApprox(doc: Document): SceneBoundsApprox | null {
+function collectFromNodes(doc: Document): {
+  sceneBounds: SceneBoundsApprox | null;
+  perMesh: PerMeshEntry[];
+} {
+  const perMesh: PerMeshEntry[] = [];
   let minX = Infinity;
   let minY = Infinity;
   let minZ = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
   let maxZ = -Infinity;
-  let touched = false;
+  let touchedScene = false;
 
   const root = doc.getRoot();
   const scene = root.listScenes()[0];
-  if (!scene) return null;
+  if (!scene) return { sceneBounds: null, perMesh };
 
-  for (const node of scene.listChildren()) {
-    visit(node, identityMatrix(), (x, y, z) => {
-      if (x < minX) minX = x;
-      if (y < minY) minY = y;
-      if (z < minZ) minZ = z;
-      if (x > maxX) maxX = x;
-      if (y > maxY) maxY = y;
-      if (z > maxZ) maxZ = z;
-      touched = true;
-    });
-  }
+  let synthName = 0;
 
-  if (!touched) return null;
+  const visit = (node: Node, parentMat: Mat4): void => {
+    const local = nodeLocalMatrix(node);
+    const world = multiply(parentMat, local);
 
+    const mesh = node.getMesh();
+    if (mesh) {
+      let localMinX = Infinity;
+      let localMinY = Infinity;
+      let localMinZ = Infinity;
+      let localMaxX = -Infinity;
+      let localMaxY = -Infinity;
+      let localMaxZ = -Infinity;
+      let touchedLocal = false;
+
+      let entryVertexCount = 0;
+      let entryTriangleCount = 0;
+      let materialName: string | undefined;
+
+      for (const prim of mesh.listPrimitives()) {
+        entryVertexCount += countPrimitiveVertices(prim);
+        entryTriangleCount += countPrimitiveTriangles(prim);
+        if (!materialName) {
+          const mat = prim.getMaterial();
+          if (mat) materialName = mat.getName() || undefined;
+        }
+
+        const pos = prim.getAttribute('POSITION');
+        if (!pos) continue;
+        const min = pos.getMin([0, 0, 0]);
+        const max = pos.getMax([0, 0, 0]);
+        const lo: [number, number, number] = [min[0]!, min[1]!, min[2]!];
+        const hi: [number, number, number] = [max[0]!, max[1]!, max[2]!];
+
+        const corners: Array<[number, number, number]> = [
+          [lo[0], lo[1], lo[2]],
+          [hi[0], lo[1], lo[2]],
+          [lo[0], hi[1], lo[2]],
+          [lo[0], lo[1], hi[2]],
+          [hi[0], hi[1], lo[2]],
+          [hi[0], lo[1], hi[2]],
+          [lo[0], hi[1], hi[2]],
+          [hi[0], hi[1], hi[2]],
+        ];
+        for (const c of corners) {
+          const [wx, wy, wz] = transformPoint(world, c[0], c[1], c[2]);
+          if (wx < minX) minX = wx;
+          if (wy < minY) minY = wy;
+          if (wz < minZ) minZ = wz;
+          if (wx > maxX) maxX = wx;
+          if (wy > maxY) maxY = wy;
+          if (wz > maxZ) maxZ = wz;
+          touchedScene = true;
+
+          if (wx < localMinX) localMinX = wx;
+          if (wy < localMinY) localMinY = wy;
+          if (wz < localMinZ) localMinZ = wz;
+          if (wx > localMaxX) localMaxX = wx;
+          if (wy > localMaxY) localMaxY = wy;
+          if (wz > localMaxZ) localMaxZ = wz;
+          touchedLocal = true;
+        }
+      }
+
+      const name =
+        node.getName() ||
+        mesh.getName() ||
+        `mesh-${synthName++}`;
+
+      const bounds: PerMeshBounds | undefined = touchedLocal
+        ? boundsFromAABB(localMinX, localMinY, localMinZ, localMaxX, localMaxY, localMaxZ)
+        : undefined;
+
+      perMesh.push({
+        name,
+        vertexCount: entryVertexCount || undefined,
+        triangleCount: entryTriangleCount || undefined,
+        materialName,
+        bounds,
+      });
+    }
+
+    for (const child of node.listChildren()) visit(child, world);
+  };
+
+  for (const node of scene.listChildren()) visit(node, identityMatrix());
+
+  const sceneBounds: SceneBoundsApprox | null = touchedScene
+    ? sceneBoundsFromAABB(minX, minY, minZ, maxX, maxY, maxZ)
+    : null;
+
+  return { sceneBounds, perMesh };
+}
+
+function boundsFromAABB(
+  minX: number,
+  minY: number,
+  minZ: number,
+  maxX: number,
+  maxY: number,
+  maxZ: number,
+): PerMeshBounds {
+  const sx = maxX - minX;
+  const sy = maxY - minY;
+  const sz = maxZ - minZ;
+  return {
+    min: { x: minX, y: minY, z: minZ },
+    max: { x: maxX, y: maxY, z: maxZ },
+    center: { x: (minX + maxX) / 2, y: (minY + maxY) / 2, z: (minZ + maxZ) / 2 },
+    size: { x: sx, y: sy, z: sz },
+    diagonal: Math.sqrt(sx * sx + sy * sy + sz * sz),
+  };
+}
+
+function sceneBoundsFromAABB(
+  minX: number,
+  minY: number,
+  minZ: number,
+  maxX: number,
+  maxY: number,
+  maxZ: number,
+): SceneBoundsApprox {
   const size = { x: maxX - minX, y: maxY - minY, z: maxZ - minZ };
   return {
     min: { x: minX, y: minY, z: minZ },
@@ -146,14 +282,12 @@ function transformPoint(m: Mat4, x: number, y: number, z: number): [number, numb
     m[2]! * x + m[6]! * y + m[10]! * z + m[14]!,
   ];
 }
-function nodeLocalMatrix(node: ReturnType<Document['getRoot']>['listNodes'] extends () => infer R ? (R extends Array<infer N> ? N : never) : never): Mat4 {
-  // gltf-transform Node has either an explicit matrix or T/R/S.
+function nodeLocalMatrix(node: Node): Mat4 {
   const raw = node.getMatrix();
   if (raw && raw.length === 16) return Array.from(raw);
-  // T/R/S — build a TRS matrix.
   const t = node.getTranslation();
   const s = node.getScale();
-  const r = node.getRotation(); // quaternion x,y,z,w
+  const r = node.getRotation();
   return composeTRS(t, r, s);
 }
 function composeTRS(
@@ -178,45 +312,4 @@ function composeTRS(
     2 * (xz + wy) * sz, 2 * (yz - wx) * sz, (1 - 2 * (xx + yy)) * sz, 0,
     t[0]!, t[1]!, t[2]!, 1,
   ];
-}
-
-function visit(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  node: any,
-  parentMat: Mat4,
-  visit3: (x: number, y: number, z: number) => void,
-): void {
-  const local = nodeLocalMatrix(node);
-  const world = multiply(parentMat, local);
-
-  const mesh = node.getMesh?.();
-  if (mesh) {
-    for (const prim of mesh.listPrimitives() as Primitive[]) {
-      const pos = prim.getAttribute('POSITION');
-      if (!pos) continue;
-      const min = pos.getMin([0, 0, 0]);
-      const max = pos.getMax([0, 0, 0]);
-      const lo: [number, number, number] = [min[0]!, min[1]!, min[2]!];
-      const hi: [number, number, number] = [max[0]!, max[1]!, max[2]!];
-      // Project the 8 corners of the local AABB through the world matrix.
-      const corners: Array<[number, number, number]> = [
-        [lo[0], lo[1], lo[2]],
-        [hi[0], lo[1], lo[2]],
-        [lo[0], hi[1], lo[2]],
-        [lo[0], lo[1], hi[2]],
-        [hi[0], hi[1], lo[2]],
-        [hi[0], lo[1], hi[2]],
-        [lo[0], hi[1], hi[2]],
-        [hi[0], hi[1], hi[2]],
-      ];
-      for (const c of corners) {
-        const [wx, wy, wz] = transformPoint(world, c[0], c[1], c[2]);
-        visit3(wx, wy, wz);
-      }
-    }
-  }
-
-  for (const child of (node.listChildren?.() ?? []) as unknown[]) {
-    visit(child, world, visit3);
-  }
 }

@@ -151,6 +151,12 @@ export type SceneIssueDto = {
   description: string;
   meshName: string | null;
   position: { x: number; y: number; z: number } | null;
+  /**
+   * Free-form per-issue metadata. Dashboard-only — never embedded in the
+   * public viewer payload because it can carry full host paths (missing
+   * textures from windows-local conversion, etc.).
+   */
+  metadata: Record<string, unknown> | null;
   source: SceneIssueSource;
   status: SceneIssueStatus;
   createdAt: string;

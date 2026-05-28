@@ -103,7 +103,7 @@ export function SceneIssuesSection({ modelVersionId, refreshKey }: Props) {
             {list.map((issue) => (
               <li key={issue.id} className="py-3">
                 <div className="flex items-start justify-between gap-3">
-                  <div className="flex-1">
+                  <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span
                         className={`rounded px-2 py-0.5 text-[10px] uppercase tracking-wide ring-1 ${SEVERITY_STYLES[issue.severity]}`}
@@ -111,15 +111,19 @@ export function SceneIssuesSection({ modelVersionId, refreshKey }: Props) {
                         {issue.severity}
                       </span>
                       <span className="text-sm font-medium">{issue.title}</span>
+                      {issue.meshName ? (
+                        <span className="rounded bg-ink-700 px-2 py-0.5 text-[10px] font-medium text-ink-200/90">
+                          mesh:{' '}
+                          <span className="font-mono">{issue.meshName}</span>
+                        </span>
+                      ) : null}
                       <span className={`text-[10px] uppercase ${STATUS_STYLES[issue.status]}`}>
                         {issue.status.toLowerCase()}
                       </span>
                     </div>
                     <p className="mt-1 text-xs text-ink-200/75">{issue.description}</p>
-                    <p className="mt-1 font-mono text-[10px] text-ink-200/40">
-                      {issue.type}
-                      {issue.meshName ? ` · mesh: ${issue.meshName}` : ''}
-                    </p>
+                    <p className="mt-1 font-mono text-[10px] text-ink-200/40">{issue.type}</p>
+                    <IssueDetails issue={issue} />
                   </div>
                   <div className="flex shrink-0 flex-col gap-1">
                     {issue.status !== 'RESOLVED' ? (
@@ -155,4 +159,72 @@ export function SceneIssuesSection({ modelVersionId, refreshKey }: Props) {
       )}
     </section>
   );
+}
+
+/**
+ * Compact `<details>` disclosure for per-issue metadata. Missing-texture
+ * paths get a dedicated collapsed list; other metadata renders as
+ * tabular key/value pairs.
+ */
+function IssueDetails({ issue }: { issue: SceneIssueDto }) {
+  const meta = issue.metadata;
+  if (!meta) return null;
+
+  const isMissingTextures = issue.type === 'scene.texture.missing';
+  const paths = Array.isArray(meta.paths)
+    ? (meta.paths.filter((p) => typeof p === 'string') as string[])
+    : [];
+
+  // Filter out fields we render specially.
+  const rest = Object.entries(meta).filter(
+    ([k]) => !(isMissingTextures && (k === 'paths' || k === 'count')),
+  );
+
+  if (!isMissingTextures && rest.length === 0) return null;
+  if (isMissingTextures && paths.length === 0 && rest.length === 0) return null;
+
+  return (
+    <details className="mt-2 rounded border border-ink-700 bg-ink-900/40 px-3 py-2 text-[11px]">
+      <summary className="cursor-pointer select-none text-ink-200/85">Details</summary>
+      {isMissingTextures && paths.length > 0 ? (
+        <div className="mt-2">
+          <div className="text-ink-200/70">
+            {paths.length} missing path{paths.length === 1 ? '' : 's'}:
+          </div>
+          <ul className="mt-1 max-h-40 overflow-y-auto font-mono text-[10px] text-ink-200/80">
+            {paths.map((p, i) => (
+              <li key={i} className="break-all">
+                {p}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {rest.length > 0 ? (
+        <dl className="mt-2 grid grid-cols-[140px_1fr] gap-y-1">
+          {rest.map(([k, v]) => (
+            <div key={k} className="contents">
+              <dt className="text-ink-200/55">{k}</dt>
+              <dd className="break-all text-ink-200/90">{formatValue(v)}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+    </details>
+  );
+}
+
+function formatValue(v: unknown): string {
+  if (v === null || v === undefined) return '—';
+  if (typeof v === 'number') {
+    if (Number.isInteger(v)) return v.toLocaleString('en-US');
+    return v.toFixed(3);
+  }
+  if (typeof v === 'string') return v;
+  if (typeof v === 'boolean') return v ? 'true' : 'false';
+  try {
+    return JSON.stringify(v);
+  } catch {
+    return String(v);
+  }
 }

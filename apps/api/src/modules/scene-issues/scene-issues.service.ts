@@ -66,6 +66,7 @@ type SceneIssueRow = {
   description: string;
   meshName: string | null;
   positionJson: unknown;
+  metadata: unknown;
   source: SceneIssueSource;
   status: SceneIssueStatus;
   createdAt: Date;
@@ -83,12 +84,18 @@ function toDto(row: SceneIssueRow): SceneIssueDto {
     description: row.description,
     meshName: row.meshName,
     position: parsePosition(row.positionJson),
+    metadata: parseMetadata(row.metadata),
     source: row.source,
     status: row.status,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     resolvedAt: row.resolvedAt?.toISOString() ?? null,
   };
+}
+
+function parseMetadata(raw: unknown): Record<string, unknown> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  return raw as Record<string, unknown>;
 }
 
 function parsePosition(raw: unknown): SceneIssueDto['position'] {

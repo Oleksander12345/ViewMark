@@ -1,4 +1,4 @@
-import type { RuleIssueCandidate, SceneAnalysisResult } from './types';
+import type { AnalysisContext, RuleIssueCandidate, SceneAnalysisResult } from './types';
 
 /**
  * Tunable thresholds — kept in one place so adjusting performance gates
@@ -26,20 +26,49 @@ export const RULE_THRESHOLDS = {
     /** Above this the model is likely scaled in feet/centimeters. */
     maxDiagonalMeters: 500,
   },
+  meshTris: {
+    /** Single mesh that's too heavy to render smoothly anywhere. */
+    warning: 300_000,
+    /** Single mesh that grinds workstations to a halt. */
+    critical: 750_000,
+  },
+  scaleAnomaly: {
+    /** Don't trigger on tiny scenes — the median is too noisy. */
+    minBoundedMeshes: 5,
+    /** Warn at this much above median. */
+    ratioWarning: 20,
+    /** Critical at this much above median. */
+    ratioCritical: 50,
+    /** Don't flag huge ratios on tiny meshes (a 1mm mesh next to a 2cm one). */
+    minOutlierDiagonalMeters: 10,
+  },
+  tinyObject: {
+    /** Diagonal under this is "tiny". */
+    diagonalMeters: 0.05,
+    /** Need at least this many tiny meshes to flag. */
+    minCount: 20,
+    /** Tiny meshes must also be this share of the scene to flag. */
+    minShare: 0.25,
+  },
 } as const;
 
 /**
  * Run all deterministic rules against an analysis result.
  *
- * Each rule decides its own severity given the inputs; the result is a
- * flat list of issue candidates. Persistence and deduplication live in
- * `persist.ts` so the rule engine itself stays a pure function (great for
- * tests).
+ * Pure function — same inputs give the same outputs. Persistence and
+ * deduplication live in `persist.ts`.
+ *
+ * `ctx` carries side-channel data (today: `missingTextures` from the
+ * `.max` MAXScript report) so the engine itself stays decoupled from
+ * the DB and the worker.
  */
-export function runRules(analysis: SceneAnalysisResult): RuleIssueCandidate[] {
+export function runRules(
+  analysis: SceneAnalysisResult,
+  ctx: AnalysisContext = {},
+): RuleIssueCandidate[] {
   const out: RuleIssueCandidate[] = [];
 
-  // 1. No renderable geometry. Highest priority — shortcut everything else.
+  // 1. No renderable geometry. Highest priority — short-circuit everything else.
   if (analysis.meshCount === 0 || analysis.renderableMeshCount === 0) {
     out.push({
       type: 'scene.geometry.no-renderable-meshes',
@@ -56,7 +85,7 @@ export function runRules(analysis: SceneAnalysisResult): RuleIssueCandidate[] {
     return out;
   }
 
-  // 2. Heavy triangle count.
+  // 2. Heavy total triangle count.
   if (analysis.triangleCount >= RULE_THRESHOLDS.triangles.critical) {
     out.push({
       type: 'scene.geometry.tri-count-heavy',
@@ -75,8 +104,7 @@ export function runRules(analysis: SceneAnalysisResult): RuleIssueCandidate[] {
     });
   }
 
-  // 3. High mesh count (independent of triangle count — many small meshes
-  // cost just as much in draw calls).
+  // 3. High mesh count.
   if (analysis.renderableMeshCount >= RULE_THRESHOLDS.meshes.heavy) {
     out.push({
       type: 'scene.geometry.mesh-count-high',
@@ -87,8 +115,7 @@ export function runRules(analysis: SceneAnalysisResult): RuleIssueCandidate[] {
     });
   }
 
-  // 4. Mobile performance warning. Emitted only when no heavier rule
-  // already covers the same ground.
+  // 4. Mobile performance warning, only when no heavier rule already covered it.
   const alreadyHeavy = out.some(
     (i) =>
       i.type === 'scene.geometry.tri-count-heavy' ||
@@ -111,7 +138,7 @@ export function runRules(analysis: SceneAnalysisResult): RuleIssueCandidate[] {
     });
   }
 
-  // 5. No materials at all — the scene will render as a uniform default.
+  // 5. No materials.
   if (analysis.materialCount === 0) {
     out.push({
       type: 'scene.materials.none',
@@ -123,8 +150,7 @@ export function runRules(analysis: SceneAnalysisResult): RuleIssueCandidate[] {
     });
   }
 
-  // 6. Bounds sanity checks. Skipped when bounds are missing (e.g. skinned
-  // meshes only) — better than guessing.
+  // 6. Bounds sanity.
   if (analysis.bounds) {
     if (analysis.bounds.diagonal < RULE_THRESHOLDS.bounds.minDiagonalMeters) {
       out.push({
@@ -143,6 +169,109 @@ export function runRules(analysis: SceneAnalysisResult): RuleIssueCandidate[] {
         metadata: { diagonal: analysis.bounds.diagonal },
       });
     }
+  }
+
+  // 7. Per-mesh: heavy single mesh. Dedupe by mesh name so an instanced
+  // chair doesn't fire 50× with the same triangleCount.
+  const seenHeavyMesh = new Set<string>();
+  for (const m of analysis.perMesh) {
+    const tris = m.triangleCount ?? 0;
+    if (tris < RULE_THRESHOLDS.meshTris.warning) continue;
+    if (seenHeavyMesh.has(m.name)) continue;
+    seenHeavyMesh.add(m.name);
+    const severity = tris >= RULE_THRESHOLDS.meshTris.critical ? 'CRITICAL' : 'WARNING';
+    out.push({
+      type: 'scene.geometry.mesh-tri-count-heavy',
+      severity,
+      title:
+        severity === 'CRITICAL'
+          ? `Single mesh "${m.name}" is extremely heavy`
+          : `Single mesh "${m.name}" is heavy`,
+      description:
+        `"${m.name}" alone has ~${formatNumber(tris)} triangles. ` +
+        (severity === 'CRITICAL'
+          ? 'Decimate or LOD this object before sharing — most laptops will struggle.'
+          : 'Consider decimating or LODing this object for mobile clients.'),
+      meshName: m.name,
+      position: m.bounds ? { ...m.bounds.center } : null,
+      metadata: { triangleCount: tris, materialName: m.materialName },
+    });
+  }
+
+  // 8. Per-mesh: scale anomaly. One mesh much bigger than its siblings.
+  const boundedMeshes = analysis.perMesh.filter((m) => m.bounds);
+  if (boundedMeshes.length >= RULE_THRESHOLDS.scaleAnomaly.minBoundedMeshes) {
+    const diagonals = boundedMeshes
+      .map((m) => m.bounds!.diagonal)
+      .slice()
+      .sort((a, b) => a - b);
+    const median = diagonals[Math.floor(diagonals.length / 2)] ?? 0;
+    const seenAnomaly = new Set<string>();
+    if (median > 0) {
+      for (const m of boundedMeshes) {
+        if (seenAnomaly.has(m.name)) continue;
+        const d = m.bounds!.diagonal;
+        const ratio = d / median;
+        const passesSize = d > RULE_THRESHOLDS.scaleAnomaly.minOutlierDiagonalMeters;
+        const isCritical = ratio >= RULE_THRESHOLDS.scaleAnomaly.ratioCritical;
+        const isWarning =
+          !isCritical && ratio >= RULE_THRESHOLDS.scaleAnomaly.ratioWarning && passesSize;
+        if (!isCritical && !isWarning) continue;
+        seenAnomaly.add(m.name);
+        out.push({
+          type: 'scene.geometry.scale-anomaly',
+          severity: isCritical ? 'CRITICAL' : 'WARNING',
+          title: `Mesh "${m.name}" is dramatically larger than the rest`,
+          description:
+            `"${m.name}" measures ${d.toFixed(2)} m across — ${ratio.toFixed(1)}× the median ` +
+            `mesh size in this scene (${median.toFixed(2)} m). Often indicates a unit-scale mistake on a single object.`,
+          meshName: m.name,
+          position: { ...m.bounds!.center },
+          metadata: { meshDiagonal: d, medianDiagonal: median, ratio },
+        });
+      }
+    }
+  }
+
+  // 9. Per-mesh: tiny-object anomaly. A scene-level INFO when many meshes
+  // share an unusually small footprint — usually a unit-scale slip in 3ds Max.
+  const totalBounded = boundedMeshes.length;
+  const tinyMeshes = boundedMeshes.filter(
+    (m) => m.bounds!.diagonal < RULE_THRESHOLDS.tinyObject.diagonalMeters,
+  );
+  const tinyShare = totalBounded > 0 ? tinyMeshes.length / totalBounded : 0;
+  if (
+    tinyMeshes.length >= RULE_THRESHOLDS.tinyObject.minCount &&
+    tinyShare >= RULE_THRESHOLDS.tinyObject.minShare
+  ) {
+    out.push({
+      type: 'scene.geometry.tiny-object-anomaly',
+      severity: 'INFO',
+      title: 'Many very small objects detected',
+      description:
+        `${tinyMeshes.length} of ${totalBounded} meshes are smaller than ` +
+        `${RULE_THRESHOLDS.tinyObject.diagonalMeters} m across. Often points at a unit-scale mismatch (mm/cm exported as meters).`,
+      metadata: {
+        tinyMeshCount: tinyMeshes.length,
+        totalBoundedMeshes: totalBounded,
+        share: tinyShare,
+      },
+    });
+  }
+
+  // 10. Missing textures (from the .max conversion report when available).
+  const missing = ctx.missingTextures ?? null;
+  if (missing && missing.length > 0) {
+    // We deliberately keep paths out of `description` — that field flows
+    // into the public viewer payload. Paths live in `metadata` and stay
+    // dashboard-only.
+    out.push({
+      type: 'scene.texture.missing',
+      severity: 'WARNING',
+      title: 'Missing textures detected',
+      description: `${missing.length} texture${missing.length === 1 ? '' : 's'} referenced by the scene could not be located during conversion. Surfaces relying on them will appear untextured.`,
+      metadata: { count: missing.length, paths: missing },
+    });
   }
 
   return out;

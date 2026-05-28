@@ -123,3 +123,28 @@ in per-project.
 - Unit tests for the rule engine thresholds and the dedup contract.
 - Docs: [`scene-issue-rules.md`](scene-issue-rules.md) describes the
   full rule catalog + planned ones.
+
+## Level 4 increment ✅ — per-mesh + missing textures
+
+Object-level analysis lights up real issues for designers:
+
+- `SceneAnalysisResult.perMesh` — one entry per node-instance (name,
+  triangle count, vertex count, material name, world-space bounds with
+  center used as the viewer pin anchor).
+- New object-level rules: `scene.geometry.mesh-tri-count-heavy`
+  (WARN→CRITICAL escalation), `scene.geometry.scale-anomaly` (median +
+  ratio), `scene.geometry.tiny-object-anomaly` (unit-scale slip
+  detector).
+- `scene.texture.missing` — pulled out of the MAXScript export report
+  via `ProcessingJob.metadata.notes.missingTextures`. Paths stay in
+  `issue.metadata` (dashboard-only); the public viewer description
+  carries only the count.
+- `SceneIssueDto` now exposes `metadata` to the dashboard. The viewer
+  payload (`ViewerSceneIssueDto`) is unchanged — paths and other
+  potentially-sensitive bits never reach the public viewer.
+- Dashboard renders `meshName` as a prominent chip on each issue and a
+  collapsible **Details** block for the `metadata`. Missing-texture
+  issues get their own collapsed path list.
+- Tests: 21 in `scene-analyzer` (was 10) — adds per-mesh extraction on
+  an in-memory glTF document, all four new rules, and the
+  missing-texture side-channel contract.
