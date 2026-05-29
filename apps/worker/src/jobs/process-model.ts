@@ -1,6 +1,7 @@
 import { runAiSummary, type AiSummaryProvider } from '@viewmark/ai-summary';
 import type { PrismaClient } from '@viewmark/db';
 import { runSceneAnalysis } from '@viewmark/scene-analyzer';
+import { runScenePackageBuild } from '@viewmark/scene-optimizer';
 import type { StorageAdapter } from '@viewmark/storage';
 import type { Job } from 'bullmq';
 
@@ -166,6 +167,28 @@ export async function processModelJob({
     });
 
     if (sceneResult.ok) {
+      // Build the WebGPU-native scene package (manifest + chunks) before
+      // the AI step so the viewerAsset is in place by the time the
+      // dashboard polls. Best-effort: failures leave `viewerAssetError`
+      // on the version and don't block READY.
+      await runScenePackageBuild({
+        prisma,
+        storage,
+        modelVersionId,
+        processedKey,
+        onEvent: (event, payload) => {
+          // eslint-disable-next-line no-console
+          console.log(
+            JSON.stringify({
+              ts: new Date().toISOString(),
+              tag: 'glb-worker',
+              event: `scene-package.${event}`,
+              ...payload,
+            }),
+          );
+        },
+      });
+
       // AI step is best-effort: never throws. Skipped cleanly when disabled.
       await runAiSummary({
         prisma,

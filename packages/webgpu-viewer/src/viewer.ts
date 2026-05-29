@@ -1,0 +1,721 @@
+import type { Bounds, SceneManifest } from '@viewmark/scene';
+
+import {
+  computeViewProjection,
+  defaultCamera,
+  dolly,
+  frameOnBounds,
+  orbit,
+  pan,
+  type OrbitCameraState,
+} from './camera';
+import {
+  createSceneResources,
+  disposeSceneResources,
+  type GpuSceneResources,
+  type ChunkSource,
+} from './gpu-resources';
+import {
+  aabbIntersectsFrustum,
+  extractFrustumPlanes,
+  mat4Invert,
+  makePickingRay,
+  projectWorldToScreen,
+  rayIntersectAabb,
+  type FrustumPlanes,
+  type Vec3,
+  type ScreenPoint,
+} from './math';
+import { loadScenePackage, type LoadedScene } from './package-loader';
+import { VIEWER_SHADER_WGSL } from './shaders';
+
+export type WebGpuViewerOptions = {
+  /** Default true. When false, the viewer renders but doesn't run the camera input loop. */
+  enableInput?: boolean;
+  /** Backing-store DPR cap. Defaults to `min(window.devicePixelRatio, 2)`. */
+  maxDevicePixelRatio?: number;
+  /** Enable AABB-vs-frustum culling at chunk granularity. Default true. */
+  enableFrustumCulling?: boolean;
+};
+
+export type WebGpuPickHit = {
+  objectId: string;
+  chunkId: string;
+  meshName?: string;
+  /** Distance from ray origin to first AABB intersection. */
+  distance: number;
+};
+
+export type WebGpuViewerStats = {
+  renderer: 'webgpu';
+  adapter: string | null;
+  device: string | null;
+  manifestLoadMs: number | null;
+  chunksLoadMs: number | null;
+  gpuUploadMs: number | null;
+  timeToFirstFrameMs: number | null;
+  /** Frame time over the recent EWMA window. */
+  frameTimeMs: number;
+  fps: number;
+  chunkCount: number;
+  visibleChunkCount: number;
+  drawCallsLastFrame: number;
+  vertexCount: number;
+  triangleCount: number;
+  pinCommentCount: number;
+  pinIssueCount: number;
+};
+
+/**
+ * WebGPU-native ViewMark viewer.
+ *
+ * Owns the canvas, GPU device, scene resources, and render loop. Lifecycle:
+ *
+ *   const viewer = new WebGpuViewer();
+ *   await viewer.init(canvasEl);
+ *   await viewer.loadScenePackage(manifestUrl);
+ *   viewer.startRenderLoop();
+ *   // ... handle user input ...
+ *   viewer.dispose();
+ *
+ * Pin overlay is the application's responsibility — call
+ * `projectWorldToScreen(pos)` once per frame from a React effect or
+ * `onBeforeFrame` callback and update DOM transforms.
+ *
+ * No Babylon/Three/PlayCanvas dependency. The class can also be
+ * instantiated in headless mode for `getStats()` polling without a
+ * canvas — `init()` is what binds to one.
+ */
+export class WebGpuViewer {
+  private opts: Required<Pick<WebGpuViewerOptions, 'enableInput' | 'enableFrustumCulling'>> & {
+    maxDevicePixelRatio: number;
+  };
+
+  // --- GPU state -----------------------------------------------------------
+  private adapter: GPUAdapter | null = null;
+  private device: GPUDevice | null = null;
+  private context: GPUCanvasContext | null = null;
+  private format: GPUTextureFormat = 'bgra8unorm';
+  private depthTexture: GPUTexture | null = null;
+  private depthView: GPUTextureView | null = null;
+  private pipeline: GPURenderPipeline | null = null;
+  private cameraLayout: GPUBindGroupLayout | null = null;
+  private materialLayout: GPUBindGroupLayout | null = null;
+  private cameraBuffer: GPUBuffer | null = null;
+  private cameraBindGroup: GPUBindGroup | null = null;
+  private scene: GpuSceneResources | null = null;
+
+  // --- camera + frame state -----------------------------------------------
+  private canvas: HTMLCanvasElement | null = null;
+  private camera: OrbitCameraState = defaultCamera();
+  private rafHandle: number | null = null;
+  private running = false;
+  private input: InputListeners | null = null;
+  private vpScratch = new Float32Array(16);
+  private invVpScratch = new Float32Array(16);
+  private cachedEye: Vec3 = [0, 0, 0];
+  private frustum: FrustumPlanes = new Float32Array(24);
+
+  // --- stats / instrumentation --------------------------------------------
+  private statsState = createStatsState();
+
+  // --- application-facing callbacks ---------------------------------------
+  private onFrameCallbacks: Array<(stats: WebGpuViewerStats) => void> = [];
+
+  constructor(options: WebGpuViewerOptions = {}) {
+    this.opts = {
+      enableInput: options.enableInput ?? true,
+      enableFrustumCulling: options.enableFrustumCulling ?? true,
+      maxDevicePixelRatio: options.maxDevicePixelRatio ?? 2,
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // Lifecycle
+  // -------------------------------------------------------------------------
+
+  /**
+   * Acquire a WebGPU device + configure the swap chain. Throws if the
+   * browser doesn't expose `navigator.gpu` or `requestAdapter` returns null
+   * (call `isWebGpuAvailable()` ahead of time for a graceful UI fallback).
+   */
+  async init(canvas: HTMLCanvasElement): Promise<void> {
+    if (!isWebGpuAvailable()) {
+      throw new Error('WebGPU is not available in this browser.');
+    }
+    const gpu = navigator.gpu!;
+
+    this.canvas = canvas;
+    // Cast through `unknown` to sidestep a benign clash with Babylon's
+    // partial internal GPU* interfaces (it ships its own `GPUAdapter`
+    // declaration in `@babylonjs/core/Engines/engine.d.ts`). The runtime
+    // value is the standard WebGPU adapter; this cast only exists for
+    // TypeScript's two-definitions-of-the-same-thing diagnostic and goes
+    // away once Babylon is removed from the dependency tree.
+    const adapter = (await gpu.requestAdapter()) as unknown as GPUAdapter | null;
+    this.adapter = adapter;
+    if (!this.adapter) throw new Error('Failed to acquire a WebGPU adapter.');
+    this.device = await this.adapter.requestDevice();
+
+    this.format = gpu.getPreferredCanvasFormat();
+    this.context = canvas.getContext('webgpu') as GPUCanvasContext | null;
+    if (!this.context) throw new Error('Failed to acquire a WebGPU canvas context.');
+    this.context.configure({ device: this.device, format: this.format, alphaMode: 'opaque' });
+
+    this.statsState.adapterName = this.adapter.info?.vendor ?? null;
+    this.statsState.deviceName = this.adapter.info?.device ?? null;
+
+    this.buildPipeline();
+    this.resize();
+
+    if (this.opts.enableInput) {
+      this.input = attachInput(canvas, this);
+    }
+  }
+
+  dispose(): void {
+    this.stopRenderLoop();
+    if (this.input) {
+      this.input.detach();
+      this.input = null;
+    }
+    disposeSceneResources(this.scene);
+    this.scene = null;
+    this.depthTexture?.destroy();
+    this.depthTexture = null;
+    this.depthView = null;
+    this.cameraBuffer?.destroy();
+    this.cameraBuffer = null;
+    this.context = null;
+    this.device?.destroy();
+    this.device = null;
+    this.adapter = null;
+    this.canvas = null;
+    this.onFrameCallbacks.length = 0;
+  }
+
+  /**
+   * Reconfigure depth + viewport when the host changes the canvas size.
+   * Safe to call multiple times; idempotent on the same backing size.
+   */
+  resize(): void {
+    if (!this.canvas || !this.device) return;
+    const dpr = Math.min(
+      typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
+      this.opts.maxDevicePixelRatio,
+    );
+    const cssW = this.canvas.clientWidth || 1;
+    const cssH = this.canvas.clientHeight || 1;
+    const w = Math.max(1, Math.floor(cssW * dpr));
+    const h = Math.max(1, Math.floor(cssH * dpr));
+    if (this.canvas.width === w && this.canvas.height === h && this.depthTexture) return;
+    this.canvas.width = w;
+    this.canvas.height = h;
+    if (this.depthTexture) this.depthTexture.destroy();
+    this.depthTexture = this.device.createTexture({
+      size: { width: w, height: h, depthOrArrayLayers: 1 },
+      format: 'depth24plus',
+      usage: GPUTextureUsage.RENDER_ATTACHMENT,
+    });
+    this.depthView = this.depthTexture.createView();
+  }
+
+  // -------------------------------------------------------------------------
+  // Scene loading
+  // -------------------------------------------------------------------------
+
+  async loadScenePackage(manifestUrl: string): Promise<SceneManifest> {
+    const loaded = await loadScenePackage(manifestUrl);
+    this.applyLoadedScene(loaded);
+    return loaded.manifest;
+  }
+
+  /**
+   * Load a scene that's already in memory — useful for tests and for the
+   * future worker-based loader. The caller has already done the parse +
+   * fetch; we just upload to the GPU.
+   */
+  loadInMemoryScene(loaded: LoadedScene): SceneManifest {
+    this.applyLoadedScene(loaded);
+    return loaded.manifest;
+  }
+
+  private applyLoadedScene(loaded: LoadedScene): void {
+    if (!this.device || !this.materialLayout) {
+      throw new Error('Viewer not initialised. Call init() before loadScenePackage.');
+    }
+    disposeSceneResources(this.scene);
+
+    const t0 = perf();
+    const sources: ChunkSource[] = loaded.chunks.map((c) => {
+      const ref = loaded.manifest.chunks.find((cr) => cr.id === c.id);
+      if (!ref) throw new Error(`Manifest is missing chunk ref for ${c.id}`);
+      return { ref, binary: c.binary };
+    });
+    this.scene = createSceneResources(this.device, loaded.manifest, sources, this.materialLayout);
+    const t1 = perf();
+
+    this.statsState.manifestLoadMs = loaded.timing.manifestMs;
+    this.statsState.chunksLoadMs = loaded.timing.chunksMs;
+    this.statsState.gpuUploadMs = t1 - t0;
+    this.statsState.chunkCount = loaded.manifest.chunks.length;
+    this.statsState.vertexCount = loaded.manifest.stats.vertexCount;
+    this.statsState.triangleCount = loaded.manifest.stats.triangleCount;
+    this.statsState.timeToFirstFrameMs = null; // reset; updated on first frame
+
+    this.frameOnBounds(loaded.manifest.bounds);
+  }
+
+  // -------------------------------------------------------------------------
+  // Camera control
+  // -------------------------------------------------------------------------
+
+  setCamera(state: Partial<OrbitCameraState>): void {
+    this.camera = { ...this.camera, ...state };
+  }
+
+  getCamera(): OrbitCameraState {
+    return this.camera;
+  }
+
+  resetCamera(): void {
+    if (this.scene) {
+      // Re-frame on the loaded scene; otherwise back to the default pose.
+      const bounds = unionObjectBounds(this.scene.objects);
+      if (bounds) this.frameOnBounds(bounds);
+      else this.camera = defaultCamera();
+    } else {
+      this.camera = defaultCamera();
+    }
+  }
+
+  frameOnBounds(bounds: Bounds): void {
+    this.camera = frameOnBounds(this.camera, bounds);
+  }
+
+  /** Apply an orbit drag delta in radians. */
+  orbit(dxRad: number, dyRad: number): void {
+    this.camera = orbit(this.camera, dxRad, dyRad);
+  }
+
+  dolly(factor: number): void {
+    this.camera = dolly(this.camera, factor);
+  }
+
+  pan(dxWorld: number, dyWorld: number): void {
+    this.camera = pan(this.camera, dxWorld, dyWorld);
+  }
+
+  // -------------------------------------------------------------------------
+  // World-to-screen + picking
+  // -------------------------------------------------------------------------
+
+  projectWorldToScreen(worldPosition: Vec3): ScreenPoint {
+    if (!this.canvas) return { x: 0, y: 0, visible: false };
+    const { vp } = computeViewProjection(
+      this.camera,
+      this.canvas.clientWidth || 1,
+      this.canvas.clientHeight || 1,
+    );
+    return projectWorldToScreen(
+      vp,
+      worldPosition,
+      this.canvas.clientWidth || 1,
+      this.canvas.clientHeight || 1,
+    );
+  }
+
+  /**
+   * Bounding-box picking. Walks every object's AABB; returns the closest
+   * hit. v1 is precise enough for "click → create comment / select issue"
+   * UX; exact triangle picking will land in v2.
+   */
+  pick(screenX: number, screenY: number): WebGpuPickHit | null {
+    if (!this.canvas || !this.scene) return null;
+    const { vp, eye } = computeViewProjection(
+      this.camera,
+      this.canvas.clientWidth || 1,
+      this.canvas.clientHeight || 1,
+    );
+    this.cachedEye = eye;
+    mat4Invert(vp, this.invVpScratch);
+    const ray = makePickingRay(
+      this.invVpScratch,
+      eye,
+      screenX,
+      screenY,
+      this.canvas.clientWidth || 1,
+      this.canvas.clientHeight || 1,
+    );
+
+    let best: WebGpuPickHit | null = null;
+    for (const obj of this.scene.objects) {
+      const t = rayIntersectAabb(ray, obj.bounds);
+      if (t == null) continue;
+      if (!best || t < best.distance) {
+        best = {
+          objectId: obj.id,
+          chunkId: obj.chunkId,
+          ...(obj.meshName ? { meshName: obj.meshName } : {}),
+          distance: t,
+        };
+      }
+    }
+    return best;
+  }
+
+  // -------------------------------------------------------------------------
+  // Render loop
+  // -------------------------------------------------------------------------
+
+  startRenderLoop(): void {
+    if (this.running) return;
+    this.running = true;
+    this.statsState.lastFrameTs = perf();
+    this.statsState.firstFrameStartedAt = perf();
+    const tick = () => {
+      if (!this.running) return;
+      this.renderOnce();
+      this.rafHandle = requestAnimationFrame(tick);
+    };
+    this.rafHandle = requestAnimationFrame(tick);
+  }
+
+  stopRenderLoop(): void {
+    this.running = false;
+    if (this.rafHandle != null && typeof cancelAnimationFrame !== 'undefined') {
+      cancelAnimationFrame(this.rafHandle);
+    }
+    this.rafHandle = null;
+  }
+
+  onFrame(cb: (stats: WebGpuViewerStats) => void): () => void {
+    this.onFrameCallbacks.push(cb);
+    return () => {
+      const i = this.onFrameCallbacks.indexOf(cb);
+      if (i >= 0) this.onFrameCallbacks.splice(i, 1);
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // Single-frame draw
+  // -------------------------------------------------------------------------
+
+  private renderOnce(): void {
+    if (!this.device || !this.context || !this.pipeline || !this.scene || !this.depthView) {
+      return;
+    }
+
+    this.resize();
+
+    const { vp, eye } = computeViewProjection(
+      this.camera,
+      this.canvas!.clientWidth || 1,
+      this.canvas!.clientHeight || 1,
+    );
+    this.cachedEye = eye;
+    this.vpScratch.set(vp);
+
+    // Camera uniform: 4×4 viewProjection + vec3 eye + pad
+    const cameraData = new Float32Array(20);
+    cameraData.set(vp, 0);
+    cameraData[16] = eye[0];
+    cameraData[17] = eye[1];
+    cameraData[18] = eye[2];
+    cameraData[19] = 0;
+    this.device.queue.writeBuffer(this.cameraBuffer!, 0, cameraData);
+
+    // Frustum planes for chunk culling.
+    if (this.opts.enableFrustumCulling) {
+      extractFrustumPlanes(this.vpScratch, this.frustum);
+    }
+
+    const encoder = this.device.createCommandEncoder();
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [
+        {
+          view: this.context.getCurrentTexture().createView(),
+          clearValue: { r: 0.043, g: 0.05, b: 0.071, a: 1 }, // matches ink-950
+          loadOp: 'clear',
+          storeOp: 'store',
+        },
+      ],
+      depthStencilAttachment: {
+        view: this.depthView,
+        depthClearValue: 1,
+        depthLoadOp: 'clear',
+        depthStoreOp: 'store',
+      },
+    });
+
+    pass.setPipeline(this.pipeline);
+    pass.setBindGroup(0, this.cameraBindGroup!);
+
+    let visibleCount = 0;
+    let drawCalls = 0;
+
+    // Draw objects (chunks already have baked world transform → identity model).
+    for (const obj of this.scene.objects) {
+      if (
+        this.opts.enableFrustumCulling &&
+        !aabbIntersectsFrustum(obj.bounds, this.frustum)
+      ) {
+        continue;
+      }
+      const chunk = this.scene.chunks.get(obj.chunkId);
+      if (!chunk) continue;
+      const mat =
+        (chunk.materialId && this.scene.materials.get(chunk.materialId)) ||
+        this.scene.materials.get('mat_default');
+      if (!mat) continue;
+      pass.setBindGroup(1, mat.bindGroup);
+      pass.setVertexBuffer(0, chunk.vbo);
+      if (chunk.ibo && chunk.indexFormat) {
+        pass.setIndexBuffer(chunk.ibo, chunk.indexFormat);
+        pass.drawIndexed(chunk.drawCount);
+      } else {
+        pass.draw(chunk.drawCount);
+      }
+      visibleCount += 1;
+      drawCalls += 1;
+    }
+
+    pass.end();
+    this.device.queue.submit([encoder.finish()]);
+
+    this.recordFrameStats(visibleCount, drawCalls);
+  }
+
+  // -------------------------------------------------------------------------
+  // Stats
+  // -------------------------------------------------------------------------
+
+  getStats(): WebGpuViewerStats {
+    return {
+      renderer: 'webgpu',
+      adapter: this.statsState.adapterName,
+      device: this.statsState.deviceName,
+      manifestLoadMs: this.statsState.manifestLoadMs,
+      chunksLoadMs: this.statsState.chunksLoadMs,
+      gpuUploadMs: this.statsState.gpuUploadMs,
+      timeToFirstFrameMs: this.statsState.timeToFirstFrameMs,
+      frameTimeMs: this.statsState.frameTimeMs,
+      fps: this.statsState.fps,
+      chunkCount: this.statsState.chunkCount,
+      visibleChunkCount: this.statsState.visibleChunkCount,
+      drawCallsLastFrame: this.statsState.drawCallsLastFrame,
+      vertexCount: this.statsState.vertexCount,
+      triangleCount: this.statsState.triangleCount,
+      pinCommentCount: this.statsState.pinCommentCount,
+      pinIssueCount: this.statsState.pinIssueCount,
+    };
+  }
+
+  setPinCounts(comments: number, issues: number): void {
+    this.statsState.pinCommentCount = comments;
+    this.statsState.pinIssueCount = issues;
+  }
+
+  private recordFrameStats(visibleChunks: number, drawCalls: number): void {
+    const now = perf();
+    const dt = now - this.statsState.lastFrameTs;
+    this.statsState.lastFrameTs = now;
+    // EWMA so the dev overlay isn't jittery.
+    this.statsState.frameTimeMs =
+      this.statsState.frameTimeMs === 0 ? dt : this.statsState.frameTimeMs * 0.9 + dt * 0.1;
+    this.statsState.fps = this.statsState.frameTimeMs > 0 ? 1000 / this.statsState.frameTimeMs : 0;
+    this.statsState.visibleChunkCount = visibleChunks;
+    this.statsState.drawCallsLastFrame = drawCalls;
+    if (this.statsState.timeToFirstFrameMs == null && this.statsState.firstFrameStartedAt != null) {
+      this.statsState.timeToFirstFrameMs = now - this.statsState.firstFrameStartedAt;
+    }
+    if (this.onFrameCallbacks.length > 0) {
+      const snapshot = this.getStats();
+      for (const cb of this.onFrameCallbacks) cb(snapshot);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Pipeline construction
+  // -------------------------------------------------------------------------
+
+  private buildPipeline(): void {
+    if (!this.device) return;
+
+    this.cameraLayout = this.device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+      ],
+    });
+    this.materialLayout = this.device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+      ],
+    });
+
+    const module = this.device.createShaderModule({ code: VIEWER_SHADER_WGSL });
+    this.pipeline = this.device.createRenderPipeline({
+      layout: this.device.createPipelineLayout({
+        bindGroupLayouts: [this.cameraLayout, this.materialLayout],
+      }),
+      vertex: {
+        module,
+        entryPoint: 'vs',
+        buffers: [
+          {
+            arrayStride: 12,
+            attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }],
+          },
+        ],
+      },
+      fragment: {
+        module,
+        entryPoint: 'fs',
+        targets: [{ format: this.format }],
+      },
+      primitive: { topology: 'triangle-list', cullMode: 'back' },
+      depthStencil: {
+        format: 'depth24plus',
+        depthCompare: 'less',
+        depthWriteEnabled: true,
+      },
+    });
+
+    this.cameraBuffer = this.device.createBuffer({
+      size: 80, // mat4 (64) + vec3 (12) + pad (4) → aligned
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+    this.cameraBindGroup = this.device.createBindGroup({
+      layout: this.cameraLayout,
+      entries: [{ binding: 0, resource: { buffer: this.cameraBuffer } }],
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+export function isWebGpuAvailable(): boolean {
+  return typeof navigator !== 'undefined' && 'gpu' in navigator && !!navigator.gpu;
+}
+
+type StatsState = {
+  adapterName: string | null;
+  deviceName: string | null;
+  manifestLoadMs: number | null;
+  chunksLoadMs: number | null;
+  gpuUploadMs: number | null;
+  timeToFirstFrameMs: number | null;
+  firstFrameStartedAt: number | null;
+  lastFrameTs: number;
+  frameTimeMs: number;
+  fps: number;
+  chunkCount: number;
+  visibleChunkCount: number;
+  drawCallsLastFrame: number;
+  vertexCount: number;
+  triangleCount: number;
+  pinCommentCount: number;
+  pinIssueCount: number;
+};
+
+function createStatsState(): StatsState {
+  return {
+    adapterName: null,
+    deviceName: null,
+    manifestLoadMs: null,
+    chunksLoadMs: null,
+    gpuUploadMs: null,
+    timeToFirstFrameMs: null,
+    firstFrameStartedAt: null,
+    lastFrameTs: 0,
+    frameTimeMs: 0,
+    fps: 0,
+    chunkCount: 0,
+    visibleChunkCount: 0,
+    drawCallsLastFrame: 0,
+    vertexCount: 0,
+    triangleCount: 0,
+    pinCommentCount: 0,
+    pinIssueCount: 0,
+  };
+}
+
+function unionObjectBounds(objects: Array<{ bounds: Bounds }>): Bounds | null {
+  if (objects.length === 0) return null;
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  for (const o of objects) {
+    if (o.bounds.min.x < minX) minX = o.bounds.min.x;
+    if (o.bounds.min.y < minY) minY = o.bounds.min.y;
+    if (o.bounds.min.z < minZ) minZ = o.bounds.min.z;
+    if (o.bounds.max.x > maxX) maxX = o.bounds.max.x;
+    if (o.bounds.max.y > maxY) maxY = o.bounds.max.y;
+    if (o.bounds.max.z > maxZ) maxZ = o.bounds.max.z;
+  }
+  const sx = maxX - minX, sy = maxY - minY, sz = maxZ - minZ;
+  return {
+    min: { x: minX, y: minY, z: minZ },
+    max: { x: maxX, y: maxY, z: maxZ },
+    center: { x: (minX + maxX) / 2, y: (minY + maxY) / 2, z: (minZ + maxZ) / 2 },
+    size: { x: sx, y: sy, z: sz },
+    diagonal: Math.hypot(sx, sy, sz),
+  };
+}
+
+function perf(): number {
+  return typeof performance !== 'undefined' ? performance.now() : Date.now();
+}
+
+// ---------------------------------------------------------------------------
+// Input wiring (orbit / dolly)
+// ---------------------------------------------------------------------------
+
+type InputListeners = { detach: () => void };
+
+function attachInput(canvas: HTMLCanvasElement, viewer: WebGpuViewer): InputListeners {
+  let dragging = false;
+  let lastX = 0;
+  let lastY = 0;
+
+  const onPointerDown = (e: PointerEvent) => {
+    dragging = true;
+    lastX = e.clientX;
+    lastY = e.clientY;
+    (e.target as Element).setPointerCapture?.(e.pointerId);
+  };
+  const onPointerMove = (e: PointerEvent) => {
+    if (!dragging) return;
+    const dx = (e.clientX - lastX) * 0.01;
+    const dy = (e.clientY - lastY) * 0.01;
+    lastX = e.clientX;
+    lastY = e.clientY;
+    viewer.orbit(dx, dy);
+  };
+  const onPointerUp = (e: PointerEvent) => {
+    dragging = false;
+    (e.target as Element).releasePointerCapture?.(e.pointerId);
+  };
+  const onWheel = (e: WheelEvent) => {
+    e.preventDefault();
+    const f = e.deltaY > 0 ? 1.1 : 0.9;
+    viewer.dolly(f);
+  };
+
+  canvas.addEventListener('pointerdown', onPointerDown);
+  canvas.addEventListener('pointermove', onPointerMove);
+  canvas.addEventListener('pointerup', onPointerUp);
+  canvas.addEventListener('pointercancel', onPointerUp);
+  canvas.addEventListener('wheel', onWheel, { passive: false });
+
+  return {
+    detach: () => {
+      canvas.removeEventListener('pointerdown', onPointerDown);
+      canvas.removeEventListener('pointermove', onPointerMove);
+      canvas.removeEventListener('pointerup', onPointerUp);
+      canvas.removeEventListener('pointercancel', onPointerUp);
+      canvas.removeEventListener('wheel', onWheel);
+    },
+  };
+}

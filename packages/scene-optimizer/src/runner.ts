@@ -1,0 +1,153 @@
+import type { Prisma, PrismaClient } from '@viewmark/db';
+import type { StorageAdapter } from '@viewmark/storage';
+
+import { optimizeGlb } from './optimize';
+import {
+  buildViewerAssetMetadata,
+  uploadScenePackage,
+  type ViewerAssetMetadata,
+} from './persist';
+import type { OptimizerWarning } from './optimize';
+
+/**
+ * High-level worker entry point: read the processed GLB from storage,
+ * run `optimizeGlb`, upload the resulting Scene Package, and merge a
+ * `viewerAsset` pointer onto `ModelVersion.metadata`. Used by both the
+ * native GLB worker and the .max converter — kept in one place so the
+ * two paths can't drift.
+ *
+ * Failure isolation: never throws. A failure writes
+ * `metadata.viewerAssetError` with a redacted reason; the public viewer
+ * route then falls back to the (dev-only) Babylon GLB path.
+ */
+export type RunScenePackageInput = {
+  prisma: PrismaClient;
+  storage: StorageAdapter;
+  modelVersionId: string;
+  /** Storage key of the processed GLB to consume. */
+  processedKey: string;
+  /** Storage prefix where the optimized package lands. Defaults to `<dir>/scene`. */
+  scenePackageBaseKey?: string;
+  onEvent?: (event: 'success' | 'failure', payload: Record<string, unknown>) => void;
+};
+
+export type RunScenePackageResult =
+  | {
+      ok: true;
+      viewerAsset: ViewerAssetMetadata;
+      warnings: OptimizerWarning[];
+      durationMs: number;
+    }
+  | { ok: false; error: string };
+
+export async function runScenePackageBuild(
+  input: RunScenePackageInput,
+): Promise<RunScenePackageResult> {
+  const startedAt = Date.now();
+  try {
+    const glb = await readObjectBuffer(input.storage, input.processedKey);
+
+    const optimized = await optimizeGlb(glb);
+    const basePath = input.scenePackageBaseKey ?? defaultScenePackageBase(input.processedKey);
+    const upload = await uploadScenePackage(input.storage, {
+      basePath,
+      result: optimized,
+    });
+    const viewerAsset = buildViewerAssetMetadata(optimized.manifest, upload);
+
+    await mergeViewerAsset(input.prisma, input.modelVersionId, viewerAsset);
+
+    const durationMs = Date.now() - startedAt;
+    input.onEvent?.('success', {
+      modelVersionId: input.modelVersionId,
+      chunkCount: optimized.manifest.chunks.length,
+      objectCount: optimized.manifest.objects.length,
+      bytesWritten: upload.bytesWritten,
+      warningCount: optimized.warnings.length,
+      durationMs,
+    });
+    return { ok: true, viewerAsset, warnings: optimized.warnings, durationMs };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    input.onEvent?.('failure', { modelVersionId: input.modelVersionId, message });
+    try {
+      await mergeViewerAssetError(input.prisma, input.modelVersionId, message);
+    } catch {
+      // best-effort; never throw out of the worker hook
+    }
+    return { ok: false, error: message };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+function defaultScenePackageBase(processedKey: string): string {
+  // .../versions/<id>/processed.glb → .../versions/<id>/scene
+  const lastSlash = processedKey.lastIndexOf('/');
+  const dir = lastSlash > 0 ? processedKey.slice(0, lastSlash) : '';
+  return dir ? `${dir}/scene` : 'scene';
+}
+
+async function readObjectBuffer(storage: StorageAdapter, key: string): Promise<Uint8Array> {
+  const obj = await storage.get(key);
+  const chunks: Buffer[] = [];
+  for await (const chunk of obj.body) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array));
+  }
+  return new Uint8Array(Buffer.concat(chunks));
+}
+
+async function mergeViewerAsset(
+  prisma: PrismaClient,
+  modelVersionId: string,
+  viewerAsset: ViewerAssetMetadata,
+): Promise<void> {
+  const existing = await readMetadata(prisma, modelVersionId);
+  const { viewerAssetError: _drop, ...rest } = existing;
+  void _drop;
+  const next = { ...rest, viewerAsset };
+  await prisma.modelVersion.update({
+    where: { id: modelVersionId },
+    data: { metadata: next as Prisma.InputJsonValue },
+  });
+}
+
+async function mergeViewerAssetError(
+  prisma: PrismaClient,
+  modelVersionId: string,
+  message: string,
+): Promise<void> {
+  const existing = await readMetadata(prisma, modelVersionId);
+  const next: Record<string, unknown> = {
+    ...existing,
+    viewerAssetError: {
+      message: message.slice(0, 500),
+      generatedAt: new Date().toISOString(),
+    },
+  };
+  await prisma.modelVersion.update({
+    where: { id: modelVersionId },
+    data: { metadata: next as Prisma.InputJsonValue },
+  });
+}
+
+async function readMetadata(
+  prisma: PrismaClient,
+  modelVersionId: string,
+): Promise<Record<string, unknown>> {
+  const row = await prisma.modelVersion.findUnique({
+    where: { id: modelVersionId },
+    select: { metadata: true },
+  });
+  if (
+    !row ||
+    row.metadata == null ||
+    typeof row.metadata !== 'object' ||
+    Array.isArray(row.metadata)
+  ) {
+    return {};
+  }
+  return row.metadata as Record<string, unknown>;
+}

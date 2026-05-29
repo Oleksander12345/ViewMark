@@ -3,6 +3,7 @@ import 'dotenv/config';
 import { createAiSummaryProvider, runAiSummary } from '@viewmark/ai-summary';
 import { prisma } from '@viewmark/db';
 import { runSceneAnalysis } from '@viewmark/scene-analyzer';
+import { runScenePackageBuild } from '@viewmark/scene-optimizer';
 import { JOB_NAMES, QUEUE_NAMES, type ConversionMode } from '@viewmark/shared';
 import { createStorageFromEnv } from '@viewmark/storage';
 import { Worker, type Job } from 'bullmq';
@@ -89,6 +90,27 @@ async function main(): Promise<void> {
         });
 
         if (sceneResult.ok) {
+          // Build the WebGPU-native scene package (manifest + chunks)
+          // before AI. Best-effort: failures leave `viewerAssetError`
+          // on the version and never block READY.
+          await runScenePackageBuild({
+            prisma,
+            storage,
+            modelVersionId: job.data.modelVersionId,
+            processedKey: result.processedKey,
+            onEvent: (event, payload) => {
+              // eslint-disable-next-line no-console
+              console.log(
+                JSON.stringify({
+                  ts: new Date().toISOString(),
+                  tag: 'max-converter',
+                  event: `scene-package.${event}`,
+                  ...payload,
+                }),
+              );
+            },
+          });
+
           await runAiSummary({
             prisma,
             provider: aiSummary,

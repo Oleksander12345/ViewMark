@@ -14,6 +14,7 @@
     "@viewmark/ai-summary": "workspace:*",
     "@viewmark/db": "workspace:*",
     "@viewmark/scene-analyzer": "workspace:*",
+    "@viewmark/scene-optimizer": "workspace:*",
     "@viewmark/shared": "workspace:*",
     "@viewmark/storage": "workspace:*",
     "bullmq": "^5.8.0",

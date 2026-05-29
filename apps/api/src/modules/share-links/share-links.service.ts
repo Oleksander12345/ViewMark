@@ -103,6 +103,11 @@ export class ShareLinksService {
       );
     }
 
+    // Resolve the WebGPU scene-package manifest (when the worker has
+    // produced one). Failure here is non-fatal — the viewer will fall
+    // back to the GLB path until a fresh package is uploaded.
+    const viewerAsset = await this.resolveViewerAsset(modelVersion.metadata);
+
     const comments = await this.comments.list(modelVersion.id);
 
     // Only OPEN issues are exposed to the public viewer. Status/source are
@@ -149,10 +154,36 @@ export class ShareLinksService {
         createdAt: modelVersion.createdAt.toISOString(),
         updatedAt: modelVersion.updatedAt.toISOString(),
         modelUrl,
+        viewerAsset,
       },
       comments,
       issues,
     };
+  }
+
+  /**
+   * Read `metadata.viewerAsset` and turn the storage key into a public
+   * manifest URL. The viewer fetches the manifest first, then the chunk
+   * URIs resolved relative to it — we don't need to sign every chunk
+   * individually because they live under the same bucket prefix.
+   */
+  private async resolveViewerAsset(
+    metadata: unknown,
+  ): Promise<{ type: 'viewmark-scene-package'; version: number; manifestUrl: string } | null> {
+    if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return null;
+    const v = (metadata as Record<string, unknown>).viewerAsset;
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+    const obj = v as Record<string, unknown>;
+    if (obj.type !== 'viewmark-scene-package') return null;
+    const version = typeof obj.version === 'number' ? obj.version : null;
+    const manifestKey = typeof obj.manifestKey === 'string' ? obj.manifestKey : null;
+    if (version == null || !manifestKey) return null;
+    try {
+      const manifestUrl = await this.files.getPublicUrl(manifestKey);
+      return { type: 'viewmark-scene-package', version, manifestUrl };
+    } catch {
+      return null; // viewer falls back to GLB
+    }
   }
 }
 

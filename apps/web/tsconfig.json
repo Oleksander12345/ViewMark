@@ -22,7 +22,8 @@
       ]
     },
     "types": [
-      "node"
+      "node",
+      "@webgpu/types"
     ],
     "allowJs": true
   },

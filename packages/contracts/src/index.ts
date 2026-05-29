@@ -284,13 +284,29 @@ export type ViewerSceneIssueDto = {
   position: { x: number; y: number; z: number } | null;
 };
 
+/**
+ * Public pointer to the WebGPU-native scene package the viewer should
+ * load first. `modelUrl` (legacy processed GLB) is kept as a fallback
+ * so the Babylon dev-only path still works behind `?engine=babylon`.
+ */
+export type ViewerAssetDto = {
+  type: 'viewmark-scene-package';
+  /** Schema version of the package — viewer refuses to load incompatible versions. */
+  version: number;
+  /** Browser-fetchable URL of the manifest. Chunks are resolved relative to it. */
+  manifestUrl: string;
+};
+
 /** Public viewer payload — everything the share link needs, nothing more. */
 export type ViewerPayloadDto = {
   shareId: string;
   projectName: string;
   allowComments: boolean;
   modelVersion: ModelVersionDto & {
+    /** Processed GLB — fallback / dev-only Babylon engine path. */
     modelUrl: string;
+    /** New WebGPU-native scene package. Null when the worker hasn't packaged this version yet. */
+    viewerAsset: ViewerAssetDto | null;
   };
   comments: CommentDto[];
   issues: ViewerSceneIssueDto[];
