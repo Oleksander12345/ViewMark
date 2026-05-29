@@ -146,12 +146,27 @@
     -- side-car files. We aim for baked-in.
     -- ----------------------------------------------------------------------
 
-    fn tryAttempt label theFn =
+    fn tryExecute label scriptText =
     (
         local ok = false
         local detail = ""
         try (
-            theFn()
+            execute scriptText
+            ok = true
+            detail = "set"
+        ) catch (
+            detail = (try (getCurrentException() as string) catch ("error"))
+        )
+        append embeddingAttempts (#(label, ok, detail))
+        ok
+    )
+
+    fn tryIniSetting label iniPath sectionName keyName valueText =
+    (
+        local ok = false
+        local detail = ""
+        try (
+            setINISetting iniPath sectionName keyName valueText
             ok = true
             detail = "set"
         ) catch (
@@ -165,40 +180,24 @@
     -- struct or via setINISetting on a plugin INI. Try every published path.
     local embeddedSomewhere = false
 
-    if (tryAttempt "g_glTFExporter.exportSettings.copyImageFiles=true" (fn () =
-        execute "g_glTFExporter.exportSettings.copyImageFiles = true"
-    )) do (embeddedSomewhere = true)
+    if (tryExecute "g_glTFExporter.exportSettings.copyImageFiles=true" "g_glTFExporter.exportSettings.copyImageFiles = true") do (embeddedSomewhere = true)
 
-    if (tryAttempt "GLTF_Export.embedImages=true" (fn () =
-        execute "GLTF_Export.embedImages = true"
-    )) do (embeddedSomewhere = true)
+    if (tryExecute "GLTF_Export.embedImages=true" "GLTF_Export.embedImages = true") do (embeddedSomewhere = true)
 
-    if (tryAttempt "GLTF_Export.options.embedImages=true" (fn () =
-        execute "GLTF_Export.options.embedImages = true"
-    )) do (embeddedSomewhere = true)
+    if (tryExecute "GLTF_Export.options.embedImages=true" "GLTF_Export.options.embedImages = true") do (embeddedSomewhere = true)
 
-    if (tryAttempt "GLTF_Export.embedTextures=true" (fn () =
-        execute "GLTF_Export.embedTextures = true"
-    )) do (embeddedSomewhere = true)
+    if (tryExecute "GLTF_Export.embedTextures=true" "GLTF_Export.embedTextures = true") do (embeddedSomewhere = true)
 
-    tryAttempt "GLTF_Export.binary=true" (fn () =
-        execute "GLTF_Export.binary = true"
-    )
+    tryExecute "GLTF_Export.binary=true" "GLTF_Export.binary = true"
 
     -- Plug-in INI fallback. The Autodesk exporter persists last-used UI
     -- options to GLTFExporter.ini under {3dsmax}\\plugcfg.
     try (
         local pluginIni = (getDir #pluginCfg) + "GLTFExporter.ini"
         if (doesFileExist pluginIni) then (
-            tryAttempt ("ini.copyImageFiles=true (" + pluginIni + ")") (fn () =
-                setINISetting pluginIni "Settings" "CopyImageFiles" "1"
-            )
-            tryAttempt ("ini.format=glb (" + pluginIni + ")") (fn () =
-                setINISetting pluginIni "Settings" "Format" "glb"
-            )
-            tryAttempt ("ini.embedTextures=true (" + pluginIni + ")") (fn () =
-                setINISetting pluginIni "Settings" "EmbedTextures" "1"
-            )
+            tryIniSetting ("ini.copyImageFiles=true (" + pluginIni + ")") pluginIni "Settings" "CopyImageFiles" "1"
+            tryIniSetting ("ini.format=glb (" + pluginIni + ")") pluginIni "Settings" "Format" "glb"
+            tryIniSetting ("ini.embedTextures=true (" + pluginIni + ")") pluginIni "Settings" "EmbedTextures" "1"
             embeddedSomewhere = true
         )
     ) catch ()
