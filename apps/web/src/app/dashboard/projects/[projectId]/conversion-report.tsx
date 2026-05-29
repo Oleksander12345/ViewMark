@@ -197,7 +197,9 @@ function ReportBody({
           diagnostics={report.attempt.textureDiagnostics}
           scenePackage={sceneAnalysis?.scenePackage ?? null}
         />
-      ) : null}
+      ) : (
+        <TextureDiagnosticsMissingBlock sourceFormat={report.sourceFormat} />
+      )}
 
       {issuesSummary ? (
         <div className="rounded border border-ink-700 bg-ink-900/40 px-3 py-2 text-xs">
@@ -237,6 +239,60 @@ const PERF_BADGE_STYLES: Record<ScenePerformanceTier, string> = {
   heavy: 'bg-red-500/20 text-red-200',
 };
 
+type TextureInterpretation = {
+  tone: 'info' | 'warn';
+  text: string;
+};
+
+/**
+ * Pure helper extracted so the dashboard's "why is my model untextured?"
+ * messaging is unit-testable without mounting React. Returns an ordered
+ * list of plain-English messages derived from the diagnostics + scene
+ * package; the dashboard renders them as a stack.
+ *
+ * The 4 canonical cases (per the task spec):
+ *   - `bitmapTextureCount = 0`              → "no bitmap textures in scene"
+ *   - `missingTextureCount > 0`             → "external bitmaps unavailable"
+ *   - embedding attempted but extracted = 0 → "GLB came back with no embeddable textures"
+ *   - `unsupportedMaterialClasses[]`        → "consider Standard / Physical Material"
+ */
+export function interpretTextureDiagnostics(
+  d: TextureDiagnosticsDto,
+  scenePackage: SceneAnalysisResponseDto['scenePackage'],
+): TextureInterpretation[] {
+  const out: TextureInterpretation[] = [];
+  if (d.bitmapTextureCount === 0) {
+    out.push({
+      tone: 'info',
+      text: '3ds Max did not detect bitmap textures in this scene.',
+    });
+  }
+  if (d.missingTextureCount > 0) {
+    out.push({
+      tone: 'warn',
+      text: 'The .max file references bitmap files that are unavailable on this machine.',
+    });
+  }
+  if (
+    d.textureEmbeddingAttempted &&
+    scenePackage != null &&
+    scenePackage.extractedTextures === 0 &&
+    d.bitmapTextureCount > 0
+  ) {
+    out.push({
+      tone: 'warn',
+      text: 'Embedding was attempted, but the exported GLB did not contain extractable textures.',
+    });
+  }
+  if (d.unsupportedMaterialClasses.length > 0) {
+    out.push({
+      tone: 'warn',
+      text: 'Some materials may need conversion to Standard or Physical Material.',
+    });
+  }
+  return out;
+}
+
 /**
  * Texture pipeline block — surfaces the diagnostics the MAXScript
  * collected before export plus the scene-package outcome. Designed
@@ -258,10 +314,12 @@ function TextureDiagnosticsBlock({
     unsupportedMaterialClasses,
     textureEmbeddingMode,
     textureEmbeddingAttempted,
+    embeddingAttempts,
   } = diagnostics;
 
   const hasMissing = missingTextureCount > 0;
   const hasUnsupported = unsupportedMaterialClasses.length > 0;
+  const interpretations = interpretTextureDiagnostics(diagnostics, scenePackage);
   const tone =
     hasMissing || hasUnsupported
       ? 'border-amber-500/30 bg-amber-500/[0.04]'
@@ -287,7 +345,8 @@ function TextureDiagnosticsBlock({
               : '0'
           }
         />
-        <Row k="Embedding mode" v={textureEmbeddingAttempted ? textureEmbeddingMode : 'not attempted'} />
+        <Row k="Embedding attempted" v={textureEmbeddingAttempted ? 'yes' : 'no'} />
+        <Row k="Embedding mode" v={textureEmbeddingMode} />
         {scenePackage ? (
           <>
             <Row k="Packaged" v={String(scenePackage.extractedTextures)} />
@@ -298,6 +357,23 @@ function TextureDiagnosticsBlock({
           </>
         ) : null}
       </dl>
+
+      {interpretations.length > 0 ? (
+        <ul className="mt-2 space-y-1">
+          {interpretations.map((m, i) => (
+            <li
+              key={i}
+              className={`rounded px-2 py-1.5 text-[11px] leading-snug ${
+                m.tone === 'warn'
+                  ? 'bg-amber-500/10 text-amber-200/95'
+                  : 'bg-ink-950/40 text-ink-200/80'
+              }`}
+            >
+              {m.text}
+            </li>
+          ))}
+        </ul>
+      ) : null}
 
       {hasMissing ? (
         <details className="mt-2">
@@ -316,13 +392,45 @@ function TextureDiagnosticsBlock({
 
       {hasUnsupported ? (
         <div className="mt-2">
-          <div className="text-amber-200/85">
-            Unsupported material classes
-          </div>
+          <div className="text-amber-200/85">Unsupported material classes</div>
           <p className="mt-1 text-[11px] text-ink-200/75">
             {unsupportedMaterialClasses.join(', ')}
           </p>
         </div>
+      ) : null}
+
+      {embeddingAttempts.length > 0 ? (
+        <details className="mt-2">
+          <summary className="cursor-pointer select-none text-ink-200/85">
+            Embedding attempts ({embeddingAttempts.length})
+            <span className="ml-2 text-[10px] uppercase tracking-wide text-ink-200/45">
+              operator
+            </span>
+          </summary>
+          <ul className="mt-1.5 max-h-48 space-y-0.5 overflow-y-auto text-[10px]">
+            {embeddingAttempts.map((a, i) => (
+              <li
+                key={i}
+                className="flex items-baseline gap-2 rounded bg-ink-950/40 px-2 py-1"
+              >
+                <span
+                  aria-hidden
+                  className={`shrink-0 font-mono ${
+                    a.ok ? 'text-emerald-300' : 'text-ink-200/45'
+                  }`}
+                >
+                  {a.ok ? '✓' : '·'}
+                </span>
+                <span className="min-w-0 flex-1 truncate font-mono text-ink-200/85">
+                  {a.label}
+                </span>
+                {a.detail ? (
+                  <span className="shrink-0 text-ink-200/55">{a.detail}</span>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </details>
       ) : null}
 
       {hasMissing || hasUnsupported ? (
@@ -333,6 +441,38 @@ function TextureDiagnosticsBlock({
           the .max — or use the future ZIP upload flow.
         </p>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * Rendered when conversion ran through the MAX path but no
+ * `textureDiagnostics` made it into the DTO. Common cause: the
+ * MAXScript crashed before writing `report.json` (the previous
+ * regression on Max 2027.1), so the worker fell back to
+ * `sanitizedReport = null` and never patched the field.
+ */
+function TextureDiagnosticsMissingBlock({
+  sourceFormat,
+}: {
+  sourceFormat: ConversionReportDto['sourceFormat'];
+}) {
+  if (sourceFormat !== 'MAX') return null;
+  return (
+    <div className="rounded border border-ink-700 bg-ink-900/40 px-3 py-2 text-xs">
+      <div className="flex items-baseline justify-between">
+        <div className="font-medium text-ink-200/85">Texture pipeline</div>
+        <span className="text-[10px] uppercase tracking-wide text-ink-200/45">
+          3ds Max → GLB → Scene Package → Viewer
+        </span>
+      </div>
+      <p className="mt-2 rounded bg-ink-950/40 px-2 py-1.5 text-[11px] leading-snug text-ink-200/75">
+        Texture diagnostics are not available for this conversion. Either
+        the .max ran through a converter that doesn't emit{' '}
+        <code className="font-mono">report.json</code> (e.g. the dev mock),
+        or the MAXScript crashed before writing it. Re-run the conversion
+        with the latest worker to populate this section.
+      </p>
     </div>
   );
 }

@@ -2,6 +2,7 @@ import { Controller, Get, NotFoundException, Param } from '@nestjs/common';
 import type {
   ConversionAttemptMetadataDto,
   ConversionReportDto,
+  EmbeddingAttemptDto,
   TextureDiagnosticsDto,
 } from '@viewmark/contracts';
 import type {
@@ -140,5 +141,22 @@ export function pickTextureDiagnostics(raw: unknown): TextureDiagnosticsDto | nu
       typeof r.textureEmbeddingMode === 'string' && r.textureEmbeddingMode.length > 0
         ? r.textureEmbeddingMode
         : 'unknown',
+    embeddingAttempts: pickEmbeddingAttempts(r.embeddingAttempts),
   };
+}
+
+function pickEmbeddingAttempts(raw: unknown): EmbeddingAttemptDto[] {
+  if (!Array.isArray(raw)) return [];
+  const out: EmbeddingAttemptDto[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const e = entry as Record<string, unknown>;
+    const label = typeof e.label === 'string' ? e.label.slice(0, 200) : null;
+    if (!label) continue;
+    const ok = typeof e.ok === 'boolean' ? e.ok : false;
+    const detailRaw = typeof e.detail === 'string' ? e.detail.slice(0, 300) : '';
+    out.push(detailRaw.length > 0 ? { label, ok, detail: detailRaw } : { label, ok });
+    if (out.length >= 50) break;
+  }
+  return out;
 }

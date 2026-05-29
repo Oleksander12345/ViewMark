@@ -93,9 +93,31 @@ export type ProcessingJobDto = {
  * to the public viewer payload.
  */
 /**
+ * One MAXScript attempt to flip a glTF Exporter option that controls
+ * texture embedding. The exporter's option API has changed across
+ * 3ds Max 2023/2024/2025/2026/2027 — the dashboard surfaces this list
+ * so an operator can tell which property name the installed version
+ * actually understands.
+ *
+ *   - `label` — the property the MAXScript tried, e.g.
+ *     `"GLTF_Export.embedImages=true"`. INI-path tails are stripped at
+ *     the worker so this never carries a Windows directory.
+ *   - `ok` — true if MAXScript didn't throw on the assignment.
+ *   - `detail` — short message: `"set"` on success or a trimmed
+ *     MAXScript exception on failure.
+ */
+export type EmbeddingAttemptDto = {
+  label: string;
+  ok: boolean;
+  detail?: string;
+};
+
+/**
  * Sanitized texture diagnostics produced by the MAXScript export +
  * the converter worker. Safe to render on the dashboard:
  *   - `missingTextureBasenames` are filenames, NEVER absolute paths.
+ *   - `embeddingAttempts[*].label` is property name only — install
+ *     paths from INI fallbacks are stripped at the worker.
  *   - Arrays are capped at the worker before the DTO is built.
  *   - No host paths, no env vars, no command strings here.
  */
@@ -108,6 +130,7 @@ export type TextureDiagnosticsDto = {
   textureEmbeddingAttempted: boolean;
   /** 'attempted-embed' | 'exporter-default' | 'unknown' — best-effort label. */
   textureEmbeddingMode: string;
+  embeddingAttempts: EmbeddingAttemptDto[];
 };
 
 export type ConversionAttemptMetadataDto = {

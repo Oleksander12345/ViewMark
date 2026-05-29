@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  MAX_EMBEDDING_ATTEMPTS,
+  MAX_EMBEDDING_DETAIL,
+  pickEmbeddingAttempts,
   sanitizeMaxReport,
   toBasename,
   uniqueBasenames,
@@ -139,5 +142,128 @@ describe('sanitizeMaxReport', () => {
     const huge = 'x'.repeat(2000);
     const r = sanitizeMaxReport({ warnings: [huge] });
     expect(r.warnings[0]!.length).toBeLessThanOrEqual(500);
+  });
+
+  it('preserves embeddingAttempts end-to-end', () => {
+    const r = sanitizeMaxReport({
+      success: true,
+      embeddingAttempts: [
+        { key: 'GLTF_Export.embedImages=true', ok: true, detail: 'set' },
+        { key: 'GLTF_Export.embedTextures=true', ok: false, detail: '-- Unknown property: "embedTextures"' },
+      ],
+    });
+    expect(r.textureDiagnostics.embeddingAttempts).toHaveLength(2);
+    expect(r.textureDiagnostics.embeddingAttempts[0]).toEqual({
+      label: 'GLTF_Export.embedImages=true',
+      ok: true,
+      detail: 'set',
+    });
+    expect(r.textureDiagnostics.embeddingAttempts[1]!.ok).toBe(false);
+  });
+});
+
+describe('pickEmbeddingAttempts', () => {
+  it('reads MAXScript-shape entries (`key`, `ok`, `detail`)', () => {
+    const out = pickEmbeddingAttempts([
+      { key: 'GLTF_Export.binary=true', ok: true, detail: 'set' },
+    ]);
+    expect(out).toEqual([{ label: 'GLTF_Export.binary=true', ok: true, detail: 'set' }]);
+  });
+
+  it('also accepts forward-shape entries (`label`, `ok`, `detail`)', () => {
+    const out = pickEmbeddingAttempts([
+      { label: 'GLTF_Export.binary=true', ok: true, detail: 'set' },
+    ]);
+    expect(out[0]?.label).toBe('GLTF_Export.binary=true');
+  });
+
+  it('strips INI install paths from labels — operator only sees the property', () => {
+    const out = pickEmbeddingAttempts([
+      {
+        key:
+          'ini.copyImageFiles=true (C:\\Program Files\\Autodesk\\3ds Max 2027\\plugcfg\\GLTFExporter.ini)',
+        ok: true,
+        detail: 'set',
+      },
+    ]);
+    expect(out[0]?.label).toBe('ini.copyImageFiles=true');
+    expect(JSON.stringify(out)).not.toContain('C:\\');
+    expect(JSON.stringify(out)).not.toContain('Program Files');
+  });
+
+  it("keeps non-path parenthesised tails as-is (don't over-strip)", () => {
+    const out = pickEmbeddingAttempts([
+      { key: 'GLTF_Export.embedImages=true (legacy)', ok: false },
+    ]);
+    expect(out[0]?.label).toBe('GLTF_Export.embedImages=true (legacy)');
+  });
+
+  it('caps at MAX_EMBEDDING_ATTEMPTS and trims detail', () => {
+    const big = Array.from({ length: 100 }, (_, i) => ({
+      key: `attempt_${i}`,
+      ok: i % 2 === 0,
+      detail: 'x'.repeat(2000),
+    }));
+    const out = pickEmbeddingAttempts(big);
+    expect(out.length).toBe(MAX_EMBEDDING_ATTEMPTS);
+    for (const entry of out) {
+      expect(entry.detail).toBeDefined();
+      expect(entry.detail!.length).toBeLessThanOrEqual(MAX_EMBEDDING_DETAIL);
+    }
+  });
+
+  it('drops malformed entries instead of throwing', () => {
+    expect(() =>
+      pickEmbeddingAttempts([
+        null,
+        undefined,
+        'a string',
+        { ok: true }, // no label / key
+        { key: 12, ok: true }, // wrong type
+        { key: '', ok: true }, // empty
+        { key: 'good', ok: 'yes' as unknown }, // wrong ok type → ok=false
+      ]),
+    ).not.toThrow();
+    const out = pickEmbeddingAttempts([
+      null,
+      { ok: true },
+      { key: 'good', ok: 'yes' as unknown },
+    ]);
+    expect(out).toEqual([{ label: 'good', ok: false }]);
+  });
+
+  it('omits detail when empty', () => {
+    const out = pickEmbeddingAttempts([{ key: 'ok', ok: true, detail: '' }]);
+    expect(out[0]).toEqual({ label: 'ok', ok: true });
+  });
+
+  it('returns [] for non-array / undefined input', () => {
+    expect(pickEmbeddingAttempts(undefined)).toEqual([]);
+    expect(pickEmbeddingAttempts({ foo: 1 })).toEqual([]);
+    expect(pickEmbeddingAttempts('whoops')).toEqual([]);
+  });
+
+  it('never lets full Windows paths reach the output', () => {
+    const out = pickEmbeddingAttempts([
+      {
+        key: 'ini.format=glb (C:\\Program Files\\Autodesk\\3ds Max 2027\\plugcfg\\GLTFExporter.ini)',
+        ok: true,
+        detail: 'set',
+      },
+      {
+        key: 'g_glTFExporter.exportSettings.copyImageFiles=true',
+        ok: false,
+        detail:
+          '-- Unable to convert: D:\\textures\\missing.jpg to type: BitmapTexture',
+      },
+    ]);
+    const serialized = JSON.stringify(out);
+    expect(serialized).not.toContain('C:\\');
+    // detail strings may include host paths from MAXScript exceptions —
+    // that's fine since they are explicitly truncated and the operator
+    // sees them under an "operator" disclosure anyway, but the LABEL must
+    // never carry one.
+    expect(out[0]?.label).not.toMatch(/[A-Z]:\\/);
+    expect(out[1]?.label).not.toMatch(/[A-Z]:\\/);
   });
 });

@@ -18,6 +18,25 @@ import { basename } from 'node:path';
  * Everything here is pure + sync so it's trivially unit-testable.
  */
 
+/**
+ * One MAXScript attempt to flip an embedding-related glTF exporter
+ * option. `label` carries the property name the script tried;
+ * `ok=true` means MAXScript didn't throw on the assignment (the value
+ * stuck); `detail` is either "set" on success or a short MAXScript
+ * exception string on failure.
+ *
+ * This is the only signal we have for "which property name the
+ * installed Autodesk glTF Exporter actually understands on this
+ * version of 3ds Max" — surface it on the dashboard or we forever
+ * guess in the dark.
+ */
+export type EmbeddingAttempt = {
+  label: string;
+  ok: boolean;
+  /** Trimmed to {@link MAX_EMBEDDING_DETAIL} chars. */
+  detail?: string;
+};
+
 export type TextureDiagnostics = {
   /** Total bitmap nodes found across `sceneMaterials`. */
   bitmapTextureCount: number;
@@ -37,6 +56,8 @@ export type TextureDiagnostics = {
   textureEmbeddingAttempted: boolean;
   /** Best-effort label: 'attempted-embed' | 'exporter-default' | 'unknown'. */
   textureEmbeddingMode: string;
+  /** Per-attempt log of glTF Export option pokes. */
+  embeddingAttempts: EmbeddingAttempt[];
 };
 
 export type SanitizedReport = {
@@ -46,15 +67,17 @@ export type SanitizedReport = {
   materialCount: number | null;
   warnings: string[];
   textureDiagnostics: TextureDiagnostics;
-  /** Original payload, with paths still present. ONLY for `notes.rawReport`
-   * which is operator-only — never spliced into the conversion-report DTO
-   * by `pickTextureDiagnostics`. */
+  /** Original payload, with paths still present. Kept in-memory only —
+   * never persisted into a Prisma column nor sent to the API. */
   rawReport: Record<string, unknown>;
 };
 
-const MAX_MISSING_BASENAMES = 50;
-const MAX_UNSUPPORTED_CLASSES = 20;
-const MAX_WARNINGS = 20;
+export const MAX_MISSING_BASENAMES = 50;
+export const MAX_UNSUPPORTED_CLASSES = 20;
+export const MAX_WARNINGS = 20;
+export const MAX_EMBEDDING_ATTEMPTS = 20;
+export const MAX_EMBEDDING_DETAIL = 300;
+export const MAX_WARNING_LENGTH = 500;
 
 /** Strict-ish: accepts whatever the MAXScript produced, never throws. */
 export function sanitizeMaxReport(raw: unknown): SanitizedReport {
@@ -66,7 +89,7 @@ export function sanitizeMaxReport(raw: unknown): SanitizedReport {
   const objectCount = pickFiniteNumber(obj.objectCount);
   const materialCount = pickFiniteNumber(obj.materialCount);
 
-  const warnings = pickStringArray(obj.warnings, MAX_WARNINGS);
+  const warnings = pickStringArray(obj.warnings, MAX_WARNINGS, MAX_WARNING_LENGTH);
 
   // Texture diagnostics ----------------------------------------------------
   const bitmapTextureCount = pickFiniteNumber(obj.bitmapTextureCount) ?? 0;
@@ -80,6 +103,7 @@ export function sanitizeMaxReport(raw: unknown): SanitizedReport {
   const unsupportedMaterialClasses = pickStringArray(
     obj.unsupportedMaterialClasses,
     MAX_UNSUPPORTED_CLASSES,
+    120,
   );
 
   const textureEmbeddingAttempted =
@@ -89,6 +113,8 @@ export function sanitizeMaxReport(raw: unknown): SanitizedReport {
     typeof obj.textureEmbeddingMode === 'string' && obj.textureEmbeddingMode.length > 0
       ? obj.textureEmbeddingMode
       : 'unknown';
+
+  const embeddingAttempts = pickEmbeddingAttempts(obj.embeddingAttempts);
 
   return {
     success,
@@ -104,6 +130,7 @@ export function sanitizeMaxReport(raw: unknown): SanitizedReport {
       unsupportedMaterialClasses,
       textureEmbeddingAttempted,
       textureEmbeddingMode,
+      embeddingAttempts,
     },
     rawReport: obj as Record<string, unknown>,
   };
@@ -142,12 +169,56 @@ export function uniqueBasenames(input: unknown, cap: number): string[] {
   return out;
 }
 
-function pickStringArray(input: unknown, cap: number): string[] {
+/**
+ * Pick at most `cap` valid attempt records out of whatever the MAXScript
+ * wrote. Tolerates `key` (current MAXScript) and `label` (future-proof).
+ * `detail` is truncated and only included when non-empty.
+ *
+ * The MAXScript writes paths into `label` (e.g.
+ * `"ini.copyImageFiles=true (C:\\Program Files\\…\\GLTFExporter.ini)"`).
+ * We strip the parenthesised path tail when present so the dashboard
+ * surfaces only `"ini.copyImageFiles=true"` — never the exporter's
+ * install directory.
+ */
+export function pickEmbeddingAttempts(input: unknown): EmbeddingAttempt[] {
+  if (!Array.isArray(input)) return [];
+  const out: EmbeddingAttempt[] = [];
+  for (const raw of input) {
+    if (!isPlainObject(raw)) continue;
+    const labelRaw =
+      typeof raw.label === 'string'
+        ? raw.label
+        : typeof raw.key === 'string'
+          ? raw.key
+          : null;
+    if (!labelRaw) continue;
+    const label = stripPathSuffix(labelRaw).slice(0, 120);
+    const ok = typeof raw.ok === 'boolean' ? raw.ok : false;
+    const detailRaw = typeof raw.detail === 'string' ? raw.detail : '';
+    const detail =
+      detailRaw.length > 0 ? detailRaw.slice(0, MAX_EMBEDDING_DETAIL) : undefined;
+    out.push(detail !== undefined ? { label, ok, detail } : { label, ok });
+    if (out.length >= MAX_EMBEDDING_ATTEMPTS) break;
+  }
+  return out;
+}
+
+function stripPathSuffix(label: string): string {
+  // Common shape: "ini.copyImageFiles=true (C:\foo\bar\GLTFExporter.ini)".
+  // Strip the parenthesised suffix that contains a path separator.
+  const open = label.indexOf(' (');
+  if (open < 0) return label;
+  const tail = label.slice(open + 2);
+  if (!/[\\\/:]/.test(tail)) return label; // not a path; keep the parens
+  return label.slice(0, open);
+}
+
+function pickStringArray(input: unknown, cap: number, maxLen: number): string[] {
   if (!Array.isArray(input)) return [];
   const out: string[] = [];
   for (const v of input) {
     if (typeof v === 'string' && v.length > 0) {
-      out.push(v.slice(0, 500));
+      out.push(v.slice(0, maxLen));
       if (out.length >= cap) break;
     }
   }
