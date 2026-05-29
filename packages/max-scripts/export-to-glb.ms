@@ -6,14 +6,29 @@
 --     -mxsString "input:C:\\path\\to\\in.max" ^
 --     -mxsString "output:C:\\path\\to\\out.glb"
 --
--- The script writes report.json next to the output describing the export
--- (object count, material count, warnings). The worker reads it and stores
--- it on the ModelVersion.metadata column.
+-- The script writes report.json next to the output describing:
+--   - object / material counts
+--   - bitmap inventory: total, existing on disk, missing
+--   - missing-bitmap absolute paths (worker sanitizes to basenames before
+--     anything reaches the dashboard / public viewer payload)
+--   - unsupported material class names (V-Ray, Corona, Arnold, etc.)
+--   - which glTF Export options the script attempted, and whether each
+--     attempt succeeded — we don't always know which property name the
+--     installed Autodesk glTF Exporter exposes, so this is best-effort
+--   - texture embedding mode used: "attempted-embed" | "exporter-default"
+--   - export warnings
+--   - output file size + success flag
+--
+-- Important: a missing bitmap is NEVER a fatal error. The exporter still
+-- writes a .glb (without that texture); the worker treats it as a warning
+-- and ViewMark renders the model with baseColorFactor where the bitmap is
+-- absent.
 --
 
 (
-    -- Resolve script arguments. 3dsmaxbatch.exe stores -mxsString pairs in
-    -- maxOps.mxsCmdLineArgs as a name-keyed dictionary.
+    -- ----------------------------------------------------------------------
+    -- CLI arg parsing
+    -- ----------------------------------------------------------------------
     fn readCliArg argName =
     (
         local value = undefined
@@ -39,19 +54,51 @@
         quitMax #noPrompt exitCode:2
     )
 
-    -- TODO: pre-flight checks
-    --  * verify the glTF exporter is installed (older Max versions miss it)
-    --  * report missing required plugins
-    --  * detect V-Ray / Corona / Arnold materials and warn
-
+    -- ----------------------------------------------------------------------
+    -- State accumulated for report.json
+    -- ----------------------------------------------------------------------
     local objectCount = 0
     local materialCount = 0
-    local missingTextures = #()
+    local bitmapTextureCount = 0
+    local existingBitmapCount = 0
+    local missingTextures = #()              -- absolute paths; sanitized by worker
+    local unsupportedMaterialClasses = #()   -- e.g. "VRayMtl", "CoronaMtl"
+    local embeddingAttempts = #()            -- log of (propName, ok, detail)
     local warnings = #()
     local success = false
+    local textureEmbeddingMode = "unknown"
 
-    -- Open the scene. resetMaxFile silently first so leftover state from a
-    -- previous batch run doesn't leak into this one.
+    -- Class names we recognise as "well-supported by the glTF exporter".
+    -- Anything else gets logged so the dashboard can warn about renderer-
+    -- specific material loss.
+    local supportedMaterialClasses = #(
+        "Standardmaterial",
+        "PBRMetalRough",
+        "PBRSpecGloss",
+        "Physical_Material",
+        "Multimaterial",
+        "Shellac",
+        "Blend"
+    )
+
+    fn classNameStringFor obj =
+    (
+        try ((classOf obj) as string) catch ("Unknown")
+    )
+
+    fn isSupportedMaterialClass clsName =
+    (
+        local lower = toLower clsName
+        local found = false
+        for c in supportedMaterialClasses do (
+            if (toLower c) == lower do (found = true; exit)
+        )
+        found
+    )
+
+    -- ----------------------------------------------------------------------
+    -- Open the scene
+    -- ----------------------------------------------------------------------
     resetMaxFile #noPrompt
     if (not loadMaxFile inputPath useFileUnits:true quiet:true) then (
         format "ViewMark export: failed to load .max file: %\n" inputPath
@@ -61,48 +108,195 @@
     objectCount = objects.count
     materialCount = sceneMaterials.count
 
-    -- Detect missing textures (best-effort scan).
+    -- ----------------------------------------------------------------------
+    -- Material + bitmap inventory
+    -- ----------------------------------------------------------------------
     for m in sceneMaterials do (
         try (
+            local cls = classNameStringFor m
+            if (not (isSupportedMaterialClass cls)) do (
+                if (findItem unsupportedMaterialClasses cls) == 0 do (
+                    append unsupportedMaterialClasses cls
+                )
+            )
             for p in (getClassInstances Bitmaptexture target:m asArray:true) do (
-                if p.filename != undefined and not (doesFileExist p.filename) then (
-                    append missingTextures p.filename
+                bitmapTextureCount += 1
+                local bitmapFile = undefined
+                try (bitmapFile = p.filename) catch ()
+                if bitmapFile != undefined and bitmapFile != "" then (
+                    if (doesFileExist bitmapFile) then (
+                        existingBitmapCount += 1
+                    ) else (
+                        append missingTextures bitmapFile
+                    )
                 )
             )
         ) catch ()
     )
 
-    -- The glTF exporter ships as `glTF Export` since 3ds Max 2023.
-    -- Older versions need the FBX → glTF fallback (export-to-fbx.ms).
+    -- ----------------------------------------------------------------------
+    -- Try to configure the glTF Export plugin for embedded textures.
+    --
+    -- The Autodesk glTF Exporter is a black box from MAXScript's POV — the
+    -- option-setting API has changed across Max 2023/2024/2025/2026. We
+    -- attempt every known shape in try/catch and record which one stuck.
+    --
+    -- Outputting a `.glb` (not `.gltf`) already forces binary container;
+    -- the open question is whether images are baked in or left as
+    -- side-car files. We aim for baked-in.
+    -- ----------------------------------------------------------------------
+
+    fn tryAttempt label theFn =
+    (
+        local ok = false
+        local detail = ""
+        try (
+            theFn()
+            ok = true
+            detail = "set"
+        ) catch (
+            detail = (try (getCurrentException() as string) catch ("error"))
+        )
+        append embeddingAttempts (#(label, ok, detail))
+        ok
+    )
+
+    -- Newer 3ds Max versions expose options via a global GLTF_ExportOptions
+    -- struct or via setINISetting on a plugin INI. Try every published path.
+    local embeddedSomewhere = false
+
+    if (tryAttempt "g_glTFExporter.exportSettings.copyImageFiles=true" (fn () =
+        execute "g_glTFExporter.exportSettings.copyImageFiles = true"
+    )) do (embeddedSomewhere = true)
+
+    if (tryAttempt "GLTF_Export.embedImages=true" (fn () =
+        execute "GLTF_Export.embedImages = true"
+    )) do (embeddedSomewhere = true)
+
+    if (tryAttempt "GLTF_Export.options.embedImages=true" (fn () =
+        execute "GLTF_Export.options.embedImages = true"
+    )) do (embeddedSomewhere = true)
+
+    if (tryAttempt "GLTF_Export.embedTextures=true" (fn () =
+        execute "GLTF_Export.embedTextures = true"
+    )) do (embeddedSomewhere = true)
+
+    tryAttempt "GLTF_Export.binary=true" (fn () =
+        execute "GLTF_Export.binary = true"
+    )
+
+    -- Plug-in INI fallback. The Autodesk exporter persists last-used UI
+    -- options to GLTFExporter.ini under {3dsmax}\\plugcfg.
+    try (
+        local pluginIni = (getDir #pluginCfg) + "GLTFExporter.ini"
+        if (doesFileExist pluginIni) then (
+            tryAttempt ("ini.copyImageFiles=true (" + pluginIni + ")") (fn () =
+                setINISetting pluginIni "Settings" "CopyImageFiles" "1"
+            )
+            tryAttempt ("ini.format=glb (" + pluginIni + ")") (fn () =
+                setINISetting pluginIni "Settings" "Format" "glb"
+            )
+            tryAttempt ("ini.embedTextures=true (" + pluginIni + ")") (fn () =
+                setINISetting pluginIni "Settings" "EmbedTextures" "1"
+            )
+            embeddedSomewhere = true
+        )
+    ) catch ()
+
+    -- At this point we don't know with certainty whether embedding actually
+    -- happened — the exporter may have ignored everything. We'll inspect
+    -- the produced file afterwards via the worker; here we just record
+    -- the intent.
+    textureEmbeddingMode = if embeddedSomewhere then "attempted-embed" else "exporter-default"
+
+    -- ----------------------------------------------------------------------
+    -- Run the export
+    -- ----------------------------------------------------------------------
+    local outputFileSize = 0
     try (
         exportFile outputPath #noPrompt selectedOnly:false using:GLTF_Export
         success = (doesFileExist outputPath)
+        if success then (
+            try (outputFileSize = (getFileSize outputPath)) catch ()
+        )
     ) catch (
-        append warnings (getCurrentException())
+        append warnings ("export-exception: " + (getCurrentException() as string))
     )
 
-    -- Emit a small JSON report next to the output. Hand-written JSON is fine
-    -- here; the alternative is loading the .NET JSON serializer which is
-    -- overkill for four fields.
+    if (not success) do (
+        append warnings "export produced no .glb output"
+    )
+
+    -- ----------------------------------------------------------------------
+    -- Emit report.json
+    --
+    -- Hand-rolled JSON. We cap arrays so a pathological scene with
+    -- thousands of missing bitmaps doesn't write a multi-MB report — the
+    -- worker caps again as defence in depth.
+    -- ----------------------------------------------------------------------
+    fn jsonEscapeString s =
+    (
+        local r = s as string
+        r = substituteString r "\\" "\\\\"
+        r = substituteString r "\"" "\\\""
+        r = substituteString r (bit.intAsChar 10) "\\n"
+        r = substituteString r (bit.intAsChar 13) "\\r"
+        r = substituteString r (bit.intAsChar 9) "\\t"
+        r
+    )
+
+    fn writeJsonStringArray f arr cap =
+    (
+        format "[" to:f
+        local n = arr.count
+        if n > cap do n = cap
+        for i = 1 to n do (
+            if i > 1 then format ", " to:f
+            format "\"%\"" (jsonEscapeString arr[i]) to:f
+        )
+        format "]" to:f
+    )
+
     local reportPath = (getFilenamePath outputPath) + "report.json"
     local f = createFile reportPath
+
     format "{\n" to:f
     format "  \"success\": %,\n" (if success then "true" else "false") to:f
-    format "  \"outputPath\": \"%\",\n" (substituteString outputPath "\\" "\\\\") to:f
+    format "  \"outputPath\": \"%\",\n" (jsonEscapeString outputPath) to:f
+    format "  \"outputFileSize\": %,\n" outputFileSize to:f
+
     format "  \"objectCount\": %,\n" objectCount to:f
     format "  \"materialCount\": %,\n" materialCount to:f
-    format "  \"missingTextures\": [" to:f
-    for i = 1 to missingTextures.count do (
-        if i > 1 then format ", " to:f
-        format "\"%\"" (substituteString missingTextures[i] "\\" "\\\\") to:f
+
+    format "  \"bitmapTextureCount\": %,\n" bitmapTextureCount to:f
+    format "  \"existingBitmapCount\": %,\n" existingBitmapCount to:f
+    format "  \"missingTextures\": " to:f
+    writeJsonStringArray f missingTextures 200
+    format ",\n" to:f
+    format "  \"missingTextureCount\": %,\n" missingTextures.count to:f
+
+    format "  \"unsupportedMaterialClasses\": " to:f
+    writeJsonStringArray f unsupportedMaterialClasses 50
+    format ",\n" to:f
+
+    format "  \"textureEmbeddingAttempted\": true,\n" to:f
+    format "  \"textureEmbeddingMode\": \"%\",\n" textureEmbeddingMode to:f
+
+    format "  \"embeddingAttempts\": [\n" to:f
+    for i = 1 to embeddingAttempts.count do (
+        local a = embeddingAttempts[i]
+        if i > 1 then format ",\n" to:f
+        format "    { \"key\": \"%\", \"ok\": %, \"detail\": \"%\" }" \
+            (jsonEscapeString a[1]) \
+            (if a[2] then "true" else "false") \
+            (jsonEscapeString a[3]) to:f
     )
-    format "],\n" to:f
-    format "  \"warnings\": [" to:f
-    for i = 1 to warnings.count do (
-        if i > 1 then format ", " to:f
-        format "\"%\"" (substituteString (warnings[i] as string) "\"" "\\\"") to:f
-    )
-    format "]\n" to:f
+    format "\n  ],\n" to:f
+
+    format "  \"warnings\": " to:f
+    writeJsonStringArray f warnings 50
+    format "\n" to:f
+
     format "}\n" to:f
     close f
 

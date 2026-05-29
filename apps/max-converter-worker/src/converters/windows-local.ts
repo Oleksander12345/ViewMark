@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 
 import { logJob } from '../log';
+import { sanitizeMaxReport, type SanitizedReport } from './report-parser';
 import { markConverting, markFailed, markReady } from './state';
 import type { ConversionResult, ConverterDeps } from './types';
 
@@ -196,12 +197,13 @@ export async function convertWindowsLocalJob({
       );
     }
 
-    let report: unknown = null;
+    let sanitizedReport: SanitizedReport | null = null;
     if (existsSync(reportPath)) {
       try {
-        report = JSON.parse(await readFile(reportPath, 'utf8'));
+        const raw = JSON.parse(await readFile(reportPath, 'utf8'));
+        sanitizedReport = sanitizeMaxReport(raw);
       } catch {
-        report = null;
+        sanitizedReport = null;
       }
     }
 
@@ -227,9 +229,21 @@ export async function convertWindowsLocalJob({
     });
     logsKey = logsKeyCandidate;
 
+    // What lands on ModelVersion.metadata. Strip the texture
+    // diagnostics from the raw report — they're sanitized once and
+    // surface on ProcessingJob.metadata; carrying them twice would
+    // double the JSON for no reader.
     const runResult = {
       provider,
-      report,
+      report: sanitizedReport
+        ? {
+            success: sanitizedReport.success,
+            outputFileSize: sanitizedReport.outputFileSize,
+            objectCount: sanitizedReport.objectCount,
+            materialCount: sanitizedReport.materialCount,
+            warnings: sanitizedReport.warnings,
+          }
+        : null,
       processedSize: size,
       tempDir,
     };
@@ -244,6 +258,9 @@ export async function convertWindowsLocalJob({
       contextPatch: {
         outputFileSize: size,
         command: commandStr,
+        ...(sanitizedReport
+          ? { textureDiagnostics: sanitizedReport.textureDiagnostics }
+          : {}),
       },
       logsKey,
     });

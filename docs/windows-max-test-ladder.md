@@ -185,6 +185,53 @@ Failure stage      (mark the first one that broke)
 Notes              short prose
 ```
 
+### Per-rung texture pipeline capture
+
+The texture pipeline crosses four surfaces (3ds Max → GLB → Scene Package
+→ Viewer) and any one of them can silently fail. Record this row on
+every textured rung (4–8) so a later regression points at the right
+hop. Pull the values from the Conversion Report → "Texture pipeline"
+block on the dashboard.
+
+```
+Viewport shows textures?           yes | no | partial   (open in 3ds Max GUI before exporting)
+Bitmaps external to .max file?     yes | no | unknown   (external = bitmap not packed into .max)
+Reachable to 3dsmaxbatch?          yes | no | partial   (paths resolved by the worker user)
+
+report.json bitmapTextureCount     ___
+report.json existingBitmapCount    ___
+report.json missingTextureCount    ___
+report.json textureEmbeddingMode   attempted-embed | exporter-default | unknown
+report.json unsupportedMaterials   [list]
+
+processed.glb has embedded images? yes | no | partial
+  (heuristic: opening processed.glb in any external glTF viewer should show textures)
+
+Scene Package extractedTextures    ___
+Scene Package skippedTextures      ___
+Scene Package warnings             [list of `texture.*` codes]
+
+WebGPU viewer renders textures?    yes | no | partial
+WebGPU dev-overlay textureFailures ___ (count) — see ?dev=1
+```
+
+A textured rung "passes" only when **all four** dashboard surfaces agree:
+report.json says bitmaps exist + embedding-mode is `attempted-embed` +
+Scene Package extracted N > 0 + the viewer dev overlay shows
+`textureFailures: 0`.
+
+A common failure pattern on real designer scenes is "viewport shows
+textures + bitmaps reachable + report.json missingTextureCount = 0
++ processed.glb has NO embedded images" — that means the Autodesk
+glTF Exporter ignored our `embedImages` attempts. Workarounds:
+
+- Open `processed.glb` in any external glTF viewer to confirm.
+- On the Windows host, open 3ds Max GUI → File → Export → glTF, tick
+  "Copy images" once. The setting persists to
+  `{3dsmax}\plugcfg\GLTFExporter.ini` and subsequent batch runs use it.
+- Document the host's 3ds Max version in `test-assets.md` so we can
+  build the embedding-mode-by-version table over time.
+
 A rung "passes" when `Conversion success` is `OK` or `OK (degraded)`
 **and** `Viewer loads` is `yes`. `OK (degraded)` on rungs 7/8 is
 acceptable — we expect V-Ray/Corona materials to drop fidelity in glTF.

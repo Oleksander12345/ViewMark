@@ -92,6 +92,24 @@ export type ProcessingJobDto = {
  * the dashboard. Excludes anything that might leak host paths or credentials
  * to the public viewer payload.
  */
+/**
+ * Sanitized texture diagnostics produced by the MAXScript export +
+ * the converter worker. Safe to render on the dashboard:
+ *   - `missingTextureBasenames` are filenames, NEVER absolute paths.
+ *   - Arrays are capped at the worker before the DTO is built.
+ *   - No host paths, no env vars, no command strings here.
+ */
+export type TextureDiagnosticsDto = {
+  bitmapTextureCount: number;
+  existingBitmapCount: number;
+  missingTextureCount: number;
+  missingTextureBasenames: string[];
+  unsupportedMaterialClasses: string[];
+  textureEmbeddingAttempted: boolean;
+  /** 'attempted-embed' | 'exporter-default' | 'unknown' — best-effort label. */
+  textureEmbeddingMode: string;
+};
+
 export type ConversionAttemptMetadataDto = {
   mode: string | null;
   platform: string | null;
@@ -103,6 +121,12 @@ export type ConversionAttemptMetadataDto = {
   tempDir: string | null;
   /** Full spawn command. Dashboard-only. */
   command: string | null;
+  /**
+   * Sanitized texture diagnostics from the MAXScript export. `null`
+   * when the report.json was missing / unparseable or the conversion
+   * provider doesn't produce one (mock, native GLB).
+   */
+  textureDiagnostics: TextureDiagnosticsDto | null;
   notes: Record<string, unknown> | null;
   startedAt: string | null;
   finishedAt: string | null;

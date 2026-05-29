@@ -2,6 +2,7 @@ import { Controller, Get, NotFoundException, Param } from '@nestjs/common';
 import type {
   ConversionAttemptMetadataDto,
   ConversionReportDto,
+  TextureDiagnosticsDto,
 } from '@viewmark/contracts';
 import type {
   ConversionProvider,
@@ -99,9 +100,45 @@ function toAttempt(
     scriptPath: pickString('scriptPath'),
     tempDir: pickString('tempDir'),
     command: pickString('command'),
+    textureDiagnostics: pickTextureDiagnostics(m.textureDiagnostics),
     notes: pickNotes(),
     startedAt: pickString('startedAt'),
     finishedAt: pickString('finishedAt'),
     durationMs: pickNumber('durationMs') ?? fallbackDurationMs,
+  };
+}
+
+/**
+ * Strict-ish reader for `metadata.textureDiagnostics`. The worker has
+ * already sanitized this (basenames, capped arrays, no host paths) —
+ * we still re-validate so a hand-edited Prisma row can't sneak in
+ * garbage. Anything off-shape returns null and the dashboard renders
+ * the "no diagnostics yet" empty state.
+ */
+export function pickTextureDiagnostics(raw: unknown): TextureDiagnosticsDto | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  const integerOr = (k: string, fallback: number): number => {
+    const v = r[k];
+    return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : fallback;
+  };
+  const stringArrayOr = (k: string): string[] => {
+    const v = r[k];
+    if (!Array.isArray(v)) return [];
+    return v.filter((s): s is string => typeof s === 'string' && s.length > 0).slice(0, 100);
+  };
+  return {
+    bitmapTextureCount: integerOr('bitmapTextureCount', 0),
+    existingBitmapCount: integerOr('existingBitmapCount', 0),
+    missingTextureCount: integerOr('missingTextureCount', 0),
+    missingTextureBasenames: stringArrayOr('missingTextureBasenames'),
+    unsupportedMaterialClasses: stringArrayOr('unsupportedMaterialClasses'),
+    textureEmbeddingAttempted: typeof r.textureEmbeddingAttempted === 'boolean'
+      ? r.textureEmbeddingAttempted
+      : false,
+    textureEmbeddingMode:
+      typeof r.textureEmbeddingMode === 'string' && r.textureEmbeddingMode.length > 0
+        ? r.textureEmbeddingMode
+        : 'unknown',
   };
 }

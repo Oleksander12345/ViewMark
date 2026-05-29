@@ -1,6 +1,8 @@
 import type { PrismaClient } from '@viewmark/db';
 import type { ConversionProvider } from '@viewmark/shared';
 
+import type { TextureDiagnostics } from './report-parser';
+
 /**
  * Helpers shared by mock and windows-local converters so the state-machine
  * transitions stay identical.
@@ -25,6 +27,13 @@ export type AttemptContext = {
   tempDir?: string;
   scriptPath?: string;
   command?: string; // never include secrets
+  /**
+   * Sanitized texture diagnostics from the MAXScript export. Carries
+   * basenames + counts only — never absolute Windows paths.
+   * `apps/api`'s conversion-report controller pulls this out as a typed
+   * `textureDiagnostics` field on the attempt DTO.
+   */
+  textureDiagnostics?: TextureDiagnostics;
   // Mock-only / free-form
   notes?: Record<string, unknown>;
   // Lifecycle timestamps (set by these helpers automatically)

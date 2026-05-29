@@ -5,6 +5,7 @@ import type {
   SceneAnalysisResponseDto,
   SceneIssueSummaryDto,
   ScenePerformanceTier,
+  TextureDiagnosticsDto,
 } from '@viewmark/contracts';
 import { useEffect, useState } from 'react';
 
@@ -191,6 +192,13 @@ function ReportBody({
         </details>
       )}
 
+      {report.attempt?.textureDiagnostics ? (
+        <TextureDiagnosticsBlock
+          diagnostics={report.attempt.textureDiagnostics}
+          scenePackage={sceneAnalysis?.scenePackage ?? null}
+        />
+      ) : null}
+
       {issuesSummary ? (
         <div className="rounded border border-ink-700 bg-ink-900/40 px-3 py-2 text-xs">
           <div className="font-medium text-ink-200/85">Scene checks</div>
@@ -228,6 +236,106 @@ const PERF_BADGE_STYLES: Record<ScenePerformanceTier, string> = {
   medium: 'bg-amber-500/15 text-amber-200',
   heavy: 'bg-red-500/20 text-red-200',
 };
+
+/**
+ * Texture pipeline block — surfaces the diagnostics the MAXScript
+ * collected before export plus the scene-package outcome. Designed
+ * specifically to answer "why is my model untextured?" without exposing
+ * any host filesystem paths (basenames only).
+ */
+function TextureDiagnosticsBlock({
+  diagnostics,
+  scenePackage,
+}: {
+  diagnostics: TextureDiagnosticsDto;
+  scenePackage: SceneAnalysisResponseDto['scenePackage'];
+}) {
+  const {
+    bitmapTextureCount,
+    existingBitmapCount,
+    missingTextureCount,
+    missingTextureBasenames,
+    unsupportedMaterialClasses,
+    textureEmbeddingMode,
+    textureEmbeddingAttempted,
+  } = diagnostics;
+
+  const hasMissing = missingTextureCount > 0;
+  const hasUnsupported = unsupportedMaterialClasses.length > 0;
+  const tone =
+    hasMissing || hasUnsupported
+      ? 'border-amber-500/30 bg-amber-500/[0.04]'
+      : 'border-ink-700 bg-ink-900/40';
+
+  return (
+    <div className={`rounded border ${tone} px-3 py-2 text-xs`}>
+      <div className="flex items-baseline justify-between">
+        <div className="font-medium text-ink-200/85">Texture pipeline</div>
+        <span className="text-[10px] uppercase tracking-wide text-ink-200/45">
+          3ds Max → GLB → Scene Package → Viewer
+        </span>
+      </div>
+
+      <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-3">
+        <Row k="Bitmaps detected" v={String(bitmapTextureCount)} />
+        <Row k="Found on disk" v={String(existingBitmapCount)} />
+        <Row
+          k="Missing"
+          v={
+            hasMissing
+              ? `${missingTextureCount} (${missingTextureBasenames.length} listed)`
+              : '0'
+          }
+        />
+        <Row k="Embedding mode" v={textureEmbeddingAttempted ? textureEmbeddingMode : 'not attempted'} />
+        {scenePackage ? (
+          <>
+            <Row k="Packaged" v={String(scenePackage.extractedTextures)} />
+            <Row
+              k="Optimizer skipped"
+              v={scenePackage.skippedTextures === 0 ? '0' : String(scenePackage.skippedTextures)}
+            />
+          </>
+        ) : null}
+      </dl>
+
+      {hasMissing ? (
+        <details className="mt-2">
+          <summary className="cursor-pointer select-none text-amber-200/85">
+            Missing bitmap files ({missingTextureBasenames.length} shown)
+          </summary>
+          <ul className="mt-1 max-h-40 space-y-0.5 overflow-y-auto font-mono text-[10px] text-ink-200/75">
+            {missingTextureBasenames.map((name) => (
+              <li key={name} className="truncate">
+                {name}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+
+      {hasUnsupported ? (
+        <div className="mt-2">
+          <div className="text-amber-200/85">
+            Unsupported material classes
+          </div>
+          <p className="mt-1 text-[11px] text-ink-200/75">
+            {unsupportedMaterialClasses.join(', ')}
+          </p>
+        </div>
+      ) : null}
+
+      {hasMissing || hasUnsupported ? (
+        <p className="mt-2 rounded bg-ink-950/40 px-2 py-1.5 text-[11px] leading-snug text-ink-200/75">
+          If a .max scene references external bitmap files that are not
+          available to 3ds Max during batch export, textures may be
+          missing. For best results, keep texture files available next to
+          the .max — or use the future ZIP upload flow.
+        </p>
+      ) : null}
+    </div>
+  );
+}
 
 function SceneAnalysisCompactRow({
   analysis,
