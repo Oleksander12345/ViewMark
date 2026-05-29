@@ -49,10 +49,19 @@ export const SceneStatsSchema = z.object({
 export type SceneStats = z.infer<typeof SceneStatsSchema>;
 
 /**
- * One material in the manifest. v1 supports a base colour factor (RGBA in
- * 0–1) and optionally a base-colour texture pointed at by `baseColorTextureUri`
- * (relative to the manifest, e.g. `textures/abc.png`). PBR specifics (metal,
- * roughness, normals) are deliberately deferred.
+ * One material in the manifest. v1 supports:
+ *   - a base colour factor (RGBA in 0–1) — always present as a fallback.
+ *   - optionally a base-colour texture pointed at by `baseColorTextureUri`
+ *     (relative to the manifest, e.g. `textures/abc.png`).
+ *   - the texture's MIME type and intended colour space so the renderer
+ *     can pick a sampler format and an sRGB texture view.
+ *
+ * PBR specifics (metal, roughness, normals) are deliberately deferred.
+ *
+ * Render contract: when both factor + texture are present, the shader
+ * multiplies the sampled texture colour by `baseColorFactor`. This lets
+ * the manifest carry a tint over a shared texture, and gives the viewer
+ * a safe fallback if the texture URL fails to load — drop to factor only.
  */
 export const MaterialSchema = z.object({
   id: z.string().min(1),
@@ -61,6 +70,10 @@ export const MaterialSchema = z.object({
     .tuple([z.number(), z.number(), z.number(), z.number()])
     .optional(),
   baseColorTextureUri: z.string().optional(),
+  baseColorTextureMimeType: z
+    .enum(['image/png', 'image/jpeg', 'image/webp'])
+    .optional(),
+  baseColorTextureColorSpace: z.enum(['srgb', 'linear']).optional(),
 });
 export type Material = z.infer<typeof MaterialSchema>;
 

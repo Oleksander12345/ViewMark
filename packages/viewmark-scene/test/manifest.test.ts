@@ -79,6 +79,32 @@ describe('parseManifest', () => {
     bad.chunks[0]!.vertexCount = -1;
     expect(() => parseManifest(bad)).toThrow();
   });
+
+  it('accepts a material carrying baseColorTexture metadata', () => {
+    const m = validManifest();
+    m.materials.push({
+      id: 'mat_textured',
+      name: 'Oak wood',
+      baseColorFactor: [1, 1, 1, 1],
+      baseColorTextureUri: 'textures/tex_0.png',
+      baseColorTextureMimeType: 'image/png',
+      baseColorTextureColorSpace: 'srgb',
+    });
+    const parsed = parseManifest(m);
+    expect(parsed.materials.find((x) => x.id === 'mat_textured')?.baseColorTextureMimeType).toBe(
+      'image/png',
+    );
+  });
+
+  it('rejects unknown MIME types — keeps the renderer surface tight', () => {
+    const m = validManifest();
+    m.materials.push({
+      id: 'mat_bad',
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      baseColorTextureMimeType: 'image/tga' as any,
+    });
+    expect(() => parseManifest(m)).toThrow();
+  });
 });
 
 describe('tryParseManifest', () => {

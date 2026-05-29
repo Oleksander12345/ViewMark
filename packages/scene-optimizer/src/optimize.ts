@@ -1,4 +1,10 @@
-import { NodeIO, type Material as GltfMaterial, type Node, type Primitive } from '@gltf-transform/core';
+import {
+  NodeIO,
+  type Material as GltfMaterial,
+  type Node,
+  type Primitive,
+  type Texture as GltfTexture,
+} from '@gltf-transform/core';
 import {
   CURRENT_MANIFEST_VERSION,
   computeBoundsFromPositions,
@@ -19,17 +25,49 @@ import {
  * upload the chunk straight to a vertex buffer with an identity model
  * matrix. v2 will introduce instancing + shared chunks.
  *
+ * Texture support (v1):
+ *   - `pbrMetallicRoughness.baseColorTexture` only.
+ *   - Supported MIME: image/png, image/jpeg, image/webp.
+ *   - Image bytes are extracted from the glTF buffer and surfaced via
+ *     `OptimizeResult.textures` so the worker can upload them next to
+ *     the chunks. The manifest carries the basename URI only — no
+ *     filesystem paths ever cross the package boundary.
+ *
  * Unsupported (recorded as warnings, never crashes):
  *   - Animations / skinning / morph targets
  *   - V-Ray / Corona / KHR_materials_* extensions beyond pbrMetallicRoughness
- *   - Embedded basisu / ktx2 textures (need a transcoder)
+ *   - Normal / metal-roughness / emissive textures (v1.2)
+ *   - KTX2 / Basis Universal (M11 in the renderer roadmap)
  *
- * Failure mode: if a primitive has no POSITION attribute we skip it and
- * record a `geometry.skipped` warning; the rest of the scene still
- * converts.
+ * Failure mode: a primitive without POSITION is skipped with a
+ * `geometry.skipped` warning; a missing or unsupported texture image is
+ * skipped with a `texture.*` warning. The package still builds.
  */
 
 export type OptimizerWarning = { code: string; message: string };
+
+/** Supported texture MIME types in v1. Matches the manifest schema. */
+type SupportedMime = 'image/png' | 'image/jpeg' | 'image/webp';
+
+const SUPPORTED_MIME: Record<string, { mime: SupportedMime; ext: string }> = {
+  'image/png': { mime: 'image/png', ext: 'png' },
+  'image/jpeg': { mime: 'image/jpeg', ext: 'jpg' },
+  'image/webp': { mime: 'image/webp', ext: 'webp' },
+};
+
+/**
+ * A texture extracted from the source glTF. The optimizer hands these
+ * back to the caller (`uploadScenePackage`) which writes them under
+ * `<base>/textures/<id>.<ext>`. The manifest carries the basename only —
+ * never an absolute / host path — so the public viewer payload can
+ * never leak server filesystem details.
+ */
+export type ExtractedTexture = {
+  id: string;
+  bytes: Uint8Array;
+  mimeType: SupportedMime;
+  ext: string;
+};
 
 export type OptimizeOptions = {
   /** Stamped onto the manifest's `generatedAt`. Defaults to now. */
@@ -44,6 +82,8 @@ export type OptimizeResult = {
   manifest: SceneManifest;
   /** key = chunkId (no extension). Caller writes to `chunks/<id>.bin`. */
   chunks: Map<string, Uint8Array>;
+  /** key = textureId (no extension). Caller writes to `textures/<id>.<ext>`. */
+  textures: Map<string, ExtractedTexture>;
   /** Non-fatal warnings. Also embedded in `manifest.warnings`. */
   warnings: OptimizerWarning[];
 };
@@ -71,8 +111,6 @@ export async function optimizeDocument(
   const root = doc.getRoot();
   const warnings: OptimizerWarning[] = [];
 
-  // Catalog unsupported features once at the top so the dashboard can
-  // tell a designer "skinning was dropped" without scanning chunk by chunk.
   if (root.listAnimations().length > 0) {
     warnings.push({
       code: 'animation.unsupported',
@@ -86,9 +124,59 @@ export async function optimizeDocument(
     });
   }
 
-  // Build a stable material registry. Each unique glTF material gets one
-  // ViewMark material id; primitives without a material fall back to a
-  // single default.
+  // ── Texture registry ───────────────────────────────────────────────────
+  // Each unique glTF Texture object gets one ViewMark texture id `tex_<n>`.
+  // We extract on first reference from a material rather than walking
+  // `root.listTextures()` so we only pay for textures actually rendered.
+  const textureIndex = new Map<GltfTexture, ExtractedTexture>();
+  const textures = new Map<string, ExtractedTexture>();
+  let nextTextureIdx = 0;
+
+  function ensureTextureExtracted(
+    tex: GltfTexture,
+    materialLabel: string,
+  ): ExtractedTexture | null {
+    const cached = textureIndex.get(tex);
+    if (cached) return cached;
+    const mime = tex.getMimeType();
+    const support = SUPPORTED_MIME[mime];
+    if (!support) {
+      warnings.push({
+        code: 'texture.unsupported-mime',
+        message: `Material "${materialLabel}" base-color texture skipped: unsupported MIME "${mime || 'unknown'}".`,
+      });
+      return null;
+    }
+    const image = tex.getImage();
+    if (!image || image.byteLength === 0) {
+      warnings.push({
+        code: 'texture.missing-image',
+        message: `Material "${materialLabel}" base-color texture had no embedded image data.`,
+      });
+      return null;
+    }
+    try {
+      const id = `tex_${String(nextTextureIdx++).padStart(5, '0')}`;
+      const record: ExtractedTexture = {
+        id,
+        // Copy out of the glTF buffer so the GC can reclaim the doc later.
+        bytes: new Uint8Array(image),
+        mimeType: support.mime,
+        ext: support.ext,
+      };
+      textureIndex.set(tex, record);
+      textures.set(id, record);
+      return record;
+    } catch (err) {
+      warnings.push({
+        code: 'texture.extract-failed',
+        message: `Material "${materialLabel}" base-color texture skipped: ${err instanceof Error ? err.message : String(err)}`,
+      });
+      return null;
+    }
+  }
+
+  // ── Material registry ──────────────────────────────────────────────────
   const materialIndex = new Map<GltfMaterial, string>();
   const materials: VmMaterial[] = [];
   let nextMaterialIdx = 0;
@@ -98,26 +186,41 @@ export async function optimizeDocument(
   for (const gMat of root.listMaterials()) {
     const id = `mat_${nextMaterialIdx++}`;
     materialIndex.set(gMat, id);
+    const label = gMat.getName() || id;
+
     const bcArr = gMat.getBaseColorFactor();
     const baseColorFactor: VmMaterial['baseColorFactor'] = bcArr
       ? [bcArr[0]!, bcArr[1]!, bcArr[2]!, bcArr[3]!]
       : undefined;
+
+    let textureFields: Pick<
+      VmMaterial,
+      'baseColorTextureUri' | 'baseColorTextureMimeType' | 'baseColorTextureColorSpace'
+    > = {};
+    const baseColorTex = gMat.getBaseColorTexture();
+    if (baseColorTex) {
+      const extracted = ensureTextureExtracted(baseColorTex, label);
+      if (extracted) {
+        textureFields = {
+          baseColorTextureUri: `textures/${extracted.id}.${extracted.ext}`,
+          baseColorTextureMimeType: extracted.mimeType,
+          // glTF's base-colour texture is sRGB by spec — recording it
+          // here means the renderer can pick a matching texture view
+          // format and avoid double-gamma issues.
+          baseColorTextureColorSpace: 'srgb',
+        };
+      }
+    }
+
     materials.push({
       id,
       name: gMat.getName() || undefined,
       ...(baseColorFactor ? { baseColorFactor } : {}),
-      // v1 does not extract / embed textures yet — we record their
-      // presence so the dashboard knows.
+      ...textureFields,
     });
-    const texture = gMat.getBaseColorTexture();
-    if (texture) {
-      warnings.push({
-        code: 'texture.skipped',
-        message: `Base-color texture on material "${gMat.getName() || id}" not packaged in v1.`,
-      });
-    }
   }
 
+  // ── Geometry chunks ────────────────────────────────────────────────────
   const chunks = new Map<string, Uint8Array>();
   const chunkRefs: ChunkRef[] = [];
   const objects: SceneObject[] = [];
@@ -125,8 +228,6 @@ export async function optimizeDocument(
   let nextObjectIdx = 0;
   let stats = { meshCount: 0, vertexCount: 0, triangleCount: 0 };
 
-  // Walk every scene node once. Multiple scenes are uncommon in glTF,
-  // but we honour them all to match scene-analyzer's coverage.
   for (const scene of root.listScenes()) {
     for (const node of scene.listChildren()) {
       walkNode(node);
@@ -174,12 +275,18 @@ export async function optimizeDocument(
       });
       return null;
     }
-    const positions = transformPositions(toFloat32(posAttr.getArray() as Float32Array), world);
+    const positions = transformPositions(
+      toFloat32(posAttr.getArray() as Float32Array),
+      world,
+    );
 
     const normAttr = primitive.getAttribute('NORMAL');
     let normals: Float32Array | null = null;
     if (normAttr) {
-      normals = transformDirections(toFloat32(normAttr.getArray() as Float32Array), normalMatrix);
+      normals = transformDirections(
+        toFloat32(normAttr.getArray() as Float32Array),
+        normalMatrix,
+      );
     }
 
     const uvAttr = primitive.getAttribute('TEXCOORD_0');
@@ -194,7 +301,6 @@ export async function optimizeDocument(
       } else if (raw instanceof Uint32Array) {
         indices = new Uint32Array(raw);
       } else if (raw) {
-        // Cast through Uint32Array for any other integer typed array.
         indices = new Uint32Array(raw as ArrayLike<number>);
       }
     }
@@ -227,7 +333,8 @@ export async function optimizeDocument(
     return { id, bin, ref };
   }
 
-  const bounds = chunkRefs.length > 0 ? unionBounds(chunkRefs.map((c) => c.bounds)) : unionBounds([]);
+  const bounds =
+    chunkRefs.length > 0 ? unionBounds(chunkRefs.map((c) => c.bounds)) : unionBounds([]);
 
   const manifest: SceneManifest = {
     version: CURRENT_MANIFEST_VERSION,
@@ -239,7 +346,7 @@ export async function optimizeDocument(
       objectCount: objects.length,
       meshCount: stats.meshCount,
       materialCount: materials.length,
-      textureCount: 0, // v1 doesn't package textures yet
+      textureCount: textures.size,
       vertexCount: stats.vertexCount,
       triangleCount: stats.triangleCount,
     },
@@ -249,7 +356,7 @@ export async function optimizeDocument(
     objects,
   };
 
-  return { manifest, chunks, warnings };
+  return { manifest, chunks, textures, warnings };
 }
 
 // ---------------------------------------------------------------------------
@@ -257,13 +364,11 @@ export async function optimizeDocument(
 // ---------------------------------------------------------------------------
 
 function toFloat32(input: Float32Array): Float32Array {
-  // Copy so downstream callers can resize / repurpose without aliasing.
   return input instanceof Float32Array ? new Float32Array(input) : new Float32Array(input);
 }
 
-/** Apply a column-major 4×4 to a flat XYZ Float32 array, in place. */
 function transformPositions(positions: Float32Array, m: number[]): Float32Array {
-  const out = positions; // mutate in place
+  const out = positions;
   for (let i = 0; i < out.length; i += 3) {
     const x = out[i]!;
     const y = out[i + 1]!;
@@ -275,7 +380,6 @@ function transformPositions(positions: Float32Array, m: number[]): Float32Array 
   return out;
 }
 
-/** Apply a 3×3 to flat XYZ Float32 directions, in place, then normalise. */
 function transformDirections(dirs: Float32Array, m: number[]): Float32Array {
   for (let i = 0; i < dirs.length; i += 3) {
     const x = dirs[i]!;
@@ -292,13 +396,6 @@ function transformDirections(dirs: Float32Array, m: number[]): Float32Array {
   return dirs;
 }
 
-/**
- * Normal matrix = transpose(inverse(upper-left 3×3 of M)).
- *
- * For uniform-scale matrices this is just the rotation part; for
- * non-uniform scale (common in interior scenes) the inverse-transpose
- * matters. Returned as a column-major 3×3 (length 9).
- */
 function normalMatrixFromWorld(m: number[]): number[] {
   const a00 = m[0]!;
   const a01 = m[1]!;
@@ -314,8 +411,6 @@ function normalMatrixFromWorld(m: number[]): number[] {
     a01 * (a10 * a22 - a12 * a20) +
     a02 * (a10 * a21 - a11 * a20);
   if (Math.abs(det) < 1e-12) {
-    // Degenerate (zero-scale axis) — return identity so geometry still loads
-    // even if lighting on that mesh is wrong.
     return [1, 0, 0, 0, 1, 0, 0, 0, 1];
   }
   const invDet = 1 / det;
@@ -332,6 +427,5 @@ function normalMatrixFromWorld(m: number[]): number[] {
   ];
 }
 
-// Re-export for tests that want to assert on bounds without a full optimize run.
 export { unionBounds, computeBoundsFromPositions };
 export type { Bounds };

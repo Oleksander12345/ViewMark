@@ -76,10 +76,12 @@ The roadmap below sequences them.
 
 ## Current limitations (today)
 
-- One vertex format (position only). Per-triangle normals derived in the
-  fragment shader.
+- Vertex format is `position + uv` only. Per-triangle normals derived in
+  the fragment shader from screen-space derivatives.
 - Per-chunk draw call (no instancing).
-- No textures yet — base-colour factor only.
+- **Textures: `baseColorTexture` only** (v1.1). No normal / metalness /
+  emissive maps yet. Raw PNG/JPEG/WebP — no KTX2/Basis (M11), no mipmap
+  generation, no resizing.
 - Picking is AABB-against-object — not exact triangle picking.
 - Frustum culling is implemented but `enableFrustumCulling` is on by
   default; conservative correctness is verified by unit tests but a
@@ -101,7 +103,7 @@ The roadmap below sequences them.
 | M3 | `packages/webgpu-viewer` — orbit camera, lit pipeline, projection, AABB pick, frustum cull | ✅ done |
 | M4 | Worker integration — produce `viewerAsset` on every READY model version | ✅ done |
 | M5 | Public viewer route is WebGPU-primary; Babylon behind `?engine=babylon` | ✅ done |
-| M6 | Texture support — base-colour texture in v1.1 package + WGSL | ⬜ next |
+| M6 | Texture support — base-colour texture in v1.1 package + WGSL | ✅ done |
 | M7 | Exact triangle picking (per-triangle world-space hit) | ⬜ next |
 | M8 | Worker-thread chunk parsing (offload from main thread) | ⬜ |
 | M9 | Instancing of repeated chunks (chair/table multiples) | ⬜ |

@@ -6,17 +6,36 @@ import {
   type SceneObject,
 } from '@viewmark/scene';
 
+import {
+  createBaseColorSampler,
+  createDummyWhiteTexture,
+  loadTexture,
+  resolveTextureFormat,
+} from './texture-loader';
+
 /**
  * GPU-side resources backing a scene package. Owned by `WebGpuViewer` and
- * disposed when the viewer unloads / unmounts. Kept in a separate module
- * so unit tests can mock GPUDevice without pulling in the whole viewer.
+ * disposed when the viewer unloads / unmounts.
+ *
+ * Material bind group layout (single-pipeline contract):
+ *   binding 0 → uniform buffer { baseColor: vec4<f32>, hasTexture: u32, … pad }
+ *   binding 1 → texture_2d<f32>   (real or 1×1 dummy)
+ *   binding 2 → sampler           (shared)
+ *
+ * Texture acquisition is async; the constructor only sets up GPU buffers
+ * for geometry. Call `loadSceneTextures()` after creation to fetch and
+ * bind real textures.
  */
 
 export type GpuChunk = {
   ref: ChunkRef;
-  /** Vertex buffer (positions, vec3<f32>). */
+  /** Position vertex buffer (vec3<f32>). */
   vbo: GPUBuffer;
-  /** Index buffer or null when non-indexed. */
+  /** UV vertex buffer — real or zero-filled placeholder. */
+  uvBuffer: GPUBuffer;
+  /** True when uvBuffer carries real source UVs. */
+  hasUvs: boolean;
+  /** Index buffer (uint16/uint32) or null when non-indexed. */
   ibo: GPUBuffer | null;
   indexFormat: GPUIndexFormat | null;
   indexCount: number;
@@ -26,14 +45,34 @@ export type GpuChunk = {
 
 export type GpuMaterial = {
   id: string;
-  buffer: GPUBuffer;
+  /** Uniform buffer (vec4 baseColor + u32 hasTexture + pad → 32 bytes). */
+  uniformBuffer: GPUBuffer;
   bindGroup: GPUBindGroup;
+  /** Real texture URL if the material declared one; null otherwise. */
+  textureUri: string | null;
+  /** Owned texture (real or dummy). Disposed on scene unload. */
+  texture: GPUTexture;
+  textureIsDummy: boolean;
+};
+
+/** Manifests texture load outcomes; surfaced via viewer stats. */
+export type TextureLoadFailure = {
+  materialId: string;
+  uri: string;
+  reason: string;
+};
+
+export type SceneSharedResources = {
+  dummyTexture: GPUTexture;
+  sampler: GPUSampler;
 };
 
 export type GpuSceneResources = {
   chunks: Map<string, GpuChunk>;
   materials: Map<string, GpuMaterial>;
   objects: SceneObject[];
+  shared: SceneSharedResources;
+  textureFailures: TextureLoadFailure[];
 };
 
 export type ChunkSource = {
@@ -41,10 +80,15 @@ export type ChunkSource = {
   binary: ArrayBuffer | Uint8Array;
 };
 
+/** Material uniform layout: vec4 baseColor + u32 hasTexture + 3 × u32 pad = 32 bytes. */
+const MATERIAL_UNIFORM_BYTES = 32;
+
 /**
- * Build GPU buffers for every chunk in the manifest. The caller has
- * already fetched the binary payloads — we don't issue network requests
- * here so the function stays pure for unit-test stubbing.
+ * Build GPU buffers for every chunk in the manifest, plus material
+ * uniforms (with a dummy texture bound until `loadSceneTextures` runs).
+ *
+ * Decoupled from texture fetch so the renderer can start drawing the
+ * untextured pass immediately and swap in real textures asynchronously.
  */
 export function createSceneResources(
   device: GPUDevice,
@@ -52,6 +96,9 @@ export function createSceneResources(
   sources: ChunkSource[],
   materialLayout: GPUBindGroupLayout,
 ): GpuSceneResources {
+  const shared = createSharedResources(device);
+
+  // ── chunks ───────────────────────────────────────────────────────────
   const chunks = new Map<string, GpuChunk>();
   for (const src of sources) {
     const decoded = decodeChunk(src.binary);
@@ -64,13 +111,38 @@ export function createSceneResources(
     new Float32Array(vbo.getMappedRange()).set(decoded.positions);
     vbo.unmap();
 
+    let uvBuffer: GPUBuffer;
+    let hasUvs = false;
+    if (decoded.uvs && decoded.uvs.length === decoded.vertexCount * 2) {
+      uvBuffer = device.createBuffer({
+        size: alignTo(decoded.uvs.byteLength, 4),
+        usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+        mappedAtCreation: true,
+      });
+      new Float32Array(uvBuffer.getMappedRange()).set(decoded.uvs);
+      uvBuffer.unmap();
+      hasUvs = true;
+    } else {
+      // Per-chunk zero-filled UV buffer sized to the chunk's vertex count.
+      // We can't share a single 8-byte buffer because the pipeline uses
+      // `arrayStride: 8`, so each vertex reads `vertexIdx × 8` bytes
+      // forward. Untextured chunks pay 8 bytes/vertex extra.
+      uvBuffer = device.createBuffer({
+        size: alignTo(decoded.vertexCount * 8, 4),
+        usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+        mappedAtCreation: true,
+      });
+      // mappedAtCreation = true returns a zero-filled buffer per the
+      // WebGPU spec, so we just unmap without writing anything.
+      uvBuffer.unmap();
+    }
+
     let ibo: GPUBuffer | null = null;
     let indexFormat: GPUIndexFormat | null = null;
     if (decoded.indices) {
       const is16 = decoded.indices instanceof Uint16Array;
       indexFormat = is16 ? 'uint16' : 'uint32';
       ibo = device.createBuffer({
-        // Uint16 buffers must be a multiple of 4 bytes for WebGPU.
         size: alignTo(decoded.indices.byteLength, 4),
         usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST,
         mappedAtCreation: true,
@@ -87,6 +159,8 @@ export function createSceneResources(
     chunks.set(src.ref.id, {
       ref: src.ref,
       vbo,
+      uvBuffer,
+      hasUvs,
       ibo,
       indexFormat,
       indexCount: decoded.indexCount,
@@ -95,11 +169,14 @@ export function createSceneResources(
     });
   }
 
+  // ── materials ────────────────────────────────────────────────────────
+  // We bind the dummy texture up-front so the pipeline is immediately
+  // drawable. `loadSceneTextures()` swaps in real textures + rebuilds
+  // bind groups as they finish loading.
   const materials = new Map<string, GpuMaterial>();
   for (const mat of manifest.materials) {
-    materials.set(mat.id, createMaterial(device, mat, materialLayout));
+    materials.set(mat.id, createMaterial(device, mat, materialLayout, shared));
   }
-  // Always ensure a fallback material so chunks with no material still draw.
   if (!materials.has('mat_default')) {
     materials.set(
       'mat_default',
@@ -107,43 +184,155 @@ export function createSceneResources(
         device,
         { id: 'mat_default', baseColorFactor: [0.8, 0.8, 0.8, 1] },
         materialLayout,
+        shared,
       ),
     );
   }
 
-  return { chunks, materials, objects: manifest.objects };
+  return {
+    chunks,
+    materials,
+    objects: manifest.objects,
+    shared,
+    textureFailures: [],
+  };
 }
 
 export function createMaterial(
   device: GPUDevice,
   material: Material,
   layout: GPUBindGroupLayout,
+  shared: SceneSharedResources,
 ): GpuMaterial {
-  const buffer = device.createBuffer({
-    size: 16, // vec4<f32>
+  const uniformBuffer = device.createBuffer({
+    size: MATERIAL_UNIFORM_BYTES,
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   });
-  const factor = material.baseColorFactor ?? [0.8, 0.8, 0.8, 1];
-  device.queue.writeBuffer(buffer, 0, new Float32Array(factor));
+  writeMaterialUniform(device, uniformBuffer, material.baseColorFactor, false);
+
+  const textureUri = material.baseColorTextureUri ?? null;
+  const texture = shared.dummyTexture;
   const bindGroup = device.createBindGroup({
     layout,
-    entries: [{ binding: 0, resource: { buffer } }],
+    entries: [
+      { binding: 0, resource: { buffer: uniformBuffer } },
+      { binding: 1, resource: texture.createView() },
+      { binding: 2, resource: shared.sampler },
+    ],
   });
-  return { id: material.id, buffer, bindGroup };
+
+  return {
+    id: material.id,
+    uniformBuffer,
+    bindGroup,
+    textureUri,
+    texture,
+    textureIsDummy: true,
+  };
+}
+
+/**
+ * Async pass: walk every material that declared a texture URI, fetch +
+ * upload, and rebuild that material's bind group with the real texture.
+ *
+ * `resolveUrl` is injected by the viewer so this module stays
+ * framework-free (the viewer knows the manifest URL; we just need to
+ * resolve relative URIs against it).
+ *
+ * Returns the list of failures so the dev overlay can render them. The
+ * material remains pointed at the dummy texture on failure — the scene
+ * still renders, just with the baseColorFactor only.
+ */
+export async function loadSceneTextures(
+  device: GPUDevice,
+  scene: GpuSceneResources,
+  manifest: SceneManifest,
+  layout: GPUBindGroupLayout,
+  resolveUrl: (relativeUri: string) => string,
+  signal?: AbortSignal,
+): Promise<TextureLoadFailure[]> {
+  const failures: TextureLoadFailure[] = [];
+  await Promise.all(
+    manifest.materials.map(async (mat) => {
+      if (!mat.baseColorTextureUri) return;
+      const gpuMat = scene.materials.get(mat.id);
+      if (!gpuMat) return;
+      const url = resolveUrl(mat.baseColorTextureUri);
+      const format = resolveTextureFormat(mat.baseColorTextureColorSpace);
+      const result = await loadTexture(device, url, format, signal);
+      if (!result.ok) {
+        failures.push({
+          materialId: mat.id,
+          uri: mat.baseColorTextureUri,
+          reason: result.reason,
+        });
+        return;
+      }
+      // Swap in the real texture + bind group, dispose the dummy view
+      // (the shared dummy texture itself is reused by other materials).
+      gpuMat.texture = result.texture;
+      gpuMat.textureIsDummy = false;
+      gpuMat.bindGroup = device.createBindGroup({
+        layout,
+        entries: [
+          { binding: 0, resource: { buffer: gpuMat.uniformBuffer } },
+          { binding: 1, resource: result.texture.createView() },
+          { binding: 2, resource: scene.shared.sampler },
+        ],
+      });
+      writeMaterialUniform(device, gpuMat.uniformBuffer, mat.baseColorFactor, true);
+    }),
+  );
+  scene.textureFailures = failures;
+  return failures;
 }
 
 export function disposeSceneResources(scene: GpuSceneResources | null): void {
   if (!scene) return;
   for (const c of scene.chunks.values()) {
     c.vbo.destroy();
+    c.uvBuffer.destroy();
     c.ibo?.destroy();
   }
   for (const m of scene.materials.values()) {
-    m.buffer.destroy();
+    m.uniformBuffer.destroy();
+    if (!m.textureIsDummy) m.texture.destroy();
   }
+  scene.shared.dummyTexture.destroy();
   scene.chunks.clear();
   scene.materials.clear();
   scene.objects.length = 0;
+  scene.textureFailures.length = 0;
+}
+
+// ---------------------------------------------------------------------------
+// Internal helpers
+// ---------------------------------------------------------------------------
+
+function createSharedResources(device: GPUDevice): SceneSharedResources {
+  return {
+    dummyTexture: createDummyWhiteTexture(device),
+    sampler: createBaseColorSampler(device),
+  };
+}
+
+function writeMaterialUniform(
+  device: GPUDevice,
+  buffer: GPUBuffer,
+  baseColorFactor: Material['baseColorFactor'],
+  hasTexture: boolean,
+): void {
+  // Layout: vec4 baseColor + u32 hasTexture + 3 × u32 pad = 32 bytes.
+  const data = new ArrayBuffer(MATERIAL_UNIFORM_BYTES);
+  const f32 = new Float32Array(data);
+  const u32 = new Uint32Array(data);
+  const factor = baseColorFactor ?? [1, 1, 1, 1];
+  f32[0] = factor[0]!;
+  f32[1] = factor[1]!;
+  f32[2] = factor[2]!;
+  f32[3] = factor[3]!;
+  u32[4] = hasTexture ? 1 : 0;
+  device.queue.writeBuffer(buffer, 0, data);
 }
 
 function alignTo(value: number, alignment: number): number {

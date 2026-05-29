@@ -12,8 +12,10 @@ import {
 import {
   createSceneResources,
   disposeSceneResources,
-  type GpuSceneResources,
+  loadSceneTextures,
   type ChunkSource,
+  type GpuSceneResources,
+  type TextureLoadFailure,
 } from './gpu-resources';
 import {
   aabbIntersectsFrustum,
@@ -53,6 +55,7 @@ export type WebGpuViewerStats = {
   manifestLoadMs: number | null;
   chunksLoadMs: number | null;
   gpuUploadMs: number | null;
+  textureLoadMs: number | null;
   timeToFirstFrameMs: number | null;
   /** Frame time over the recent EWMA window. */
   frameTimeMs: number;
@@ -62,8 +65,10 @@ export type WebGpuViewerStats = {
   drawCallsLastFrame: number;
   vertexCount: number;
   triangleCount: number;
+  textureCount: number;
   pinCommentCount: number;
   pinIssueCount: number;
+  textureFailures: TextureLoadFailure[];
 };
 
 /**
@@ -104,6 +109,8 @@ export class WebGpuViewer {
   private cameraBuffer: GPUBuffer | null = null;
   private cameraBindGroup: GPUBindGroup | null = null;
   private scene: GpuSceneResources | null = null;
+  /** Stored so re-runs of the texture load can resolve relative URIs. */
+  private lastManifestUrl: string | null = null;
 
   // --- camera + frame state -----------------------------------------------
   private canvas: HTMLCanvasElement | null = null;
@@ -226,8 +233,30 @@ export class WebGpuViewer {
 
   async loadScenePackage(manifestUrl: string): Promise<SceneManifest> {
     const loaded = await loadScenePackage(manifestUrl);
+    this.lastManifestUrl = manifestUrl;
     this.applyLoadedScene(loaded);
+    // Texture fetch races the first frame: the scene is already drawable
+    // with the dummy texture, but we want to swap in real textures ASAP.
+    // We deliberately don't await this — `getStats().textureFailures`
+    // surfaces failures and the dev overlay renders them.
+    if (this.scene && this.device && this.materialLayout) {
+      void this.kickOffTextureLoad(loaded.manifest, manifestUrl);
+    }
     return loaded.manifest;
+  }
+
+  private async kickOffTextureLoad(manifest: SceneManifest, manifestUrl: string): Promise<void> {
+    if (!this.scene || !this.device || !this.materialLayout) return;
+    const t0 = perf();
+    const failures = await loadSceneTextures(
+      this.device,
+      this.scene,
+      manifest,
+      this.materialLayout,
+      (relative) => new URL(relative, manifestUrl).toString(),
+    );
+    this.statsState.textureLoadMs = perf() - t0;
+    this.statsState.textureFailures = failures.map((f) => ({ ...f }));
   }
 
   /**
@@ -258,9 +287,12 @@ export class WebGpuViewer {
     this.statsState.manifestLoadMs = loaded.timing.manifestMs;
     this.statsState.chunksLoadMs = loaded.timing.chunksMs;
     this.statsState.gpuUploadMs = t1 - t0;
+    this.statsState.textureLoadMs = null;
+    this.statsState.textureFailures = [];
     this.statsState.chunkCount = loaded.manifest.chunks.length;
     this.statsState.vertexCount = loaded.manifest.stats.vertexCount;
     this.statsState.triangleCount = loaded.manifest.stats.triangleCount;
+    this.statsState.textureCount = loaded.manifest.stats.textureCount;
     this.statsState.timeToFirstFrameMs = null; // reset; updated on first frame
 
     this.frameOnBounds(loaded.manifest.bounds);
@@ -470,6 +502,7 @@ export class WebGpuViewer {
       if (!mat) continue;
       pass.setBindGroup(1, mat.bindGroup);
       pass.setVertexBuffer(0, chunk.vbo);
+      pass.setVertexBuffer(1, chunk.uvBuffer);
       if (chunk.ibo && chunk.indexFormat) {
         pass.setIndexBuffer(chunk.ibo, chunk.indexFormat);
         pass.drawIndexed(chunk.drawCount);
@@ -498,6 +531,7 @@ export class WebGpuViewer {
       manifestLoadMs: this.statsState.manifestLoadMs,
       chunksLoadMs: this.statsState.chunksLoadMs,
       gpuUploadMs: this.statsState.gpuUploadMs,
+      textureLoadMs: this.statsState.textureLoadMs,
       timeToFirstFrameMs: this.statsState.timeToFirstFrameMs,
       frameTimeMs: this.statsState.frameTimeMs,
       fps: this.statsState.fps,
@@ -506,8 +540,10 @@ export class WebGpuViewer {
       drawCallsLastFrame: this.statsState.drawCallsLastFrame,
       vertexCount: this.statsState.vertexCount,
       triangleCount: this.statsState.triangleCount,
+      textureCount: this.statsState.textureCount,
       pinCommentCount: this.statsState.pinCommentCount,
       pinIssueCount: this.statsState.pinIssueCount,
+      textureFailures: this.statsState.textureFailures.map((f) => ({ ...f })),
     };
   }
 
@@ -550,6 +586,12 @@ export class WebGpuViewer {
     this.materialLayout = this.device.createBindGroupLayout({
       entries: [
         { binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+        {
+          binding: 1,
+          visibility: GPUShaderStage.FRAGMENT,
+          texture: { sampleType: 'float', viewDimension: '2d', multisampled: false },
+        },
+        { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
       ],
     });
 
@@ -561,10 +603,16 @@ export class WebGpuViewer {
       vertex: {
         module,
         entryPoint: 'vs',
+        // Two vertex buffers — positions and UVs. UVs come in their own
+        // buffer (real or the shared zero-UV) so the layout stays single-pipeline.
         buffers: [
           {
             arrayStride: 12,
             attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }],
+          },
+          {
+            arrayStride: 8,
+            attributes: [{ shaderLocation: 1, offset: 0, format: 'float32x2' }],
           },
         ],
       },
@@ -606,6 +654,7 @@ type StatsState = {
   manifestLoadMs: number | null;
   chunksLoadMs: number | null;
   gpuUploadMs: number | null;
+  textureLoadMs: number | null;
   timeToFirstFrameMs: number | null;
   firstFrameStartedAt: number | null;
   lastFrameTs: number;
@@ -616,8 +665,10 @@ type StatsState = {
   drawCallsLastFrame: number;
   vertexCount: number;
   triangleCount: number;
+  textureCount: number;
   pinCommentCount: number;
   pinIssueCount: number;
+  textureFailures: TextureLoadFailure[];
 };
 
 function createStatsState(): StatsState {
@@ -627,6 +678,7 @@ function createStatsState(): StatsState {
     manifestLoadMs: null,
     chunksLoadMs: null,
     gpuUploadMs: null,
+    textureLoadMs: null,
     timeToFirstFrameMs: null,
     firstFrameStartedAt: null,
     lastFrameTs: 0,
@@ -637,8 +689,10 @@ function createStatsState(): StatsState {
     drawCallsLastFrame: 0,
     vertexCount: 0,
     triangleCount: 0,
+    textureCount: 0,
     pinCommentCount: 0,
     pinIssueCount: 0,
+    textureFailures: [],
   };
 }
 

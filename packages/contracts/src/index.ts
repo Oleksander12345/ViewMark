@@ -243,6 +243,20 @@ export type SceneAnalysisResponseDto = {
     generatedAt: string;
     model: string | null;
   } | null;
+  /**
+   * Operator-only summary of the ViewMark Scene Package the worker built
+   * from the processed GLB. The numbers complement
+   * `sceneAnalysis.summary.textureCount` (which counts source textures
+   * in the GLB): `extractedTextures` says how many ended up in the v1
+   * scene package, and `skippedTextures` is the difference. `warnings`
+   * are sanitized — they carry material names and codes, never file
+   * paths.
+   */
+  scenePackage: {
+    extractedTextures: number;
+    skippedTextures: number;
+    warnings: Array<{ code: string; message: string }>;
+  } | null;
 };
 
 /**

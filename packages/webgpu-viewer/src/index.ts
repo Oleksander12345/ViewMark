@@ -6,6 +6,8 @@ export {
   type WebGpuViewerStats,
 } from './viewer';
 
+export type { TextureLoadFailure } from './gpu-resources';
+
 export {
   defaultCamera,
   frameOnBounds,

@@ -455,11 +455,13 @@ function DevOverlay({ stats }: { stats: WebGpuViewerStats }) {
     ['chunks vis/total', `${stats.visibleChunkCount}/${stats.chunkCount}`],
     ['vertices', stats.vertexCount.toLocaleString('en-US')],
     ['triangles', stats.triangleCount.toLocaleString('en-US')],
+    ['textures', String(stats.textureCount)],
     ['comments', String(stats.pinCommentCount)],
     ['issues', String(stats.pinIssueCount)],
     ['manifest ms', stats.manifestLoadMs?.toFixed(0) ?? '—'],
     ['chunks ms', stats.chunksLoadMs?.toFixed(0) ?? '—'],
     ['gpu upload ms', stats.gpuUploadMs?.toFixed(0) ?? '—'],
+    ['texture ms', stats.textureLoadMs?.toFixed(0) ?? '—'],
     ['ttff ms', stats.timeToFirstFrameMs?.toFixed(0) ?? '—'],
   ];
   return (
@@ -473,6 +475,25 @@ function DevOverlay({ stats }: { stats: WebGpuViewerStats }) {
           </div>
         ))}
       </dl>
+      {stats.textureFailures.length > 0 ? (
+        <div className="mt-2 max-w-[260px] border-t border-accent-400/15 pt-2">
+          <div className="mb-1 uppercase tracking-wide text-severity-warning-300/85">
+            texture failures ({stats.textureFailures.length})
+          </div>
+          <ul className="space-y-0.5 text-[9px] text-white/70">
+            {stats.textureFailures.slice(0, 5).map((f, i) => (
+              <li key={i} className="truncate">
+                {f.materialId}: {f.reason}
+              </li>
+            ))}
+            {stats.textureFailures.length > 5 ? (
+              <li className="text-white/40">
+                +{stats.textureFailures.length - 5} more
+              </li>
+            ) : null}
+          </ul>
+        </div>
+      ) : null}
     </div>
   );
 }

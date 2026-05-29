@@ -33,6 +33,7 @@ export class SceneAnalysisController {
     const sceneAnalysis = parseSceneAnalysis(meta?.sceneAnalysis);
     const error = parseAnalysisError(meta?.sceneAnalysisError);
     const aiSummaryError = parseAiSummaryError(meta?.aiSummaryError);
+    const scenePackage = parseScenePackageSummary(meta?.viewerAsset);
 
     return {
       modelVersionId,
@@ -40,6 +41,7 @@ export class SceneAnalysisController {
       sceneAnalysis,
       error,
       aiSummaryError,
+      scenePackage,
     };
   }
 }
@@ -79,4 +81,28 @@ function parseAiSummaryError(
   if (typeof obj.message !== 'string' || typeof obj.generatedAt !== 'string') return null;
   const model = typeof obj.model === 'string' ? obj.model : null;
   return { message: obj.message, generatedAt: obj.generatedAt, model };
+}
+
+/**
+ * Trimmed view of `metadata.viewerAsset` — surfaces texture counts and
+ * warnings for the dashboard, never the storage key (operators see it
+ * via Prisma Studio if they need it, but the dashboard doesn't need it).
+ */
+function parseScenePackageSummary(
+  raw: unknown,
+): SceneAnalysisResponseDto['scenePackage'] {
+  const obj = parseObject(raw);
+  if (!obj) return null;
+  if (obj.type !== 'viewmark-scene-package') return null;
+  const extracted = typeof obj.extractedTextures === 'number' ? obj.extractedTextures : 0;
+  const skipped = typeof obj.skippedTextures === 'number' ? obj.skippedTextures : 0;
+  const warningsRaw = Array.isArray(obj.warnings) ? obj.warnings : [];
+  const warnings = warningsRaw
+    .filter((w): w is { code: unknown; message: unknown } => !!w && typeof w === 'object')
+    .map((w) => ({
+      code: typeof w.code === 'string' ? w.code : 'unknown',
+      message: typeof w.message === 'string' ? w.message : '',
+    }))
+    .filter((w) => w.message.length > 0);
+  return { extractedTextures: extracted, skippedTextures: skipped, warnings };
 }

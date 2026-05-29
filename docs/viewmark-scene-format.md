@@ -16,7 +16,10 @@ path.
 │   ├── chunk_00000.bin
 │   ├── chunk_00001.bin
 │   └── …
-└── textures/   ← reserved for v1.1, not produced today
+└── textures/
+    ├── tex_00000.png
+    ├── tex_00001.jpg
+    └── …
 ```
 
 `<base>` is whatever storage prefix the worker picked. For the default
@@ -45,7 +48,12 @@ Validated with Zod (`SceneManifestSchema`). v1 highlights:
     vertexCount, triangleCount
   },
   warnings: [{ code, message }],
-  materials: [{ id, name?, baseColorFactor?, baseColorTextureUri? }],
+  materials: [{
+    id, name?, baseColorFactor?,
+    baseColorTextureUri?,                       // basename only, e.g. "textures/tex_00000.png"
+    baseColorTextureMimeType?,                  // 'image/png' | 'image/jpeg' | 'image/webp'
+    baseColorTextureColorSpace?                 // 'srgb' (always for glTF base colour) | 'linear'
+  }],
   chunks: [{ id, uri, bounds, vertexCount, triangleCount, materialId? }],
   objects: [{ id, name?, chunkId, meshName?, bounds, transform? }]
 }
@@ -99,7 +107,27 @@ buffers (rare in fetch responses) trigger a copy.
 - Node-graph world transforms — **baked** into chunk positions (the
   renderer can upload to a vertex buffer with an identity model matrix).
 - `pbrMetallicRoughness.baseColorFactor`.
+- **`pbrMetallicRoughness.baseColorTexture` (v1.1)** — image is
+  extracted from the glTF buffer and written under
+  `<base>/textures/<id>.<ext>`. The manifest carries a basename URI
+  (relative to the manifest), the MIME type, and the colour-space hint
+  (always `srgb` for base colour per the glTF spec). Supported MIME
+  types: `image/png`, `image/jpeg`, `image/webp`.
 - Multi-scene glTF files (every scene's root nodes are walked).
+
+### Texture rendering contract
+
+- The WebGPU viewer always binds a texture + sampler for every material;
+  materials without a `baseColorTextureUri` get a 1×1 white dummy so the
+  bind-group layout stays uniform across the scene.
+- The shader multiplies the sampled texture by `baseColorFactor` so a
+  manifest can carry a tint over a shared texture, and so a failed
+  texture fetch falls back gracefully to factor-only rendering.
+- Sampler defaults: `linear` mag/min, `linear` mipmap, `repeat` address
+  modes (chosen to match the typical tiling material — wood, fabric,
+  brick — produced by interior designers).
+- sRGB decoding happens in the texture view (`rgba8unorm-srgb`) so the
+  fragment shader sees linear values.
 
 ## Unsupported features (v1 — recorded as warnings)
 
@@ -108,8 +136,7 @@ buffers (rare in fetch responses) trigger a copy.
 | Animations | dropped, warned | v1 viewer is static; v2 will add channels |
 | Skinning | dropped, warned | v3 — needs skin matrices in the camera bind group |
 | Morph targets | dropped, warned | v3 — same uniform-layout extension |
-| `pbrMetallicRoughness.baseColorTexture` | warned, **not packaged** | v1.1 |
-| Normal maps / metallic-roughness textures | warned, **not packaged** | v1.1 |
+| Normal maps / metallic-roughness / emissive textures | ignored (no warning) | v1.2 — needs extra material uniform slots + bindings |
 | KHR_materials_* extensions | ignored | v2 (clearcoat, transmission, sheen) |
 | V-Ray / Corona / other DCC-specific extensions | ignored | will never round-trip; rely on the GLB exporter |
 | Cameras inside glTF | ignored | viewer owns the camera |
@@ -117,6 +144,18 @@ buffers (rare in fetch responses) trigger a copy.
 
 If a primitive has no `POSITION` accessor it's skipped with
 `geometry.skipped` warning rather than crashing the whole optimization.
+
+Texture-extraction failures emit a specific warning code without aborting
+the build:
+
+| Code | Cause |
+|---|---|
+| `texture.unsupported-mime` | Source `image/*` MIME isn't in the v1 set. v2 will add KTX2/Basis. |
+| `texture.missing-image` | Texture object exists but the embedded image buffer is empty / missing. |
+| `texture.extract-failed` | Anything else — typically a corrupt image buffer. |
+
+Warnings carry the material name and the issue, never a filesystem path
+or any field that the source GLB didn't already make designer-visible.
 
 ## Public URL resolution
 

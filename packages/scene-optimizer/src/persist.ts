@@ -17,9 +17,9 @@ export interface ScenePackageStorage {
 }
 
 export type UploadScenePackageInput = {
-  /** Storage prefix under which `manifest.json` + `chunks/*` will live. */
+  /** Storage prefix under which `manifest.json` + `chunks/*` + `textures/*` will live. */
   basePath: string;
-  result: Pick<OptimizeResult, 'manifest' | 'chunks'>;
+  result: Pick<OptimizeResult, 'manifest' | 'chunks' | 'textures'>;
 };
 
 export type UploadScenePackageResult = {
@@ -27,7 +27,9 @@ export type UploadScenePackageResult = {
   manifestKey: string;
   /** Per-chunk keys, indexed by chunk id. */
   chunkKeys: Record<string, string>;
-  /** Total bytes written across chunks + manifest. */
+  /** Per-texture keys, indexed by texture id. */
+  textureKeys: Record<string, string>;
+  /** Total bytes written across chunks + textures + manifest. */
   bytesWritten: number;
 };
 
@@ -36,6 +38,10 @@ export type UploadScenePackageResult = {
  * store the metadata pointer on `ModelVersion.metadata.viewerAsset`; we
  * just return the keys so the persistence path stays one shared helper
  * across the GLB worker and the .max converter.
+ *
+ * Manifest is uploaded **last** so the viewer can never observe a
+ * partially-published package (a manifest pointing at chunk/texture
+ * URIs that aren't yet readable).
  */
 export async function uploadScenePackage(
   storage: ScenePackageStorage,
@@ -44,8 +50,10 @@ export async function uploadScenePackage(
   const base = trimSlashes(input.basePath);
   const manifestKey = `${base}/manifest.json`;
   const chunkKeys: Record<string, string> = {};
+  const textureKeys: Record<string, string> = {};
 
   let bytesWritten = 0;
+
   for (const [id, bin] of input.result.chunks) {
     const key = `${base}/chunks/${id}.bin`;
     const buf = Buffer.from(bin.buffer, bin.byteOffset, bin.byteLength);
@@ -59,6 +67,19 @@ export async function uploadScenePackage(
     bytesWritten += buf.byteLength;
   }
 
+  for (const [id, tex] of input.result.textures) {
+    const key = `${base}/textures/${id}.${tex.ext}`;
+    const buf = Buffer.from(tex.bytes.buffer, tex.bytes.byteOffset, tex.bytes.byteLength);
+    await storage.put({
+      key,
+      body: buf,
+      contentType: tex.mimeType,
+      size: buf.byteLength,
+    });
+    textureKeys[id] = key;
+    bytesWritten += buf.byteLength;
+  }
+
   const manifestBody = Buffer.from(JSON.stringify(input.result.manifest), 'utf8');
   await storage.put({
     key: manifestKey,
@@ -68,7 +89,7 @@ export async function uploadScenePackage(
   });
   bytesWritten += manifestBody.byteLength;
 
-  return { manifestKey, chunkKeys, bytesWritten };
+  return { manifestKey, chunkKeys, textureKeys, bytesWritten };
 }
 
 /**
@@ -84,12 +105,17 @@ export type ViewerAssetMetadata = {
   stats: SceneManifest['stats'];
   warnings: OptimizerWarning[];
   bytesWritten: number;
+  /** How many textures the optimizer actually packaged. */
+  extractedTextures: number;
+  /** How many textures were referenced but skipped (warning per case). */
+  skippedTextures: number;
 };
 
 export function buildViewerAssetMetadata(
   manifest: SceneManifest,
   upload: UploadScenePackageResult,
 ): ViewerAssetMetadata {
+  const textureWarnings = manifest.warnings.filter((w) => w.code.startsWith('texture.'));
   return {
     type: 'viewmark-scene-package',
     version: manifest.version,
@@ -98,6 +124,8 @@ export function buildViewerAssetMetadata(
     stats: manifest.stats,
     warnings: manifest.warnings,
     bytesWritten: upload.bytesWritten,
+    extractedTextures: Object.keys(upload.textureKeys).length,
+    skippedTextures: textureWarnings.length,
   };
 }
 
