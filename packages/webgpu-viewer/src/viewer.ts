@@ -28,7 +28,7 @@ import {
   type Vec3,
   type ScreenPoint,
 } from './math';
-import { loadScenePackage, type LoadedScene } from './package-loader';
+import { loadScenePackage, type LoadOptions, type LoadedScene } from './package-loader';
 import { VIEWER_SHADER_WGSL } from './shaders';
 
 export type WebGpuViewerOptions = {
@@ -38,7 +38,17 @@ export type WebGpuViewerOptions = {
   maxDevicePixelRatio?: number;
   /** Enable AABB-vs-frustum culling at chunk granularity. Default true. */
   enableFrustumCulling?: boolean;
+  /**
+   * Backing-store resolution multiplier applied while the camera is
+   * actively moving, restored to 1 shortly after input stops. Trades
+   * sharpness for fill-rate on heavy scenes. Default 0.6; set to 1 to
+   * disable dynamic resolution.
+   */
+  interactiveResolutionScale?: number;
 };
+
+/** Idle gap (ms) after the last camera input before full resolution is restored. */
+const INTERACTION_IDLE_MS = 180;
 
 export type WebGpuPickHit = {
   objectId: string;
@@ -94,7 +104,17 @@ export type WebGpuViewerStats = {
 export class WebGpuViewer {
   private opts: Required<Pick<WebGpuViewerOptions, 'enableInput' | 'enableFrustumCulling'>> & {
     maxDevicePixelRatio: number;
+    interactiveResolutionScale: number;
   };
+
+  // --- render-on-demand + dynamic resolution -------------------------------
+  /** When false, the RAF tick skips GPU work entirely (static scene idle). */
+  private dirty = true;
+  /** True while the camera is actively moving (drops backing resolution). */
+  private interacting = false;
+  private lastInteractionTs = 0;
+  /** Current backing-store multiplier (1 idle, <1 mid-interaction). */
+  private resolutionScale = 1;
 
   // --- GPU state -----------------------------------------------------------
   private adapter: GPUAdapter | null = null;
@@ -134,6 +154,7 @@ export class WebGpuViewer {
       enableInput: options.enableInput ?? true,
       enableFrustumCulling: options.enableFrustumCulling ?? true,
       maxDevicePixelRatio: options.maxDevicePixelRatio ?? 2,
+      interactiveResolutionScale: options.interactiveResolutionScale ?? 0.6,
     };
   }
 
@@ -207,10 +228,11 @@ export class WebGpuViewer {
    */
   resize(): void {
     if (!this.canvas || !this.device) return;
-    const dpr = Math.min(
-      typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
-      this.opts.maxDevicePixelRatio,
-    );
+    const dpr =
+      Math.min(
+        typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
+        this.opts.maxDevicePixelRatio,
+      ) * this.resolutionScale;
     const cssW = this.canvas.clientWidth || 1;
     const cssH = this.canvas.clientHeight || 1;
     const w = Math.max(1, Math.floor(cssW * dpr));
@@ -225,14 +247,46 @@ export class WebGpuViewer {
       usage: GPUTextureUsage.RENDER_ATTACHMENT,
     });
     this.depthView = this.depthTexture.createView();
+    // A real backing-store change needs a repaint (the external
+    // ResizeObserver calls this directly, not via the render loop).
+    this.dirty = true;
+  }
+
+  /** Flag that the scene needs a repaint on the next render-loop tick. */
+  markDirty(): void {
+    this.dirty = true;
+  }
+
+  /**
+   * Record live camera input. Marks the frame dirty and, on the first
+   * event of a gesture, drops to the interactive resolution scale. The
+   * render loop restores full resolution once input goes idle.
+   */
+  noteInteraction(): void {
+    this.lastInteractionTs = perf();
+    if (!this.interacting) {
+      this.interacting = true;
+      this.applyResolutionScale();
+    }
+    this.dirty = true;
+  }
+
+  private applyResolutionScale(): void {
+    const target = this.interacting ? this.opts.interactiveResolutionScale : 1;
+    if (target === this.resolutionScale) return;
+    this.resolutionScale = target;
+    this.resize();
   }
 
   // -------------------------------------------------------------------------
   // Scene loading
   // -------------------------------------------------------------------------
 
-  async loadScenePackage(manifestUrl: string): Promise<SceneManifest> {
-    const loaded = await loadScenePackage(manifestUrl);
+  async loadScenePackage(
+    manifestUrl: string,
+    options?: Pick<LoadOptions, 'signal' | 'concurrency' | 'onChunkProgress'>,
+  ): Promise<SceneManifest> {
+    const loaded = await loadScenePackage(manifestUrl, options);
     this.lastManifestUrl = manifestUrl;
     this.applyLoadedScene(loaded);
     // Texture fetch races the first frame: the scene is already drawable
@@ -257,6 +311,9 @@ export class WebGpuViewer {
     );
     this.statsState.textureLoadMs = perf() - t0;
     this.statsState.textureFailures = failures.map((f) => ({ ...f }));
+    // Textures swap in asynchronously after the first frame — repaint so
+    // they appear even if the camera is sitting still.
+    this.markDirty();
   }
 
   /**
@@ -304,6 +361,7 @@ export class WebGpuViewer {
 
   setCamera(state: Partial<OrbitCameraState>): void {
     this.camera = { ...this.camera, ...state };
+    this.markDirty();
   }
 
   getCamera(): OrbitCameraState {
@@ -319,23 +377,28 @@ export class WebGpuViewer {
     } else {
       this.camera = defaultCamera();
     }
+    this.markDirty();
   }
 
   frameOnBounds(bounds: Bounds): void {
     this.camera = frameOnBounds(this.camera, bounds);
+    this.markDirty();
   }
 
   /** Apply an orbit drag delta in radians. */
   orbit(dxRad: number, dyRad: number): void {
     this.camera = orbit(this.camera, dxRad, dyRad);
+    this.markDirty();
   }
 
   dolly(factor: number): void {
     this.camera = dolly(this.camera, factor);
+    this.markDirty();
   }
 
   pan(dxWorld: number, dyWorld: number): void {
     this.camera = pan(this.camera, dxWorld, dyWorld);
+    this.markDirty();
   }
 
   // -------------------------------------------------------------------------
@@ -403,11 +466,22 @@ export class WebGpuViewer {
   startRenderLoop(): void {
     if (this.running) return;
     this.running = true;
+    this.dirty = true;
     this.statsState.lastFrameTs = perf();
     this.statsState.firstFrameStartedAt = perf();
     const tick = () => {
       if (!this.running) return;
-      this.renderOnce();
+      // Restore full resolution once the camera has been still for a beat.
+      if (this.interacting && perf() - this.lastInteractionTs > INTERACTION_IDLE_MS) {
+        this.interacting = false;
+        this.applyResolutionScale();
+      }
+      // Render-on-demand: a static scene with a still camera does zero GPU
+      // work, so a heavy model stops pinning the GPU when nobody's moving.
+      if (this.dirty) {
+        this.dirty = false;
+        this.renderOnce();
+      }
       this.rafHandle = requestAnimationFrame(tick);
     };
     this.rafHandle = requestAnimationFrame(tick);
@@ -486,16 +560,17 @@ export class WebGpuViewer {
     let visibleCount = 0;
     let drawCalls = 0;
 
-    // Draw objects (chunks already have baked world transform → identity model).
-    for (const obj of this.scene.objects) {
+    // Draw per chunk — the optimizer merges meshes sharing a material into
+    // one chunk, so a chunk already contains every mesh's baked geometry.
+    // Iterating objects here would redraw a merged chunk once per source
+    // mesh; iterating chunks issues exactly one draw call per chunk.
+    for (const chunk of this.scene.chunks.values()) {
       if (
         this.opts.enableFrustumCulling &&
-        !aabbIntersectsFrustum(obj.bounds, this.frustum)
+        !aabbIntersectsFrustum(chunk.ref.bounds, this.frustum)
       ) {
         continue;
       }
-      const chunk = this.scene.chunks.get(obj.chunkId);
-      if (!chunk) continue;
       const mat =
         (chunk.materialId && this.scene.materials.get(chunk.materialId)) ||
         this.scene.materials.get('mat_default');
@@ -737,6 +812,7 @@ function attachInput(canvas: HTMLCanvasElement, viewer: WebGpuViewer): InputList
     dragging = true;
     lastX = e.clientX;
     lastY = e.clientY;
+    viewer.noteInteraction();
     (e.target as Element).setPointerCapture?.(e.pointerId);
   };
   const onPointerMove = (e: PointerEvent) => {
@@ -746,6 +822,7 @@ function attachInput(canvas: HTMLCanvasElement, viewer: WebGpuViewer): InputList
     lastX = e.clientX;
     lastY = e.clientY;
     viewer.orbit(dx, dy);
+    viewer.noteInteraction();
   };
   const onPointerUp = (e: PointerEvent) => {
     dragging = false;
@@ -755,6 +832,7 @@ function attachInput(canvas: HTMLCanvasElement, viewer: WebGpuViewer): InputList
     e.preventDefault();
     const f = e.deltaY > 0 ? 1.1 : 0.9;
     viewer.dolly(f);
+    viewer.noteInteraction();
   };
 
   canvas.addEventListener('pointerdown', onPointerDown);

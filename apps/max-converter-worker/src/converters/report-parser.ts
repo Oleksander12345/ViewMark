@@ -79,6 +79,21 @@ export const MAX_EMBEDDING_ATTEMPTS = 20;
 export const MAX_EMBEDDING_DETAIL = 300;
 export const MAX_WARNING_LENGTH = 500;
 
+/**
+ * Parse MAXScript JSON reports while accepting its long-integer suffix.
+ *
+ * MAXScript formats some integer values as `3128L`, which is not valid
+ * JSON. Keep strict parsing as the normal path, then strip `L` only from
+ * integer tokens immediately followed by JSON punctuation.
+ */
+export function parseMaxReportJson(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return JSON.parse(text.replace(/(-?\d+)L(?=\s*[,}\]])/g, '$1')) as unknown;
+  }
+}
+
 /** Strict-ish: accepts whatever the MAXScript produced, never throws. */
 export function sanitizeMaxReport(raw: unknown): SanitizedReport {
   const obj = isPlainObject(raw) ? raw : {};

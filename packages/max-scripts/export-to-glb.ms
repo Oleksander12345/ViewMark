@@ -72,7 +72,7 @@
     -- Anything else gets logged so the dashboard can warn about renderer-
     -- specific material loss.
     local supportedMaterialClasses = #(
-        "Standardmaterial",
+        "glTFMaterial",
         "PBRMetalRough",
         "PBRSpecGloss",
         "Physical_Material",
@@ -256,13 +256,22 @@
         format "]" to:f
     )
 
+    fn jsonIntegerString value =
+    (
+        local text = value as string
+        if text.count > 0 and text[text.count] == "L" do (
+            text = substring text 1 (text.count - 1)
+        )
+        text
+    )
+
     local reportPath = (getFilenamePath outputPath) + "report.json"
     local f = createFile reportPath
 
     format "{\n" to:f
     format "  \"success\": %,\n" (if success then "true" else "false") to:f
     format "  \"outputPath\": \"%\",\n" (jsonEscapeString outputPath) to:f
-    format "  \"outputFileSize\": %,\n" outputFileSize to:f
+    format "  \"outputFileSize\": %,\n" (jsonIntegerString outputFileSize) to:f
 
     format "  \"objectCount\": %,\n" objectCount to:f
     format "  \"materialCount\": %,\n" materialCount to:f

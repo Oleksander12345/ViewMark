@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 
 import { logJob } from '../log';
-import { sanitizeMaxReport, type SanitizedReport } from './report-parser';
+import { parseMaxReportJson, sanitizeMaxReport, type SanitizedReport } from './report-parser';
 import { markConverting, markFailed, markReady } from './state';
 import type { ConversionResult, ConverterDeps } from './types';
 
@@ -200,7 +200,7 @@ export async function convertWindowsLocalJob({
     let sanitizedReport: SanitizedReport | null = null;
     if (existsSync(reportPath)) {
       try {
-        const raw = JSON.parse(await readFile(reportPath, 'utf8'));
+        const raw = parseMaxReportJson(await readFile(reportPath, 'utf8'));
         sanitizedReport = sanitizeMaxReport(raw);
       } catch {
         sanitizedReport = null;

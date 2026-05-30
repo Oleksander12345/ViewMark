@@ -39,6 +39,9 @@ export function WebGpuCanvas({ payload }: Props) {
   const [openIssueId, setOpenIssueId] = useState<string | null>(null);
   const [panelTab, setPanelTab] = useState<'comments' | 'issues' | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadProgress, setLoadProgress] = useState<{ loaded: number; total: number } | null>(
+    null,
+  );
   const [stats, setStats] = useState<WebGpuViewerStats | null>(null);
   const [ready, setReady] = useState(false);
 
@@ -47,6 +50,18 @@ export function WebGpuCanvas({ payload }: Props) {
     () => issues.filter((i) => i.position != null),
     [issues],
   );
+
+  // A scene can carry thousands of positioned issues (the 100 MiB stress
+  // fixture has ~3.9k). Rendering a DOM pin for each — and projecting it
+  // every frame — freezes the page, so we only pin the most severe ones
+  // and surface the full count in the HUD. The side panel still lists all.
+  const pinnedIssues = useMemo(() => {
+    if (positionedIssues.length <= MAX_VISIBLE_PINS) return positionedIssues;
+    return [...positionedIssues]
+      .sort((a, b) => ISSUE_SEVERITY_RANK[a.severity] - ISSUE_SEVERITY_RANK[b.severity])
+      .slice(0, MAX_VISIBLE_PINS);
+  }, [positionedIssues]);
+  const hiddenPinCount = positionedIssues.length - pinnedIssues.length;
 
   const devEnabled = useMemo(() => {
     if (typeof window === 'undefined') return false;
@@ -75,7 +90,11 @@ export function WebGpuCanvas({ payload }: Props) {
         if (!payload.modelVersion.viewerAsset) {
           throw new Error('Model version is missing a viewer asset.');
         }
-        await viewer.loadScenePackage(payload.modelVersion.viewerAsset.manifestUrl);
+        await viewer.loadScenePackage(payload.modelVersion.viewerAsset.manifestUrl, {
+          onChunkProgress: (loaded, total) => {
+            if (!cancelled) setLoadProgress({ loaded, total });
+          },
+        });
         if (cancelled) {
           viewer.dispose();
           return;
@@ -107,10 +126,22 @@ export function WebGpuCanvas({ payload }: Props) {
   useEffect(() => {
     const viewer = viewerRef.current;
     if (!viewer) return;
+    // Re-project pins only when the camera (or canvas size) actually
+    // changed since the last frame. For a static review scene this skips
+    // the projection + DOM mutation work on the overwhelming majority of
+    // frames. `lastProjectionKey` resets to '' so the first frame always
+    // runs, and changing `comments`/`pinnedIssues` re-subscribes the effect.
+    let lastProjectionKey = '';
     const unsub = viewer.onFrame((s) => {
-      setStats(s);
+      if (devEnabled) setStats(s);
+
       const cw = canvasRef.current?.clientWidth ?? 1;
       const ch = canvasRef.current?.clientHeight ?? 1;
+      const cam = viewer.getCamera();
+      const key = `${cam.theta},${cam.phi},${cam.radius},${cam.target[0]},${cam.target[1]},${cam.target[2]},${cw},${ch}`;
+      if (key === lastProjectionKey) return;
+      lastProjectionKey = key;
+
       for (const c of comments) {
         const p = viewer.projectWorldToScreen([
           c.position.x,
@@ -125,10 +156,8 @@ export function WebGpuCanvas({ payload }: Props) {
         } else {
           el.style.display = 'none';
         }
-        void cw;
-        void ch;
       }
-      for (const issue of positionedIssues) {
+      for (const issue of pinnedIssues) {
         const pos = issue.position!;
         const p = viewer.projectWorldToScreen([pos.x, pos.y, pos.z]);
         const el = issuePinsRef.current.get(issue.id);
@@ -142,7 +171,7 @@ export function WebGpuCanvas({ payload }: Props) {
       }
     });
     return unsub;
-  }, [comments, positionedIssues]);
+  }, [comments, pinnedIssues, devEnabled]);
 
   // Keep stats pin-counts current — surfaces in the dev overlay.
   useEffect(() => {
@@ -242,7 +271,7 @@ export function WebGpuCanvas({ payload }: Props) {
             {(c.authorName ?? 'A').slice(0, 1).toUpperCase()}
           </button>
         ))}
-        {positionedIssues.map((issue) => (
+        {pinnedIssues.map((issue) => (
           <button
             key={issue.id}
             ref={registerIssuePin(issue.id)}
@@ -297,6 +326,11 @@ export function WebGpuCanvas({ payload }: Props) {
             </HudButton>
           ) : null}
         </div>
+        {hiddenPinCount > 0 ? (
+          <div className="pointer-events-none rounded bg-black/55 px-2 py-1 text-[10px] text-white/65 backdrop-blur">
+            Showing {MAX_VISIBLE_PINS} of {positionedIssues.length.toLocaleString('en-US')} issue pins
+          </div>
+        ) : null}
         {devEnabled && stats ? <DevOverlay stats={stats} /> : null}
       </div>
 
@@ -314,11 +348,27 @@ export function WebGpuCanvas({ payload }: Props) {
         </div>
       ) : !ready ? (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-ink-950/70 backdrop-blur-sm">
-          <div className="rounded-md border border-white/10 bg-ink-900/80 px-4 py-3 text-center shadow-elevated">
-            <div className="flex items-center gap-2 text-sm text-white/85">
+          <div className="w-64 rounded-md border border-white/10 bg-ink-900/80 px-4 py-3 text-center shadow-elevated">
+            <div className="flex items-center justify-center gap-2 text-sm text-white/85">
               <span aria-hidden className="h-2 w-2 animate-pulse rounded-full bg-accent-400" />
-              Initialising WebGPU…
+              {loadProgress ? 'Loading scene…' : 'Initialising WebGPU…'}
             </div>
+            {loadProgress ? (
+              <>
+                <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-white/10">
+                  <div
+                    className="h-full rounded-full bg-accent-400 transition-[width] duration-150"
+                    style={{
+                      width: `${Math.round((loadProgress.loaded / Math.max(1, loadProgress.total)) * 100)}%`,
+                    }}
+                  />
+                </div>
+                <div className="mt-1 font-mono text-[10px] text-white/50">
+                  {loadProgress.loaded.toLocaleString('en-US')} /{' '}
+                  {loadProgress.total.toLocaleString('en-US')} chunks
+                </div>
+              </>
+            ) : null}
           </div>
         </div>
       ) : null}
@@ -364,6 +414,19 @@ export function WebGpuCanvas({ payload }: Props) {
 // ─────────────────────────────────────────────────────────────────────────────
 // helpers
 // ─────────────────────────────────────────────────────────────────────────────
+
+/** Max issue pins rendered as DOM nodes + projected per frame. */
+const MAX_VISIBLE_PINS = 150;
+
+/** Max issue rows rendered in the side panel before truncating. */
+const MAX_PANEL_ROWS = 200;
+
+/** Lower rank = pinned first when the scene exceeds {@link MAX_VISIBLE_PINS}. */
+const ISSUE_SEVERITY_RANK: Record<ViewerSceneIssueDto['severity'], number> = {
+  CRITICAL: 0,
+  WARNING: 1,
+  INFO: 2,
+};
 
 const ISSUE_PIN: Record<ViewerSceneIssueDto['severity'], string> = {
   INFO: 'bg-severity-info-500',
@@ -683,26 +746,33 @@ function SidePanel({
               No design issues on this model.
             </div>
           ) : (
-            <ul className="space-y-1.5">
-              {issues.map((i) => (
-                <li key={i.id}>
-                  <button
-                    onClick={() => onOpenIssue(i.id)}
-                    className="w-full rounded-md border border-white/5 bg-ink-950/40 px-3 py-2 text-left transition hover:border-white/10 hover:bg-ink-800/60"
-                  >
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ring-1 ${ISSUE_BADGE[i.severity]}`}
-                      >
-                        {i.severity}
-                      </span>
-                      <span className="truncate text-sm font-medium text-white">{i.title}</span>
-                    </div>
-                    <p className="mt-1 line-clamp-2 text-xs text-white/60">{i.description}</p>
-                  </button>
-                </li>
-              ))}
-            </ul>
+            <>
+              <ul className="space-y-1.5">
+                {issues.slice(0, MAX_PANEL_ROWS).map((i) => (
+                  <li key={i.id}>
+                    <button
+                      onClick={() => onOpenIssue(i.id)}
+                      className="w-full rounded-md border border-white/5 bg-ink-950/40 px-3 py-2 text-left transition hover:border-white/10 hover:bg-ink-800/60"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ring-1 ${ISSUE_BADGE[i.severity]}`}
+                        >
+                          {i.severity}
+                        </span>
+                        <span className="truncate text-sm font-medium text-white">{i.title}</span>
+                      </div>
+                      <p className="mt-1 line-clamp-2 text-xs text-white/60">{i.description}</p>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {issues.length > MAX_PANEL_ROWS ? (
+                <p className="mt-2 px-1 text-center text-[11px] text-white/45">
+                  Showing first {MAX_PANEL_ROWS} of {issues.length.toLocaleString('en-US')} issues
+                </p>
+              ) : null}
+            </>
           )
         ) : comments.length === 0 ? (
           <div className="rounded-md border border-dashed border-white/10 bg-ink-950/40 px-4 py-6 text-center text-xs text-white/55">

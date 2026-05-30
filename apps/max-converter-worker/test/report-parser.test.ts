@@ -3,11 +3,35 @@ import { describe, expect, it } from 'vitest';
 import {
   MAX_EMBEDDING_ATTEMPTS,
   MAX_EMBEDDING_DETAIL,
+  parseMaxReportJson,
   pickEmbeddingAttempts,
   sanitizeMaxReport,
   toBasename,
   uniqueBasenames,
 } from '../src/converters/report-parser';
+
+describe('parseMaxReportJson', () => {
+  it('parses strict JSON without changing its values', () => {
+    expect(parseMaxReportJson('{"outputFileSize":3128,"name":"texture123L.png"}')).toEqual({
+      outputFileSize: 3128,
+      name: 'texture123L.png',
+    });
+  });
+
+  it('accepts MAXScript long-number literals', () => {
+    expect(parseMaxReportJson('{"outputFileSize":3128L,"counts":[1L,2L]}')).toEqual({
+      outputFileSize: 3128,
+      counts: [1, 2],
+    });
+  });
+
+  it('does not alter long-like text inside strings', () => {
+    expect(parseMaxReportJson('{"name":"texture123L.png","detail":"size 3128L"}')).toEqual({
+      name: 'texture123L.png',
+      detail: 'size 3128L',
+    });
+  });
+});
 
 describe('toBasename', () => {
   it('returns the basename of a Windows path', () => {

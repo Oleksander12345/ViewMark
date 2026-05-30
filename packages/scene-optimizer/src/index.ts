@@ -3,6 +3,7 @@ export {
   optimizeGlb,
   computeBoundsFromPositions,
   unionBounds,
+  MAX_MERGED_VERTICES,
 } from './optimize';
 export type {
   Bounds,
