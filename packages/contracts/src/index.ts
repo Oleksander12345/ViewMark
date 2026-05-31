@@ -36,6 +36,32 @@ export type ModelVersionDto = {
   updatedAt: string;
 };
 
+/**
+ * Instruction returned by `POST /projects/:id/model-versions/init`. The
+ * browser PUTs the raw file bytes to `url`, echoing every header in `headers`
+ * (notably `content-type`, which is part of the S3 signature), then calls the
+ * `complete` endpoint.
+ *
+ *  - S3/MinIO: `url` is a presigned PUT URL pointing straight at the bucket,
+ *    so bytes never traverse the API process.
+ *  - Local dev: `url` points at the API's `/local-upload/<key>` proxy route.
+ */
+export type SignedUploadDto = {
+  url: string;
+  method: 'PUT';
+  headers?: Record<string, string>;
+};
+
+/**
+ * Response from `POST /projects/:id/model-versions/init`. The `ModelVersion`
+ * row already exists (status `UPLOADING`); it transitions to `QUEUED` only
+ * after the matching `complete` call confirms the bytes landed in storage.
+ */
+export type InitUploadResponseDto = {
+  modelVersion: ModelVersionDto;
+  upload: SignedUploadDto;
+};
+
 export type ShareLinkDto = {
   id: string;
   shareId: string;

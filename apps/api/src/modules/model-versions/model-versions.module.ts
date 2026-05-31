@@ -5,6 +5,7 @@ import { FilesModule } from '../files/files.module';
 import { ProcessingModule } from '../processing/processing.module';
 import { ProjectsModule } from '../projects/projects.module';
 import { ConversionReportController } from './conversion-report.controller';
+import { LocalUploadController } from './local-upload.controller';
 import { ModelVersionsController } from './model-versions.controller';
 import { ModelVersionsService } from './model-versions.service';
 import { ProcessingTriggerController } from './processing-trigger.controller';
@@ -17,6 +18,7 @@ import { SceneAnalysisController } from './scene-analysis.controller';
     ProcessingTriggerController,
     ConversionReportController,
     SceneAnalysisController,
+    LocalUploadController,
   ],
   providers: [ModelVersionsService],
   exports: [ModelVersionsService],

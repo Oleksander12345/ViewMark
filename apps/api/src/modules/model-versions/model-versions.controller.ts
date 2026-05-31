@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  Body,
   Controller,
   Get,
   Param,
@@ -8,8 +9,13 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { MAX_MODEL_UPLOAD_BYTES } from '@viewmark/shared';
+import {
+  initUploadSchema,
+  MAX_MODEL_UPLOAD_BYTES,
+  type InitUploadInput,
+} from '@viewmark/shared';
 
+import { ZodValidationPipe } from '../../common/zod.pipe';
 import { CurrentUserService } from '../auth/current-user.service';
 import { ModelVersionsService } from './model-versions.service';
 
@@ -31,6 +37,33 @@ export class ModelVersionsController {
   async listByProject(@Param('projectId') projectId: string) {
     const { workspaceId } = await this.auth.resolve();
     return this.modelVersions.listByProject(workspaceId, projectId);
+  }
+
+  /**
+   * Phase 1 of a direct-to-storage upload: validate metadata and return a
+   * presigned PUT instruction. The browser uploads the bytes itself, then
+   * calls the `complete` route below.
+   */
+  @Post('projects/:projectId/model-versions/init')
+  async initUpload(
+    @Param('projectId') projectId: string,
+    @Body(new ZodValidationPipe(initUploadSchema)) body: InitUploadInput,
+  ) {
+    const { workspaceId } = await this.auth.resolve();
+    return this.modelVersions.initUpload(workspaceId, projectId, body);
+  }
+
+  /**
+   * Phase 2 of a direct-to-storage upload: confirm the bytes landed and
+   * enqueue processing.
+   */
+  @Post('projects/:projectId/model-versions/:modelVersionId/complete')
+  async completeUpload(
+    @Param('projectId') projectId: string,
+    @Param('modelVersionId') modelVersionId: string,
+  ) {
+    const { workspaceId } = await this.auth.resolve();
+    return this.modelVersions.completeUpload(workspaceId, projectId, modelVersionId);
   }
 
   @Post('projects/:projectId/model-versions/upload')

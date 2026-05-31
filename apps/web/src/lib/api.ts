@@ -3,12 +3,14 @@ import type {
   CommentDto,
   CommentReplyDto,
   ConversionReportDto,
+  InitUploadResponseDto,
   ModelVersionDto,
   ProjectDto,
   SceneAnalysisResponseDto,
   SceneIssueDto,
   SceneIssueSummaryDto,
   ShareLinkDto,
+  SignedUploadDto,
   ViewerPayloadDto,
 } from '@viewmark/contracts';
 import type {
@@ -70,6 +72,40 @@ async function requestWithStatus<T>(
   return { status: res.status, body, raw };
 }
 
+export type UploadProgress = { loaded: number; total: number };
+
+/**
+ * PUT a file straight to a signed storage URL (S3/MinIO presigned, or the
+ * local-dev proxy) using XHR so we can report byte-level progress — fetch()
+ * has no upload progress event.
+ */
+function putFileToSignedUrl(
+  upload: SignedUploadDto,
+  file: File,
+  onProgress?: (p: UploadProgress) => void,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open(upload.method, upload.url);
+    for (const [key, value] of Object.entries(upload.headers ?? {})) {
+      xhr.setRequestHeader(key, value);
+    }
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) onProgress?.({ loaded: e.loaded, total: e.total });
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve();
+      } else {
+        reject(new Error(`Upload failed: ${xhr.status} ${xhr.responseText || xhr.statusText}`));
+      }
+    };
+    xhr.onerror = () => reject(new Error('Upload failed: network error'));
+    xhr.onabort = () => reject(new Error('Upload aborted'));
+    xhr.send(file);
+  });
+}
+
 export const api = {
   // Projects
   listProjects: () => request<ProjectDto[]>('/projects'),
@@ -83,6 +119,10 @@ export const api = {
   // Model versions
   listModelVersions: (projectId: string) =>
     request<ModelVersionDto[]>(`/projects/${projectId}/model-versions`),
+  /**
+   * Legacy multipart upload: the file streams through the API process.
+   * Kept for compatibility; prefer `uploadModelVersionDirect`.
+   */
   uploadModelVersion: async (projectId: string, file: File): Promise<ModelVersionDto> => {
     const form = new FormData();
     form.append('file', file);
@@ -90,6 +130,34 @@ export const api = {
       method: 'POST',
       body: form,
     });
+  },
+
+  /**
+   * Direct-to-storage upload. Bytes go straight to S3/MinIO (or the local
+   * proxy in dev), never through the API process — so large files no longer
+   * pressure API memory. Three steps: init → PUT (with progress) → complete.
+   */
+  uploadModelVersionDirect: async (
+    projectId: string,
+    file: File,
+    onProgress?: (p: UploadProgress) => void,
+  ): Promise<ModelVersionDto> => {
+    const init = await request<InitUploadResponseDto>(
+      `/projects/${projectId}/model-versions/init`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          fileName: file.name,
+          size: file.size,
+          contentType: file.type || undefined,
+        }),
+      },
+    );
+    await putFileToSignedUrl(init.upload, file, onProgress);
+    return request<ModelVersionDto>(
+      `/projects/${projectId}/model-versions/${init.modelVersion.id}/complete`,
+      { method: 'POST' },
+    );
   },
   getModelVersion: (id: string) => request<ModelVersionDto>(`/model-versions/${id}`),
   getModelVersionStatus: (id: string) =>
