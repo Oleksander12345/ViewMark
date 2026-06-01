@@ -82,10 +82,14 @@ function floor(name = 'Floor_01'): PerMeshEntry {
 }
 
 describe('scene.geometry.below-floor', () => {
-  it('flags a mesh that sits below the detected floor', () => {
+  it('flags a mesh whose CENTRE sits below the detected floor', () => {
+    // Stray_Cube: entirely below the floor (centre.y = -0.25).
+    // min.y = -0.5, max.y = 0.0 → centre.y = -0.25.
+    // Floor is at y=0 (detected from Floor_01). sceneMinY = -0.5 and
+    // floor(min.y=0) is within nearSceneMinYWithin=0.5 of that → still found.
     const analysis = makeAnalysis([
       floor(),
-      box('Stray_Cube', 1, -0.5, 1, 2, 0.5, 2),
+      box('Stray_Cube', 1, -0.5, 1, 2, 0.0, 2),
     ]);
     const issues = runRules(analysis);
     const i = issues.find((x) => x.type === 'scene.geometry.below-floor');
@@ -94,9 +98,21 @@ describe('scene.geometry.below-floor', () => {
     expect(i?.severity).toBe('WARNING');
     expect(i?.position).not.toBeNull();
     expect(i?.metadata?.floorY).toBeCloseTo(0, 5);
-    expect(i?.metadata?.minY).toBeCloseTo(-0.5, 5);
-    expect(i?.metadata?.delta).toBeCloseTo(0.5, 5);
+    expect(i?.metadata?.centreY).toBeCloseTo(-0.25, 3);
+    expect(i?.metadata?.centreDelta).toBeCloseTo(0.25, 3);
     expect(i?.metadata?.floorMeshName).toBe('Floor_01');
+  });
+
+  it('does NOT flag an object resting ON the floor (centre ≈ floorY)', () => {
+    // Sphere centred at floorY: min.y = −radius, but centre.y = 0 = floor.
+    // This was the false-positive that triggered 12 000 issues on the 300 MB
+    // stress scene (12 000 spheres centred at Y=0 on a flat floor).
+    const analysis = makeAnalysis([
+      floor(),
+      box('Sphere_01', 1, -0.1, 1, 1.2, 0.1, 1.2), // centre.y = 0
+    ]);
+    const issues = runRules(analysis);
+    expect(issues.some((x) => x.type === 'scene.geometry.below-floor')).toBe(false);
   });
 
   it('does NOT flag the detected floor mesh itself', () => {

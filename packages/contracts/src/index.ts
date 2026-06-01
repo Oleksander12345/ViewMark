@@ -372,6 +372,21 @@ export type ViewerSceneIssueDto = {
 };
 
 /**
+ * Paged response from `GET /share-links/:shareId/issues`.
+ * The full issues list is fetched lazily when the viewer side panel opens,
+ * rather than up-front in the share-link payload (which used to carry all
+ * 12 000+ issues for large scenes).
+ */
+export type ViewerIssuesPageDto = {
+  shareId: string;
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  issues: ViewerSceneIssueDto[];
+};
+
+/**
  * Public pointer to the WebGPU-native scene package the viewer should
  * load first. `modelUrl` (legacy processed GLB) is kept as a fallback
  * so the Babylon dev-only path still works behind `?engine=babylon`.
@@ -396,5 +411,13 @@ export type ViewerPayloadDto = {
     viewerAsset: ViewerAssetDto | null;
   };
   comments: CommentDto[];
+  /**
+   * Top-severity issues for the pin overlay only (capped at 50). The full
+   * list is fetched lazily via `GET /share-links/:shareId/issues` when the
+   * side panel opens. Use `issueCount` to know the total.
+   */
   issues: ViewerSceneIssueDto[];
+  /** Total OPEN issue count (excludes ai.summary). Used to render the HUD
+   * badge without loading the full list. */
+  issueCount: number;
 };

@@ -56,8 +56,17 @@ export const RULE_THRESHOLDS = {
   // Spatial rules (require perMesh bounds).
   // -----------------------------------------------------------------------
   belowFloor: {
-    /** Below the detected floor by more than this counts as "below". */
-    tolerance: 0.05,
+    /**
+     * The object's **centre** must be below the floor by more than this
+     * to fire. Using the centre (not min.y) prevents false positives for
+     * objects that sit ON the floor: e.g. a sphere centred at floor-level
+     * has min.y = −radius, which is below the floor, but its centre is at
+     * or above it — it is not "buried below the floor".
+     *
+     * Legacy behaviour (min.y-based) was firing ~12 000 times for spheres
+     * resting on a flat surface. The new check is intentionally forgiving.
+     */
+    centreTolerance: 0.05,
   },
   floating: {
     /** Trigger when mesh.min.y - floorY > this. */
@@ -417,20 +426,27 @@ function runBelowFloorRule(
   for (const m of bounded) {
     if (m.name === floor.floorMeshName) continue;
     if (seen.has(m.name)) continue;
-    const delta = floor.floorY - m.bounds.min.y;
-    if (delta <= cfg.tolerance) continue;
+
+    // Use the object's CENTRE to decide "below floor". An object resting on
+    // the floor has min.y < floorY but centre.y ≥ floorY — that's expected
+    // and must not fire. Only flag objects whose centre is genuinely sunk
+    // below the floor surface (buried geometry / import error).
+    const centreDelta = floor.floorY - m.bounds.center.y;
+    if (centreDelta <= cfg.centreTolerance) continue;
+
     seen.add(m.name);
     out.push({
       type: 'scene.geometry.below-floor',
       severity: 'WARNING',
       title: 'Object below floor',
-      description: `"${m.name}" extends ${delta.toFixed(3)} m below the detected floor level (y = ${floor.floorY.toFixed(3)}). Likely a unit-scale error or a stray import.`,
+      description: `"${m.name}" is centred ${centreDelta.toFixed(3)} m below the detected floor level (y = ${floor.floorY.toFixed(3)}). Likely a unit-scale error or a stray import.`,
       meshName: m.name,
       position: { ...m.bounds.center },
       metadata: {
         floorY: floor.floorY,
+        centreY: m.bounds.center.y,
         minY: m.bounds.min.y,
-        delta,
+        centreDelta,
         floorDetectionConfidence: floor.confidence,
         floorMeshName: floor.floorMeshName ?? null,
       },

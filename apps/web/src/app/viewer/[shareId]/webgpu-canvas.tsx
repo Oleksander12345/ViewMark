@@ -38,6 +38,7 @@ export function WebGpuCanvas({ payload }: Props) {
   const [openCommentId, setOpenCommentId] = useState<string | null>(null);
   const [openIssueId, setOpenIssueId] = useState<string | null>(null);
   const [panelTab, setPanelTab] = useState<'comments' | 'issues' | null>(null);
+  const [issuesLoading, setIssuesLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadProgress, setLoadProgress] = useState<{ loaded: number; total: number } | null>(
     null,
@@ -45,7 +46,10 @@ export function WebGpuCanvas({ payload }: Props) {
   const [stats, setStats] = useState<WebGpuViewerStats | null>(null);
   const [ready, setReady] = useState(false);
 
-  const issues = payload.issues;
+  // The initial payload carries only the top-50 issues for the pin overlay.
+  // The full list is fetched lazily when the side panel opens.
+  const [issues, setIssues] = useState(payload.issues);
+  const issueCount = payload.issueCount ?? payload.issues.length;
   const positionedIssues = useMemo(
     () => issues.filter((i) => i.position != null),
     [issues],
@@ -318,13 +322,25 @@ export function WebGpuCanvas({ payload }: Props) {
             Comments
             <HudCount value={comments.length} />
           </HudButton>
-          {issues.length > 0 ? (
+          {issueCount > 0 ? (
             <HudButton
-              onClick={() => setPanelTab((t) => (t === 'issues' ? null : 'issues'))}
+              onClick={async () => {
+                if (panelTab === 'issues') { setPanelTab(null); return; }
+                setPanelTab('issues');
+                // Lazy-load full issues list on first panel open.
+                if (issues.length < issueCount && !issuesLoading) {
+                  setIssuesLoading(true);
+                  try {
+                    const page = await api.getShareIssuesPage(payload.shareId, 1, 500);
+                    setIssues(page.issues);
+                  } catch { /* keep the top-50 pins on error */ }
+                  finally { setIssuesLoading(false); }
+                }
+              }}
               active={panelTab === 'issues'}
             >
-              Issues
-              <HudCount value={issues.length} tone="amber" />
+              {issuesLoading ? 'Loading…' : 'Issues'}
+              <HudCount value={issueCount} tone="amber" />
             </HudButton>
           ) : null}
         </div>

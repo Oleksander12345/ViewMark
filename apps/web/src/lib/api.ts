@@ -11,6 +11,7 @@ import type {
   SceneIssueSummaryDto,
   ShareLinkDto,
   SignedUploadDto,
+  ViewerIssuesPageDto,
   ViewerPayloadDto,
 } from '@viewmark/contracts';
 import type {
@@ -207,6 +208,8 @@ export const api = {
       body: JSON.stringify(input),
     }),
   resolveShare: (shareId: string) => request<ViewerPayloadDto>(`/share-links/${shareId}`),
+  getShareIssuesPage: (shareId: string, page = 1, pageSize = 100) =>
+    request<ViewerIssuesPageDto>(`/share-links/${shareId}/issues?page=${page}&pageSize=${pageSize}`),
 
   // Comments
   listComments: (modelVersionId: string) =>
