@@ -2,6 +2,7 @@ import {
   CHUNK_FLAGS,
   CHUNK_HEADER_BYTES,
   CHUNK_MAGIC,
+  CHUNK_QUANT_EXT_BYTES,
   CHUNK_VERSION,
   type DecodedChunk,
   type EncodeChunkInput,
@@ -38,33 +39,60 @@ export function encodeChunk(input: EncodeChunkInput): Uint8Array {
   const indexCount = indices?.length ?? 0;
   const use16 = indices instanceof Uint16Array;
 
-  let flags = 0;
-  if (hasNormals) flags |= CHUNK_FLAGS.HAS_NORMALS;
-  if (hasUvs) flags |= CHUNK_FLAGS.HAS_UVS;
-  if (use16) flags |= CHUNK_FLAGS.INDICES_16;
+  // ── Position quantisation ────────────────────────────────────────────────
+  const quantize = input.quantize === true;
+  let quantOrigin: Float32Array | null = null;
+  let quantScale: Float32Array | null = null;
+  let quantPositions: Int16Array | null = null;
+  if (quantize) {
+    [quantOrigin, quantScale, quantPositions] = quantizePositions(input.positions, vertexCount);
+  }
 
-  let body = 0;
-  body += input.positions.byteLength;
+  let flags = 0;
+  if (hasNormals)       flags |= CHUNK_FLAGS.HAS_NORMALS;
+  if (hasUvs)           flags |= CHUNK_FLAGS.HAS_UVS;
+  if (use16)            flags |= CHUNK_FLAGS.INDICES_16;
+  if (quantize)         flags |= CHUNK_FLAGS.POSITIONS_QUANTIZED;
+
+  const headerBytes = quantize
+    ? CHUNK_HEADER_BYTES + CHUNK_QUANT_EXT_BYTES
+    : CHUNK_HEADER_BYTES;
+
+  const posBytes = quantize ? vertexCount * 6 : input.positions.byteLength;
+  let body = posBytes;
   if (hasNormals) body += input.normals!.byteLength;
-  if (hasUvs) body += input.uvs!.byteLength;
+  if (hasUvs)     body += input.uvs!.byteLength;
   if (indexCount > 0) body += use16 ? indexCount * 2 : indexCount * 4;
 
-  const out = new Uint8Array(CHUNK_HEADER_BYTES + body);
+  const out  = new Uint8Array(headerBytes + body);
   const view = new DataView(out.buffer);
 
   // magic "VMCHUNK1"
   for (let i = 0; i < CHUNK_MAGIC.length; i++) {
     out[i] = CHUNK_MAGIC.charCodeAt(i);
   }
-  view.setUint16(8, CHUNK_VERSION, true);
-  view.setUint16(10, flags, true);
-  view.setUint32(12, vertexCount, true);
-  view.setUint32(16, indexCount, true);
-  view.setUint32(20, 0, true); // reserved
+  view.setUint16(8,  CHUNK_VERSION, true);
+  view.setUint16(10, flags,         true);
+  view.setUint32(12, vertexCount,   true);
+  view.setUint32(16, indexCount,    true);
+  view.setUint32(20, 0,             true); // reserved
 
-  let cursor = CHUNK_HEADER_BYTES;
-  out.set(new Uint8Array(input.positions.buffer, input.positions.byteOffset, input.positions.byteLength), cursor);
-  cursor += input.positions.byteLength;
+  // Quantisation extension (bytes 24–47)
+  if (quantize) {
+    for (let a = 0; a < 3; a++) {
+      view.setFloat32(24 + a * 4, quantOrigin![a]!, true);
+      view.setFloat32(36 + a * 4, quantScale![a]!,  true);
+    }
+  }
+
+  let cursor = headerBytes;
+  if (quantize) {
+    out.set(new Uint8Array(quantPositions!.buffer, quantPositions!.byteOffset, quantPositions!.byteLength), cursor);
+    cursor += quantPositions!.byteLength;
+  } else {
+    out.set(new Uint8Array(input.positions.buffer, input.positions.byteOffset, input.positions.byteLength), cursor);
+    cursor += input.positions.byteLength;
+  }
 
   if (hasNormals) {
     out.set(
@@ -115,13 +143,40 @@ export function decodeChunk(buffer: ArrayBuffer | Uint8Array): DecodedChunk {
   const vertexCount = view.getUint32(12, true);
   const indexCount = view.getUint32(16, true);
 
-  const hasNormals = (flags & CHUNK_FLAGS.HAS_NORMALS) !== 0;
-  const hasUvs = (flags & CHUNK_FLAGS.HAS_UVS) !== 0;
-  const use16 = (flags & CHUNK_FLAGS.INDICES_16) !== 0;
+  const hasNormals  = (flags & CHUNK_FLAGS.HAS_NORMALS)         !== 0;
+  const hasUvs      = (flags & CHUNK_FLAGS.HAS_UVS)             !== 0;
+  const use16       = (flags & CHUNK_FLAGS.INDICES_16)           !== 0;
+  const isQuantized = (flags & CHUNK_FLAGS.POSITIONS_QUANTIZED)  !== 0;
 
-  let cursor = CHUNK_HEADER_BYTES;
-  const positions = readFloat32(u8, cursor, vertexCount * 3);
-  cursor += vertexCount * 12;
+  // Read quantisation extension if present.
+  let quantOrigin: Float32Array | null = null;
+  let quantScale:  Float32Array | null = null;
+  const headerBytes = isQuantized ? CHUNK_HEADER_BYTES + CHUNK_QUANT_EXT_BYTES : CHUNK_HEADER_BYTES;
+  if (isQuantized) {
+    quantOrigin = new Float32Array([
+      view.getFloat32(24, true),
+      view.getFloat32(28, true),
+      view.getFloat32(32, true),
+    ]);
+    quantScale = new Float32Array([
+      view.getFloat32(36, true),
+      view.getFloat32(40, true),
+      view.getFloat32(44, true),
+    ]);
+  }
+
+  let cursor = headerBytes;
+
+  // Positions — dequantise on CPU so all callers receive Float32.
+  let positions: Float32Array;
+  if (isQuantized) {
+    const raw = readInt16(u8, cursor, vertexCount * 3);
+    cursor += vertexCount * 6;
+    positions = dequantizePositions(raw, quantOrigin!, quantScale!, vertexCount);
+  } else {
+    positions = readFloat32(u8, cursor, vertexCount * 3);
+    cursor += vertexCount * 12;
+  }
 
   let normals: Float32Array | null = null;
   if (hasNormals) {
@@ -145,6 +200,72 @@ export function decodeChunk(buffer: ArrayBuffer | Uint8Array): DecodedChunk {
   }
 
   return { positions, normals, uvs, indices, vertexCount, indexCount };
+}
+
+// ---------------------------------------------------------------------------
+// Quantisation helpers
+// ---------------------------------------------------------------------------
+
+/**
+ * Map Float32 positions → Int16 using per-axis symmetric snorm mapping:
+ *   q = clamp(round((x - centre) / halfRange * 32767), -32767, 32767)
+ *   x = q / 32767 * halfRange + centre
+ *
+ * Returns [quantOrigin, quantScale, int16Data].
+ * `quantOrigin[a]` = per-axis centre; `quantScale[a]` = halfRange / 32767.
+ */
+function quantizePositions(
+  positions: Float32Array,
+  vertexCount: number,
+): [Float32Array, Float32Array, Int16Array] {
+  const origin = new Float32Array(3);
+  const scale  = new Float32Array(3);
+
+  // Per-axis min/max.
+  const mn = new Float32Array([Infinity, Infinity, Infinity]);
+  const mx = new Float32Array([-Infinity, -Infinity, -Infinity]);
+  for (let i = 0; i < vertexCount; i++) {
+    for (let a = 0; a < 3; a++) {
+      const v = positions[i * 3 + a]!;
+      if (v < mn[a]!) mn[a] = v;
+      if (v > mx[a]!) mx[a] = v;
+    }
+  }
+
+  for (let a = 0; a < 3; a++) {
+    const center    = (mn[a]! + mx[a]!) * 0.5;
+    const halfRange = (mx[a]! - mn[a]!) * 0.5;
+    origin[a] = center;
+    // Avoid div-by-zero for degenerate (flat) axis.
+    scale[a]  = halfRange > 0 ? halfRange / 32767 : 1;
+  }
+
+  const out = new Int16Array(vertexCount * 3);
+  for (let i = 0; i < vertexCount; i++) {
+    for (let a = 0; a < 3; a++) {
+      // scale[a] = halfRange / 32767, so 1/scale[a] = 32767/halfRange.
+      const inv = scale[a]! > 0 ? 1 / scale[a]! : 0;
+      const q = Math.round((positions[i * 3 + a]! - origin[a]!) * inv);
+      out[i * 3 + a] = Math.max(-32767, Math.min(32767, q));
+    }
+  }
+  return [origin, scale, out];
+}
+
+/** Reconstruct Float32 positions from Int16 + per-axis origin/scale. */
+function dequantizePositions(
+  raw: Int16Array,
+  origin: Float32Array,
+  scale: Float32Array,
+  vertexCount: number,
+): Float32Array {
+  const out = new Float32Array(vertexCount * 3);
+  for (let i = 0; i < vertexCount; i++) {
+    for (let a = 0; a < 3; a++) {
+      out[i * 3 + a] = raw[i * 3 + a]! * scale[a]! + origin[a]!;
+    }
+  }
+  return out;
 }
 
 function readFloat32(u8: Uint8Array, byteOffset: number, count: number): Float32Array {
@@ -176,4 +297,14 @@ function readUint32(u8: Uint8Array, byteOffset: number, count: number): Uint32Ar
   const copy = new Uint8Array(count * 4);
   copy.set(u8.subarray(byteOffset, byteOffset + count * 4));
   return new Uint32Array(copy.buffer);
+}
+
+function readInt16(u8: Uint8Array, byteOffset: number, count: number): Int16Array {
+  const absOffset = u8.byteOffset + byteOffset;
+  if (absOffset % 2 === 0) {
+    return new Int16Array(u8.buffer, absOffset, count);
+  }
+  const copy = new Uint8Array(count * 2);
+  copy.set(u8.subarray(byteOffset, byteOffset + count * 2));
+  return new Int16Array(copy.buffer);
 }

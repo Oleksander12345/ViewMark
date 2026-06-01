@@ -47,9 +47,9 @@ describe('optimizer — merge by material', () => {
 
     const r = await optimizeDocument(doc);
 
-    // Three meshes, one material → one chunk, three objects.
+    // Three meshes, one material → one chunk, three objects (in the sidecar).
     expect(r.manifest.chunks).toHaveLength(1);
-    expect(r.manifest.objects).toHaveLength(3);
+    expect(r.objects).toHaveLength(3);
     expect(r.manifest.stats.meshCount).toBe(3);
     expect(r.manifest.stats.vertexCount).toBe(9);
     expect(r.manifest.stats.triangleCount).toBe(3);
@@ -78,10 +78,10 @@ describe('optimizer — merge by material', () => {
 
     // Two materials → two chunks; objects still one per source mesh.
     expect(r.manifest.chunks).toHaveLength(2);
-    expect(r.manifest.objects).toHaveLength(3);
+    expect(r.objects).toHaveLength(3);
     // Every object points at a chunk carrying its material.
     const chunkById = new Map(r.manifest.chunks.map((c) => [c.id, c]));
-    for (const obj of r.manifest.objects) {
+    for (const obj of r.objects) {
       expect(chunkById.has(obj.chunkId)).toBe(true);
     }
   });

@@ -1,5 +1,6 @@
+import { OBJECTS_SIDECAR_FILENAME, type SceneManifest } from '@viewmark/scene';
+
 import type { OptimizeResult, OptimizerWarning } from './optimize';
-import type { SceneManifest } from '@viewmark/scene';
 
 /**
  * Storage adapter shape used by `uploadScenePackage`. Declared locally
@@ -19,17 +20,19 @@ export interface ScenePackageStorage {
 export type UploadScenePackageInput = {
   /** Storage prefix under which `manifest.json` + `chunks/*` + `textures/*` will live. */
   basePath: string;
-  result: Pick<OptimizeResult, 'manifest' | 'chunks' | 'textures'>;
+  result: Pick<OptimizeResult, 'manifest' | 'chunks' | 'textures' | 'objects'>;
 };
 
 export type UploadScenePackageResult = {
   /** Object-storage key of the uploaded manifest. */
   manifestKey: string;
+  /** Object-storage key of the objects sidecar, or null for inline/legacy. */
+  objectsKey: string | null;
   /** Per-chunk keys, indexed by chunk id. */
   chunkKeys: Record<string, string>;
   /** Per-texture keys, indexed by texture id. */
   textureKeys: Record<string, string>;
-  /** Total bytes written across chunks + textures + manifest. */
+  /** Total bytes written across chunks + textures + objects + manifest. */
   bytesWritten: number;
 };
 
@@ -51,6 +54,7 @@ export async function uploadScenePackage(
   const manifestKey = `${base}/manifest.json`;
   const chunkKeys: Record<string, string> = {};
   const textureKeys: Record<string, string> = {};
+  let objectsKey: string | null = null;
 
   let bytesWritten = 0;
 
@@ -80,6 +84,20 @@ export async function uploadScenePackage(
     bytesWritten += buf.byteLength;
   }
 
+  // Objects sidecar — written BEFORE the manifest so the viewer can never
+  // observe a manifest whose `objectsUri` points at a not-yet-readable file.
+  if (input.result.manifest.objectsUri) {
+    objectsKey = `${base}/${OBJECTS_SIDECAR_FILENAME}`;
+    const objectsBody = Buffer.from(JSON.stringify(input.result.objects), 'utf8');
+    await storage.put({
+      key: objectsKey,
+      body: objectsBody,
+      contentType: 'application/json',
+      size: objectsBody.byteLength,
+    });
+    bytesWritten += objectsBody.byteLength;
+  }
+
   const manifestBody = Buffer.from(JSON.stringify(input.result.manifest), 'utf8');
   await storage.put({
     key: manifestKey,
@@ -89,7 +107,7 @@ export async function uploadScenePackage(
   });
   bytesWritten += manifestBody.byteLength;
 
-  return { manifestKey, chunkKeys, textureKeys, bytesWritten };
+  return { manifestKey, objectsKey, chunkKeys, textureKeys, bytesWritten };
 }
 
 /**

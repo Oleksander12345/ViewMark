@@ -61,7 +61,9 @@ export async function runScenePackageBuild(
     input.onEvent?.('success', {
       modelVersionId: input.modelVersionId,
       chunkCount: optimized.manifest.chunks.length,
-      objectCount: optimized.manifest.objects.length,
+      // `manifest.objects` is now empty (moved to the sidecar); count the
+      // real object table off the result.
+      objectCount: optimized.objects.length,
       bytesWritten: upload.bytesWritten,
       warningCount: optimized.warnings.length,
       durationMs,

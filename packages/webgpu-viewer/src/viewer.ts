@@ -28,7 +28,12 @@ import {
   type Vec3,
   type ScreenPoint,
 } from './math';
-import { loadScenePackage, type LoadOptions, type LoadedScene } from './package-loader';
+import {
+  loadObjectsTable,
+  loadScenePackage,
+  type LoadOptions,
+  type LoadedScene,
+} from './package-loader';
 import { VIEWER_SHADER_WGSL } from './shaders';
 
 export type WebGpuViewerOptions = {
@@ -45,6 +50,13 @@ export type WebGpuViewerOptions = {
    * disable dynamic resolution.
    */
   interactiveResolutionScale?: number;
+  /**
+   * Dev profiling. When true, the loader computes extra size metrics and the
+   * viewer prints a one-shot scene-load timing/size summary to the console
+   * after the first frame. Off by default; the web app enables it under
+   * `?dev=1`. Never enable in production — it adds a stringify+parse pass.
+   */
+  logTimings?: boolean;
 };
 
 /** Idle gap (ms) after the last camera input before full resolution is restored. */
@@ -67,6 +79,16 @@ export type WebGpuViewerStats = {
   gpuUploadMs: number | null;
   textureLoadMs: number | null;
   timeToFirstFrameMs: number | null;
+  /** Fine-grained load breakdown for split-manifest profiling (dev). */
+  manifestFetchMs: number | null;
+  manifestParseMs: number | null;
+  manifestValidateMs: number | null;
+  manifestBytes: number | null;
+  objectCount: number | null;
+  /** Populated only under `logTimings` (the split-decision metrics). */
+  objectsBytes: number | null;
+  renderCriticalBytes: number | null;
+  objectsParseMs: number | null;
   /** Frame time over the recent EWMA window. */
   frameTimeMs: number;
   fps: number;
@@ -105,6 +127,7 @@ export class WebGpuViewer {
   private opts: Required<Pick<WebGpuViewerOptions, 'enableInput' | 'enableFrustumCulling'>> & {
     maxDevicePixelRatio: number;
     interactiveResolutionScale: number;
+    logTimings: boolean;
   };
 
   // --- render-on-demand + dynamic resolution -------------------------------
@@ -155,6 +178,7 @@ export class WebGpuViewer {
       enableFrustumCulling: options.enableFrustumCulling ?? true,
       maxDevicePixelRatio: options.maxDevicePixelRatio ?? 2,
       interactiveResolutionScale: options.interactiveResolutionScale ?? 0.6,
+      logTimings: options.logTimings ?? false,
     };
   }
 
@@ -286,7 +310,10 @@ export class WebGpuViewer {
     manifestUrl: string,
     options?: Pick<LoadOptions, 'signal' | 'concurrency' | 'onChunkProgress'>,
   ): Promise<SceneManifest> {
-    const loaded = await loadScenePackage(manifestUrl, options);
+    const loaded = await loadScenePackage(manifestUrl, {
+      ...options,
+      instrument: this.opts.logTimings,
+    });
     this.lastManifestUrl = manifestUrl;
     this.applyLoadedScene(loaded);
     // Texture fetch races the first frame: the scene is already drawable
@@ -296,7 +323,36 @@ export class WebGpuViewer {
     if (this.scene && this.device && this.materialLayout) {
       void this.kickOffTextureLoad(loaded.manifest, manifestUrl);
     }
+    // Split packages keep the object table in a sidecar — pull it in lazily
+    // (it's needed for picking/anchoring, not the first frame).
+    if (loaded.manifest.objectsUri) {
+      void this.kickOffObjectsLoad(loaded.manifest, manifestUrl);
+    }
     return loaded.manifest;
+  }
+
+  private async kickOffObjectsLoad(manifest: SceneManifest, manifestUrl: string): Promise<void> {
+    if (!manifest.objectsUri) return;
+    const url = new URL(manifest.objectsUri, manifestUrl).toString();
+    try {
+      const res = await loadObjectsTable(url);
+      // Attach for picking. Objects don't affect the rendered image, so no
+      // repaint is needed; picking simply starts returning hits.
+      if (this.scene) this.scene.objects = res.objects;
+      this.statsState.objectCount = res.objects.length;
+      if (this.opts.logTimings && typeof console !== 'undefined') {
+        // eslint-disable-next-line no-console
+        console.log(
+          `[ViewMark perf] objects sidecar: fetch ${res.fetchMs.toFixed(1)} ms · parse ${res.parseMs.toFixed(1)} ms · ${(res.bytes / 1_048_576).toFixed(2)} MB · ${res.objects.length} objects (off the first-frame path)`,
+        );
+      }
+    } catch (err) {
+      // Non-fatal: rendering is unaffected; picking/anchoring stay disabled.
+      if (typeof console !== 'undefined') {
+        // eslint-disable-next-line no-console
+        console.warn('[ViewMark] objects sidecar load failed:', err);
+      }
+    }
   }
 
   private async kickOffTextureLoad(manifest: SceneManifest, manifestUrl: string): Promise<void> {
@@ -343,6 +399,14 @@ export class WebGpuViewer {
 
     this.statsState.manifestLoadMs = loaded.timing.manifestMs;
     this.statsState.chunksLoadMs = loaded.timing.chunksMs;
+    this.statsState.manifestFetchMs = loaded.timing.manifestFetchMs;
+    this.statsState.manifestParseMs = loaded.timing.manifestParseMs;
+    this.statsState.manifestValidateMs = loaded.timing.manifestValidateMs;
+    this.statsState.manifestBytes = loaded.timing.manifestBytes;
+    this.statsState.objectCount = loaded.timing.objectCount;
+    this.statsState.objectsBytes = loaded.timing.objectsBytes ?? null;
+    this.statsState.renderCriticalBytes = loaded.timing.renderCriticalBytes ?? null;
+    this.statsState.objectsParseMs = loaded.timing.objectsParseMs ?? null;
     this.statsState.gpuUploadMs = t1 - t0;
     this.statsState.textureLoadMs = null;
     this.statsState.textureFailures = [];
@@ -608,6 +672,14 @@ export class WebGpuViewer {
       gpuUploadMs: this.statsState.gpuUploadMs,
       textureLoadMs: this.statsState.textureLoadMs,
       timeToFirstFrameMs: this.statsState.timeToFirstFrameMs,
+      manifestFetchMs: this.statsState.manifestFetchMs,
+      manifestParseMs: this.statsState.manifestParseMs,
+      manifestValidateMs: this.statsState.manifestValidateMs,
+      manifestBytes: this.statsState.manifestBytes,
+      objectCount: this.statsState.objectCount,
+      objectsBytes: this.statsState.objectsBytes,
+      renderCriticalBytes: this.statsState.renderCriticalBytes,
+      objectsParseMs: this.statsState.objectsParseMs,
       frameTimeMs: this.statsState.frameTimeMs,
       fps: this.statsState.fps,
       chunkCount: this.statsState.chunkCount,
@@ -627,6 +699,59 @@ export class WebGpuViewer {
     this.statsState.pinIssueCount = issues;
   }
 
+  /**
+   * One-shot copy-paste-friendly profiling dump, printed once after the first
+   * frame when `logTimings` is on. Answers: where does load time go, and how
+   * much of the manifest is the `objects` array (the split candidate)?
+   */
+  private logLoadSummary(): void {
+    if (typeof console === 'undefined') return;
+    const s = this.statsState;
+    const ms = (v: number | null) => (v == null ? '—' : `${v.toFixed(1)} ms`);
+    const mb = (v: number | null) => (v == null ? '—' : `${(v / 1_048_576).toFixed(2)} MB`);
+    const pct = (part: number | null, whole: number | null) =>
+      part == null || !whole ? '—' : `${((part / whole) * 100).toFixed(1)}%`;
+
+    const lines = [
+      '[ViewMark perf] scene load breakdown',
+      `  manifest fetch      : ${ms(s.manifestFetchMs)}`,
+      `  manifest JSON.parse : ${ms(s.manifestParseMs)}`,
+      `  manifest validate   : ${ms(s.manifestValidateMs)}`,
+      `  chunks fetch (${s.chunkCount})   : ${ms(s.chunksLoadMs)}`,
+      `  gpu upload          : ${ms(s.gpuUploadMs)}`,
+      `  time-to-first-frame : ${ms(s.timeToFirstFrameMs)}`,
+      '  --- manifest size ---',
+      `  total               : ${mb(s.manifestBytes)} (${s.objectCount ?? '—'} objects)`,
+      `  objects array       : ${mb(s.objectsBytes)} (${pct(s.objectsBytes, s.manifestBytes)})  <- split candidate`,
+      `  render-critical     : ${mb(s.renderCriticalBytes)} (${pct(s.renderCriticalBytes, s.manifestBytes)})`,
+      `  objects parse cost  : ${ms(s.objectsParseMs)}  (removable from first frame by split)`,
+      '  --- scene ---',
+      `  chunks ${s.chunkCount} · verts ${s.vertexCount.toLocaleString('en-US')} · tris ${s.triangleCount.toLocaleString('en-US')} · textures ${s.textureCount}`,
+      `  adapter ${s.adapterName ?? '—'} / ${s.deviceName ?? '—'}`,
+    ];
+    // eslint-disable-next-line no-console
+    console.log(lines.join('\n'));
+    // Structured copy for those who prefer the object form.
+    // eslint-disable-next-line no-console
+    console.log('[ViewMark perf] raw:', {
+      manifestFetchMs: s.manifestFetchMs,
+      manifestParseMs: s.manifestParseMs,
+      manifestValidateMs: s.manifestValidateMs,
+      chunksLoadMs: s.chunksLoadMs,
+      gpuUploadMs: s.gpuUploadMs,
+      timeToFirstFrameMs: s.timeToFirstFrameMs,
+      manifestBytes: s.manifestBytes,
+      objectCount: s.objectCount,
+      objectsBytes: s.objectsBytes,
+      renderCriticalBytes: s.renderCriticalBytes,
+      objectsParseMs: s.objectsParseMs,
+      chunkCount: s.chunkCount,
+      vertexCount: s.vertexCount,
+      triangleCount: s.triangleCount,
+      textureCount: s.textureCount,
+    });
+  }
+
   private recordFrameStats(visibleChunks: number, drawCalls: number): void {
     const now = perf();
     const dt = now - this.statsState.lastFrameTs;
@@ -639,6 +764,7 @@ export class WebGpuViewer {
     this.statsState.drawCallsLastFrame = drawCalls;
     if (this.statsState.timeToFirstFrameMs == null && this.statsState.firstFrameStartedAt != null) {
       this.statsState.timeToFirstFrameMs = now - this.statsState.firstFrameStartedAt;
+      if (this.opts.logTimings) this.logLoadSummary();
     }
     if (this.onFrameCallbacks.length > 0) {
       const snapshot = this.getStats();
@@ -731,6 +857,14 @@ type StatsState = {
   gpuUploadMs: number | null;
   textureLoadMs: number | null;
   timeToFirstFrameMs: number | null;
+  manifestFetchMs: number | null;
+  manifestParseMs: number | null;
+  manifestValidateMs: number | null;
+  manifestBytes: number | null;
+  objectCount: number | null;
+  objectsBytes: number | null;
+  renderCriticalBytes: number | null;
+  objectsParseMs: number | null;
   firstFrameStartedAt: number | null;
   lastFrameTs: number;
   frameTimeMs: number;
@@ -755,6 +889,14 @@ function createStatsState(): StatsState {
     gpuUploadMs: null,
     textureLoadMs: null,
     timeToFirstFrameMs: null,
+    manifestFetchMs: null,
+    manifestParseMs: null,
+    manifestValidateMs: null,
+    manifestBytes: null,
+    objectCount: null,
+    objectsBytes: null,
+    renderCriticalBytes: null,
+    objectsParseMs: null,
     firstFrameStartedAt: null,
     lastFrameTs: 0,
     frameTimeMs: 0,

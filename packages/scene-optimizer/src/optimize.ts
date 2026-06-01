@@ -9,6 +9,7 @@ import { simplify, weld } from '@gltf-transform/functions';
 import { MeshoptSimplifier } from 'meshoptimizer';
 import {
   CURRENT_MANIFEST_VERSION,
+  OBJECTS_SIDECAR_FILENAME,
   computeBoundsFromPositions,
   encodeChunk,
   unionBounds,
@@ -120,6 +121,13 @@ export type OptimizeResult = {
   chunks: Map<string, Uint8Array>;
   /** key = textureId (no extension). Caller writes to `textures/<id>.<ext>`. */
   textures: Map<string, ExtractedTexture>;
+  /**
+   * The scene's object table. Split out of the manifest into its own sidecar
+   * (`objects.json`) — the manifest only carries `objectsUri`. The caller
+   * (persist) writes this to `<base>/objects.json`. ~99.9% of the old
+   * manifest's bytes lived here.
+   */
+  objects: SceneObject[];
   /** Non-fatal warnings. Also embedded in `manifest.warnings`. */
   warnings: OptimizerWarning[];
 };
@@ -403,10 +411,14 @@ export async function optimizeDocument(
     warnings,
     materials,
     chunks: chunkRefs,
-    objects,
+    // Objects move to the `objects.json` sidecar; the manifest only points
+    // at it. Keeping `objects` empty here is what shrinks the manifest from
+    // megabytes to a few KB and removes the bulk of Zod validation time.
+    objectsUri: OBJECTS_SIDECAR_FILENAME,
+    objects: [],
   };
 
-  return { manifest, chunks, textures, warnings };
+  return { manifest, chunks, textures, objects, warnings };
 }
 
 // ---------------------------------------------------------------------------
@@ -510,6 +522,9 @@ function buildMergedChunks(prims: CollectedPrim[]): MergedChunks {
         normals: null,
         uvs: merged.uvs,
         indices: merged.indices,
+        // Quantise positions to int16 by default: ~50% fewer bytes per chunk.
+        // Decode happens on the CPU in the loader (transparent to GPU path).
+        quantize: true,
       }),
     );
     chunkRefs.push({

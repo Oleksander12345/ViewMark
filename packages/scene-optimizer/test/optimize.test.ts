@@ -47,7 +47,10 @@ describe('optimizer — unit triangle', () => {
   it('emits one chunk + one object + one material', async () => {
     const r = await optimizeDocument(makeUnitTriangleDoc());
     expect(r.manifest.chunks).toHaveLength(1);
-    expect(r.manifest.objects).toHaveLength(1);
+    // Objects live in the sidecar now; the manifest only points at it.
+    expect(r.objects).toHaveLength(1);
+    expect(r.manifest.objects).toHaveLength(0);
+    expect(r.manifest.objectsUri).toBe('objects.json');
     // Default material + the red one.
     expect(r.manifest.materials.length).toBe(2);
     expect(r.manifest.warnings).toEqual([]);
@@ -61,7 +64,11 @@ describe('optimizer — unit triangle', () => {
     expect(decoded.vertexCount).toBe(3);
     expect(decoded.indexCount).toBe(3);
     expect(bin!.byteLength).toBeGreaterThanOrEqual(CHUNK_HEADER_BYTES);
-    expect(Array.from(decoded.positions)).toEqual([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+    // Quantised positions may have rounding error ≤ range/65534 ≈ 1.5e-5.
+    const expected = [0, 0, 0, 1, 0, 0, 0, 1, 0];
+    for (let i = 0; i < expected.length; i++) {
+      expect(decoded.positions[i]).toBeCloseTo(expected[i]!, 3);
+    }
   });
 
   it('manifest bounds union covers the chunk', async () => {

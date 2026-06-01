@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   DEFAULT_CHUNK_CONCURRENCY,
+  loadObjectsTable,
   loadScenePackage,
   mapWithConcurrency,
 } from '../src/package-loader';
@@ -166,7 +167,16 @@ afterEach(() => {
 });
 
 function okJson(body: unknown): Response {
-  return { ok: true, status: 200, statusText: 'OK', json: async () => body } as Response;
+  const json = JSON.stringify(body);
+  // The loader reads the manifest via `.text()` (to time JSON.parse + measure
+  // size separately); `.json()` is kept for any other caller.
+  return {
+    ok: true,
+    status: 200,
+    statusText: 'OK',
+    text: async () => json,
+    json: async () => body,
+  } as Response;
 }
 function okBinary(): Response {
   return {
@@ -251,5 +261,75 @@ describe('loadScenePackage', () => {
   it('exposes a sane default concurrency', () => {
     expect(DEFAULT_CHUNK_CONCURRENCY).toBeGreaterThanOrEqual(8);
     expect(DEFAULT_CHUNK_CONCURRENCY).toBeLessThanOrEqual(16);
+  });
+
+  it('always reports the manifest load breakdown + sizes', async () => {
+    const fetchMock = vi.fn(async (url: string) => (url === BASE ? okJson(MANIFEST) : okBinary()));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { timing } = await loadScenePackage(BASE);
+
+    // Breakdown buckets are present and non-negative.
+    for (const k of ['manifestFetchMs', 'manifestParseMs', 'manifestValidateMs', 'chunksMs'] as const) {
+      expect(timing[k]).toBeGreaterThanOrEqual(0);
+    }
+    expect(timing.objectCount).toBe(3);
+    expect(timing.chunkCount).toBe(3);
+    expect(timing.manifestBytes).toBe(new TextEncoder().encode(JSON.stringify(MANIFEST)).length);
+    // Without instrument the heavy size metrics stay undefined.
+    expect(timing.objectsBytes).toBeUndefined();
+    expect(timing.renderCriticalBytes).toBeUndefined();
+    expect(timing.objectsParseMs).toBeUndefined();
+  });
+
+  it('computes objects-vs-render-critical sizes when instrument is on', async () => {
+    const fetchMock = vi.fn(async (url: string) => (url === BASE ? okJson(MANIFEST) : okBinary()));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { timing } = await loadScenePackage(BASE, { instrument: true });
+
+    expect(timing.objectsBytes).toBe(new TextEncoder().encode(JSON.stringify(MANIFEST.objects)).length);
+    expect(timing.objectsParseMs).toBeGreaterThanOrEqual(0);
+    // objects + render-critical reconstruct the whole manifest size.
+    expect(timing.renderCriticalBytes).toBe(timing.manifestBytes - timing.objectsBytes!);
+    expect(timing.objectsBytes!).toBeLessThan(timing.manifestBytes);
+  });
+
+  it('reports object count from manifest.stats even when objects are split out', async () => {
+    // Split layout: objects moved to a sidecar, manifest.objects empty,
+    // objectsUri set. The count must come from stats, not the empty array.
+    const splitManifest = { ...MANIFEST, objects: [], objectsUri: 'objects.json' };
+    const fetchMock = vi.fn(async (url: string) =>
+      url === BASE ? okJson(splitManifest) : okBinary(),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { timing, manifest } = await loadScenePackage(BASE);
+    expect(manifest.objects).toHaveLength(0);
+    expect(manifest.objectsUri).toBe('objects.json');
+    expect(timing.objectCount).toBe(3); // from stats.objectCount
+  });
+});
+
+describe('loadObjectsTable', () => {
+  it('fetches and parses the objects sidecar', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => okJson(MANIFEST.objects)));
+
+    const res = await loadObjectsTable('https://cdn.example/scene/objects.json');
+
+    expect(res.objects).toHaveLength(3);
+    expect(res.bytes).toBe(new TextEncoder().encode(JSON.stringify(MANIFEST.objects)).length);
+    expect(res.fetchMs).toBeGreaterThanOrEqual(0);
+    expect(res.parseMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it('throws with the URL on an HTTP error', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: false, status: 404, statusText: 'Not Found' }) as Response),
+    );
+    await expect(
+      loadObjectsTable('https://cdn.example/scene/objects.json'),
+    ).rejects.toThrow(/Objects sidecar fetch failed.*404/);
   });
 });

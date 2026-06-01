@@ -20,6 +20,13 @@ import { z } from 'zod';
 
 export const SCENE_PACKAGE_VERSION = 1 as const;
 
+/**
+ * Filename of the objects sidecar, written next to `manifest.json` and
+ * referenced by `SceneManifest.objectsUri`. Shared by the optimizer (writer)
+ * and the viewer (reader) so the two never drift.
+ */
+export const OBJECTS_SIDECAR_FILENAME = 'objects.json' as const;
+
 /** AABB stored on the manifest. Match the scene-analyzer bounds shape so
  * callers can compute either from the same primitives. */
 export const Vec3Schema = z.object({
@@ -115,6 +122,20 @@ export const SceneObjectSchema = z.object({
 });
 export type SceneObject = z.infer<typeof SceneObjectSchema>;
 
+/**
+ * The `objects` array, split out of the manifest into its own sidecar
+ * (`objects.json`, pointed at by `SceneManifest.objectsUri`).
+ *
+ * Rationale (measured on the 300 MB stress scene): the `objects` array is
+ * ~99.9% of the manifest payload (5.4 MB of 5.4 MB), and validating it costs
+ * ~73 ms of Zod time that blocks chunk loading. Splitting it out lets the
+ * viewer fetch + validate the render-critical manifest (a few KB) instantly,
+ * start chunk loading, and pull `objects` in lazily (needed only for picking
+ * and comment/issue anchoring, not the first frame).
+ */
+export const SceneObjectsTableSchema = z.array(SceneObjectSchema);
+export type SceneObjectsTable = z.infer<typeof SceneObjectsTableSchema>;
+
 export const SceneManifestSchema = z.object({
   version: z.literal(SCENE_PACKAGE_VERSION),
   generator: z.string().default('viewmark-scene-optimizer'),
@@ -127,7 +148,19 @@ export const SceneManifestSchema = z.object({
   warnings: z.array(z.object({ code: z.string(), message: z.string() })).default([]),
   materials: z.array(MaterialSchema),
   chunks: z.array(ChunkRefSchema),
-  objects: z.array(SceneObjectSchema),
+  /**
+   * Relative URI of the objects sidecar (`objects.json`). When present, the
+   * viewer loads the object table from there and `objects` below is empty.
+   * Absent on legacy v1 packages, which still carry `objects` inline.
+   */
+  objectsUri: z.string().optional(),
+  /**
+   * Inline object table. Optional + defaults to `[]`: new packages move it to
+   * the `objectsUri` sidecar (so this is empty and costs no validation time),
+   * while legacy packages keep it inline. Readers must treat an empty array
+   * plus a set `objectsUri` as "fetch the sidecar".
+   */
+  objects: z.array(SceneObjectSchema).optional().default([]),
 });
 export type SceneManifest = z.infer<typeof SceneManifestSchema>;
 
@@ -137,6 +170,7 @@ export type SceneManifest = z.infer<typeof SceneManifestSchema>;
 //
 // Layout (little-endian, packed):
 //
+//   Base header (24 bytes — always present):
 //   offset  size  field
 //   ------  ----  -----------------------------------------------------
 //   0       8     magic    = "VMCHUNK1"
@@ -145,7 +179,15 @@ export type SceneManifest = z.infer<typeof SceneManifestSchema>;
 //   12      4     vertexCount (uint32)
 //   16      4     indexCount  (uint32) — 0 means non-indexed
 //   20      4     reserved (uint32, 0 for v1)
-//   24      ?     positions      = vertexCount * 12 bytes (3 × float32)
+//
+//   Quantisation extension (24 bytes — present when POSITIONS_QUANTIZED flag set):
+//   24      12    quantOrigin: vec3<f32>  (per-axis chunk centre in world units)
+//   36      12    quantScale:  vec3<f32>  (per-axis scale: halfRange / 32767)
+//
+//   Body (starts at 24 or 48 depending on flags):
+//           ?     positions:
+//                   unquantized → vertexCount * 12 bytes (3 × float32)
+//                   quantized   → vertexCount *  6 bytes (3 × int16), precision ~0.003% of chunk size
 //           ?     normals (opt)  = vertexCount * 12 bytes (3 × float32)
 //           ?     uvs (opt)      = vertexCount *  8 bytes (2 × float32)
 //           ?     indices (opt)  = indexCount  * 2 or 4 bytes
@@ -154,15 +196,20 @@ export type SceneManifest = z.infer<typeof SceneManifestSchema>;
 //   bit 0 — has normals
 //   bit 1 — has UVs
 //   bit 2 — indices are uint16 (otherwise uint32)
+//   bit 3 — positions are quantised int16 (dequant with quantOrigin/quantScale header)
 
 export const CHUNK_MAGIC = 'VMCHUNK1' as const;
 export const CHUNK_VERSION = 1 as const;
 export const CHUNK_HEADER_BYTES = 24 as const;
+/** Extra bytes appended to the base header when POSITIONS_QUANTIZED is set. */
+export const CHUNK_QUANT_EXT_BYTES = 24 as const;
 
 export const CHUNK_FLAGS = {
   HAS_NORMALS: 1 << 0,
   HAS_UVS: 1 << 1,
   INDICES_16: 1 << 2,
+  /** Positions stored as 3 × int16 per vertex; dequant = q * scale + origin. */
+  POSITIONS_QUANTIZED: 1 << 3,
 } as const;
 
 /**
@@ -184,4 +231,14 @@ export type EncodeChunkInput = {
   normals?: Float32Array | null;
   uvs?: Float32Array | null;
   indices?: Uint16Array | Uint32Array | null;
+  /**
+   * Quantise positions to int16 before writing. When true, the codec computes
+   * per-axis centre + scale from the input positions and writes the 24-byte
+   * quantisation extension to the header. Reduces position data by 50%
+   * (6 bytes/vertex instead of 12) with precision ~0.003% of chunk size.
+   *
+   * The decoder always returns Float32; callers don't need to know the
+   * on-disk representation.
+   */
+  quantize?: boolean;
 };

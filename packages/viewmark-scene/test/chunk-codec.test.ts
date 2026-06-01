@@ -4,6 +4,7 @@ import {
   CHUNK_FLAGS,
   CHUNK_HEADER_BYTES,
   CHUNK_MAGIC,
+  CHUNK_QUANT_EXT_BYTES,
   decodeChunk,
   encodeChunk,
 } from '../src';
@@ -78,5 +79,83 @@ describe('chunk codec — round trip', () => {
     const positions = new Float32Array([0, 0, 0, 1, 0, 0]); // 2 verts
     const normals = new Float32Array([0, 0, 1]); // 1 vert
     expect(() => encodeChunk({ positions, normals })).toThrow(/normals/);
+  });
+});
+
+describe('chunk codec — quantised positions', () => {
+  it('quantise=true produces a smaller buffer than unquantised', () => {
+    const n = 100;
+    const positions = new Float32Array(n * 3).fill(0).map((_, i) => i * 0.1);
+    const unq = encodeChunk({ positions });
+    const qtd = encodeChunk({ positions, quantize: true });
+    // Unquantised: CHUNK_HEADER_BYTES + n*12
+    // Quantised:   CHUNK_HEADER_BYTES + CHUNK_QUANT_EXT_BYTES + n*6
+    expect(qtd.byteLength).toBe(CHUNK_HEADER_BYTES + CHUNK_QUANT_EXT_BYTES + n * 6);
+    expect(qtd.byteLength).toBeLessThan(unq.byteLength);
+  });
+
+  it('round-trips positions with relative error < 0.01% of the axis range', () => {
+    const positions = new Float32Array([
+      0, 0, 0,
+      10, 5, -3,
+      -2, 8, 1.5,
+      5, 2.5, -1.5,
+    ]);
+    const bin = encodeChunk({ positions, quantize: true });
+    const out = decodeChunk(bin);
+
+    expect(out.vertexCount).toBe(4);
+
+    // Per-axis allowed error = range / 65534 (one Int16 step).
+    const axisMin = [Infinity, Infinity, Infinity];
+    const axisMax = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < 4; i++) {
+      for (let a = 0; a < 3; a++) {
+        axisMin[a] = Math.min(axisMin[a]!, positions[i * 3 + a]!);
+        axisMax[a] = Math.max(axisMax[a]!, positions[i * 3 + a]!);
+      }
+    }
+    for (let i = 0; i < positions.length; i++) {
+      const a = i % 3;
+      const range = Math.max(axisMax[a]! - axisMin[a]!, 1e-6);
+      const allowed = range / 65534;
+      expect(Math.abs(out.positions[i]! - positions[i]!)).toBeLessThan(allowed * 2); // 2 ULPs
+    }
+  });
+
+  it('sets POSITIONS_QUANTIZED flag and preserves uvs and indices', () => {
+    const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+    const uvs       = new Float32Array([0, 0, 1, 0, 0, 1]);
+    const indices   = new Uint16Array([0, 1, 2]);
+
+    const bin  = encodeChunk({ positions, uvs, indices, quantize: true });
+    const view = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
+    expect(view.getUint16(10, true) & CHUNK_FLAGS.POSITIONS_QUANTIZED).toBeTruthy();
+
+    const out = decodeChunk(bin);
+    expect(out.uvs).not.toBeNull();
+    expect(Array.from(out.indices!)).toEqual([0, 1, 2]);
+    expect(out.vertexCount).toBe(3);
+  });
+
+  it('handles degenerate flat axis (all positions same in one axis)', () => {
+    // All Z = 0 → halfRange = 0 → should not divide by zero.
+    const positions = new Float32Array([1, 2, 0, 3, 4, 0, 5, 6, 0]);
+    const bin = encodeChunk({ positions, quantize: true });
+    const out = decodeChunk(bin);
+
+    for (let i = 0; i < 3; i++) {
+      expect(Math.abs(out.positions[i * 3 + 2]!)).toBeLessThan(0.01); // Z stays ~0
+    }
+  });
+
+  it('unquantised decode is still exact (no regression)', () => {
+    const positions = new Float32Array([1.5, 2.5, 3.5]);
+    const bin = encodeChunk({ positions, quantize: false });
+    const out = decodeChunk(bin);
+    expect(Array.from(out.positions)).toEqual(Array.from(positions));
+    // No quant flag.
+    const flags = new DataView(bin.buffer, bin.byteOffset).getUint16(10, true);
+    expect(flags & CHUNK_FLAGS.POSITIONS_QUANTIZED).toBe(0);
   });
 });

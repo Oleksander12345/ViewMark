@@ -1,4 +1,9 @@
-import { parseManifest, type SceneManifest } from '@viewmark/scene';
+import {
+  parseManifest,
+  parseObjectsTable,
+  type SceneManifest,
+  type SceneObjectsTable,
+} from '@viewmark/scene';
 
 /**
  * Fetch a scene manifest + every chunk's binary payload over HTTP.
@@ -13,14 +18,44 @@ import { parseManifest, type SceneManifest } from '@viewmark/scene';
 
 export type LoadedChunk = { id: string; binary: ArrayBuffer };
 
+/**
+ * Breakdown of where scene-load wall-clock goes. `manifestMs`/`chunksMs` are
+ * the original coarse buckets (kept for back-compat); the rest split the
+ * manifest phase into network vs `JSON.parse` vs schema-validate and measure
+ * how much of the payload is the heavy `objects` array — the data we need to
+ * decide whether splitting `objects` out of `manifest.json` is worth it.
+ *
+ * The `*Bytes` / `objectsParseMs` fields are only populated when
+ * `LoadOptions.instrument` is true (they cost an extra stringify + parse), so
+ * production loads stay lean.
+ */
+export type SceneLoadTiming = {
+  /** Manifest fetch + JSON.parse + schema-validate (excludes instrument cost). */
+  manifestMs: number;
+  /** All chunk binaries fetched (bounded pool). */
+  chunksMs: number;
+  // --- always populated ---
+  manifestFetchMs: number;
+  manifestParseMs: number;
+  manifestValidateMs: number;
+  /** Raw manifest size in UTF-8 bytes. */
+  manifestBytes: number;
+  objectCount: number;
+  chunkCount: number;
+  // --- only when instrument === true ---
+  /** Bytes of the `objects` array alone (the split candidate). */
+  objectsBytes?: number;
+  /** manifestBytes − objectsBytes (what `manifest.json` shrinks to after split). */
+  renderCriticalBytes?: number;
+  /** Isolated JSON.parse cost of the `objects` array (≈ removable from first frame). */
+  objectsParseMs?: number;
+};
+
 export type LoadedScene = {
   manifest: SceneManifest;
   chunks: LoadedChunk[];
   /** Used internally to time the load; surfaced via `viewer.getStats()`. */
-  timing: {
-    manifestMs: number;
-    chunksMs: number;
-  };
+  timing: SceneLoadTiming;
 };
 
 export type LoadOptions = {
@@ -37,6 +72,13 @@ export type LoadOptions = {
    * Lets the UI show a determinate progress bar for large packages.
    */
   onChunkProgress?: (loaded: number, total: number) => void;
+  /**
+   * Compute the extra size/parse metrics in {@link SceneLoadTiming}
+   * (`objectsBytes`, `renderCriticalBytes`, `objectsParseMs`). These cost an
+   * additional stringify + parse of the `objects` array, so they're opt-in —
+   * enabled only for dev profiling (`?dev=1`), never in production loads.
+   */
+  instrument?: boolean;
 };
 
 /** Default simultaneous chunk requests — well under typical browser per-host caps. */
@@ -53,26 +95,100 @@ export async function loadScenePackage(
       `Manifest fetch failed: HTTP ${manifestResp.status} ${manifestResp.statusText}`,
     );
   }
-  const manifestJson = await manifestResp.json();
+  // Read the manifest as text first so we can time JSON.parse separately from
+  // the network fetch and measure the raw payload size.
+  const manifestText = await manifestResp.text();
+  const tFetch = nowMs();
+  const manifestJson = JSON.parse(manifestText) as unknown;
+  const tParse = nowMs();
   const manifest = parseManifest(manifestJson);
-  const t1 = nowMs();
+  const tValidate = nowMs();
+
+  const manifestBytes = byteLength(manifestText);
+  // Authoritative count: `manifest.objects` is empty on split packages (the
+  // table lives in the sidecar), so read the stat the optimizer recorded.
+  const objectCount = manifest.stats.objectCount;
+  const chunkCount = manifest.chunks.length;
+
+  let objectsBytes: number | undefined;
+  let renderCriticalBytes: number | undefined;
+  let objectsParseMs: number | undefined;
+  if (options.instrument) {
+    const rawObjects = (manifestJson as { objects?: unknown }).objects ?? [];
+    const objectsStr = JSON.stringify(rawObjects);
+    objectsBytes = byteLength(objectsStr);
+    renderCriticalBytes = Math.max(0, manifestBytes - objectsBytes);
+    const tp0 = nowMs();
+    JSON.parse(objectsStr);
+    objectsParseMs = nowMs() - tp0;
+  }
 
   const resolve = options.resolveChunkUrl ?? defaultResolve;
   const concurrency = options.concurrency ?? DEFAULT_CHUNK_CONCURRENCY;
 
+  // Time chunk fetching from here so the (dev-only) instrument work above
+  // never inflates chunksMs.
+  const tChunkStart = nowMs();
   const chunks = await mapWithConcurrency(
     manifest.chunks,
     concurrency,
     (c) => fetchChunk(resolve(manifestUrl, c.uri), c.id, options.signal),
     options.onChunkProgress,
   );
-  const t2 = nowMs();
+  const tChunkEnd = nowMs();
 
   return {
     manifest,
     chunks,
-    timing: { manifestMs: t1 - t0, chunksMs: t2 - t1 },
+    timing: {
+      manifestMs: tValidate - t0,
+      chunksMs: tChunkEnd - tChunkStart,
+      manifestFetchMs: tFetch - t0,
+      manifestParseMs: tParse - tFetch,
+      manifestValidateMs: tValidate - tParse,
+      manifestBytes,
+      objectCount,
+      chunkCount,
+      objectsBytes,
+      renderCriticalBytes,
+      objectsParseMs,
+    },
   };
+}
+
+/** UTF-8 byte length of a string (falls back to code-unit length if no TextEncoder). */
+function byteLength(s: string): number {
+  return typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(s).length : s.length;
+}
+
+export type LoadedObjectsTable = {
+  objects: SceneObjectsTable;
+  fetchMs: number;
+  parseMs: number;
+  bytes: number;
+};
+
+/**
+ * Fetch + parse the objects sidecar (`objects.json`). Called separately from
+ * {@link loadScenePackage} so the object table never blocks the first frame —
+ * it's needed only for picking and comment/issue anchoring.
+ */
+export async function loadObjectsTable(
+  objectsUrl: string,
+  signal?: AbortSignal,
+): Promise<LoadedObjectsTable> {
+  const t0 = nowMs();
+  const resp = await fetch(objectsUrl, { signal });
+  if (!resp.ok) {
+    throw new Error(
+      `Objects sidecar fetch failed: HTTP ${resp.status} ${resp.statusText} (${objectsUrl})`,
+    );
+  }
+  const text = await resp.text();
+  const tFetch = nowMs();
+  const objects = parseObjectsTable(JSON.parse(text));
+  const tParse = nowMs();
+  return { objects, fetchMs: tFetch - t0, parseMs: tParse - tFetch, bytes: byteLength(text) };
 }
 
 async function fetchChunk(

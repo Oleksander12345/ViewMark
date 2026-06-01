@@ -77,7 +77,9 @@ export function WebGpuCanvas({ payload }: Props) {
     let cancelled = false;
     let observer: ResizeObserver | null = null;
 
-    const viewer = new WebGpuViewer();
+    // `?dev=1` enables the one-shot scene-load timing/size dump in the console
+    // (and the extra manifest-size instrumentation behind it).
+    const viewer = new WebGpuViewer({ logTimings: devEnabled });
     viewerRef.current = viewer;
 
     (async () => {
@@ -526,6 +528,16 @@ function DevOverlay({ stats }: { stats: WebGpuViewerStats }) {
     ['gpu upload ms', stats.gpuUploadMs?.toFixed(0) ?? '—'],
     ['texture ms', stats.textureLoadMs?.toFixed(0) ?? '—'],
     ['ttff ms', stats.timeToFirstFrameMs?.toFixed(0) ?? '—'],
+    [
+      'manifest',
+      stats.manifestBytes != null ? `${(stats.manifestBytes / 1_048_576).toFixed(2)} MB` : '—',
+    ],
+    [
+      'objects %',
+      stats.objectsBytes != null && stats.manifestBytes
+        ? `${((stats.objectsBytes / stats.manifestBytes) * 100).toFixed(0)}%`
+        : '—',
+    ],
   ];
   return (
     <div className="pointer-events-none rounded-md border border-accent-400/30 bg-ink-950/85 px-3 py-2 font-mono text-[10px] text-accent-50 shadow-elevated backdrop-blur">
