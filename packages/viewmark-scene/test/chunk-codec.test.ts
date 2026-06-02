@@ -159,3 +159,53 @@ describe('chunk codec — quantised positions', () => {
     expect(flags & CHUNK_FLAGS.POSITIONS_QUANTIZED).toBe(0);
   });
 });
+
+describe('chunk codec — instanced chunks', () => {
+  // Two translated copies of a unit triangle, as column-major 4×4 matrices.
+  const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const translated = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 6, 7, 1];
+
+  it('round-trips local geometry + instance matrices', () => {
+    const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+    const indices = new Uint16Array([0, 1, 2]);
+    const instances = new Float32Array([...identity, ...translated]);
+
+    const bin = encodeChunk({ positions, indices, instances });
+    const out = decodeChunk(bin);
+
+    expect(out.instanceCount).toBe(2);
+    expect(out.instances).not.toBeNull();
+    expect(Array.from(out.instances!)).toEqual([...identity, ...translated]);
+    // Geometry is stored once, in local space.
+    expect(out.vertexCount).toBe(3);
+    expect(Array.from(out.indices!)).toEqual([0, 1, 2]);
+  });
+
+  it('sets the INSTANCED flag and composes with quantisation', () => {
+    const positions = new Float32Array([0, 0, 0, 2, 0, 0, 0, 2, 0]);
+    const indices = new Uint32Array([0, 1, 2]);
+    const instances = new Float32Array([...identity, ...translated, ...identity]);
+
+    const bin = encodeChunk({ positions, indices, instances, quantize: true });
+    const flags = new DataView(bin.buffer, bin.byteOffset, bin.byteLength).getUint16(10, true);
+    expect(flags & CHUNK_FLAGS.INSTANCED).toBeTruthy();
+    expect(flags & CHUNK_FLAGS.POSITIONS_QUANTIZED).toBeTruthy();
+
+    const out = decodeChunk(bin);
+    expect(out.instanceCount).toBe(3);
+    expect(Array.from(out.instances!)).toEqual([...identity, ...translated, ...identity]);
+    expect(out.indices).toBeInstanceOf(Uint32Array);
+  });
+
+  it('ordinary chunks decode with instances=null, instanceCount=0', () => {
+    const out = decodeChunk(encodeChunk({ positions: new Float32Array([0, 0, 0]) }));
+    expect(out.instances).toBeNull();
+    expect(out.instanceCount).toBe(0);
+  });
+
+  it('rejects an instance array not a multiple of 16', () => {
+    expect(() =>
+      encodeChunk({ positions: new Float32Array([0, 0, 0]), instances: new Float32Array(15) }),
+    ).toThrow(/multiple of 16/);
+  });
+});

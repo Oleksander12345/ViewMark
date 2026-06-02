@@ -660,11 +660,12 @@ export class WebGpuViewer {
       pass.setBindGroup(1, mat.bindGroup);
       pass.setVertexBuffer(0, chunk.vbo);
       pass.setVertexBuffer(1, chunk.uvBuffer);
+      pass.setVertexBuffer(2, chunk.instanceBuffer);
       if (chunk.ibo && chunk.indexFormat) {
         pass.setIndexBuffer(chunk.ibo, chunk.indexFormat);
-        pass.drawIndexed(chunk.drawCount);
+        pass.drawIndexed(chunk.drawCount, chunk.instanceCount);
       } else {
-        pass.draw(chunk.drawCount);
+        pass.draw(chunk.drawCount, chunk.instanceCount);
       }
       visibleCount += 1;
       drawCalls += 1;
@@ -822,8 +823,11 @@ export class WebGpuViewer {
       vertex: {
         module,
         entryPoint: 'vs',
-        // Two vertex buffers — positions and UVs. UVs come in their own
-        // buffer (real or the shared zero-UV) so the layout stays single-pipeline.
+        // Three vertex buffers — positions, UVs, and per-instance world
+        // matrices. UVs come in their own buffer (real or the shared zero-UV)
+        // so the layout stays single-pipeline. The instance buffer (stepMode
+        // 'instance') carries a column-major mat4 as four vec4 columns; it is
+        // a single identity for non-instanced chunks (drawn instanceCount=1).
         buffers: [
           {
             arrayStride: 12,
@@ -832,6 +836,16 @@ export class WebGpuViewer {
           {
             arrayStride: 8,
             attributes: [{ shaderLocation: 1, offset: 0, format: 'float32x2' }],
+          },
+          {
+            arrayStride: 64,
+            stepMode: 'instance',
+            attributes: [
+              { shaderLocation: 2, offset: 0, format: 'float32x4' },
+              { shaderLocation: 3, offset: 16, format: 'float32x4' },
+              { shaderLocation: 4, offset: 32, format: 'float32x4' },
+              { shaderLocation: 5, offset: 48, format: 'float32x4' },
+            ],
           },
         ],
       },

@@ -4,6 +4,7 @@ export {
   computeBoundsFromPositions,
   unionBounds,
   MAX_MERGED_VERTICES,
+  INSTANCE_GROUP_MIN,
 } from './optimize';
 export type {
   Bounds,
@@ -25,3 +26,11 @@ export type {
 
 export { runScenePackageBuild } from './runner';
 export type { RunScenePackageInput, RunScenePackageResult } from './runner';
+
+export { probeInstancing, measureInstancing } from './probe';
+export type {
+  InstancingProbeResult,
+  GeometryProbeReport,
+  InstancingMeasurement,
+  PackageSize,
+} from './probe';

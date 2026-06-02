@@ -126,6 +126,13 @@ export const ChunkRefSchema = z.object({
   vertexCount: z.number().int().nonnegative(),
   triangleCount: z.number().int().nonnegative(),
   materialId: z.string().optional(),
+  /**
+   * Present on instanced chunks: how many copies the chunk's single stored
+   * geometry expands to (drawIndexed(indexCount, instanceCount)). `vertexCount`
+   * / `triangleCount` describe the ONE stored copy; multiply by this for the
+   * rendered totals. Absent/0 means an ordinary (non-instanced) chunk.
+   */
+  instanceCount: z.number().int().nonnegative().optional(),
 });
 export type ChunkRef = z.infer<typeof ChunkRefSchema>;
 
@@ -221,11 +228,19 @@ export type SceneManifest = z.infer<typeof SceneManifestSchema>;
 //           ?     uvs (opt)      = vertexCount *  8 bytes (2 × float32)
 //           ?     indices (opt)  = indexCount  * 2 or 4 bytes
 //
+//   Instance block (opt — present when INSTANCED flag set; trails the body):
+//           4     instanceCount (uint32)
+//           ?     instanceCount × 16 × float32 — column-major 4×4 world
+//                 matrices, one per instance (matches glTF getWorldMatrix).
+//                 An instanced chunk stores its geometry ONCE in LOCAL space;
+//                 the viewer expands it with drawIndexed(n, instanceCount).
+//
 // Flags:
 //   bit 0 — has normals
 //   bit 1 — has UVs
 //   bit 2 — indices are uint16 (otherwise uint32)
 //   bit 3 — positions are quantised int16 (dequant with quantOrigin/quantScale header)
+//   bit 4 — chunk is instanced; positions are LOCAL, instance block trails the body
 
 export const CHUNK_MAGIC = 'VMCHUNK1' as const;
 export const CHUNK_VERSION = 1 as const;
@@ -239,6 +254,12 @@ export const CHUNK_FLAGS = {
   INDICES_16: 1 << 2,
   /** Positions stored as 3 × int16 per vertex; dequant = q * scale + origin. */
   POSITIONS_QUANTIZED: 1 << 3,
+  /**
+   * Chunk is instanced: positions/indices describe ONE copy of the geometry
+   * in LOCAL space, and an instance block (count + count×16 f32 matrices)
+   * trails the body. Drawn as drawIndexed(indexCount, instanceCount).
+   */
+  INSTANCED: 1 << 4,
 } as const;
 
 /**
@@ -253,6 +274,13 @@ export type DecodedChunk = {
   indices: Uint16Array | Uint32Array | null;
   vertexCount: number;
   indexCount: number;
+  /**
+   * Instance world matrices (column-major 4×4, length instanceCount × 16) when
+   * the chunk is instanced; `null` for ordinary chunks. When present, the
+   * chunk's positions are LOCAL and must be expanded per instance.
+   */
+  instances: Float32Array | null;
+  instanceCount: number;
 };
 
 export type EncodeChunkInput = {
@@ -270,4 +298,11 @@ export type EncodeChunkInput = {
    * on-disk representation.
    */
   quantize?: boolean;
+  /**
+   * Per-instance world matrices (column-major 4×4, length = instanceCount × 16).
+   * When set + non-empty, the chunk is written with the INSTANCED flag and the
+   * instance block trails the body; `positions` are expected to be the LOCAL
+   * geometry of a single instance. Omit/empty for ordinary chunks.
+   */
+  instances?: Float32Array | null;
 };

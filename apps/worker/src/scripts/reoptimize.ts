@@ -6,6 +6,9 @@
  *
  * Usage (env must carry DATABASE_URL + S3_*):
  *   ts-node src/scripts/reoptimize.ts <modelVersionId> <processedKey>
+ *
+ * Set VIEWMARK_INSTANCE=1 to rebuild with GPU instancing (identical local
+ * geometry collapsed into instanced chunks). Off by default.
  */
 import { PrismaClient } from '@viewmark/db';
 import { runScenePackageBuild } from '@viewmark/scene-optimizer';
@@ -30,13 +33,15 @@ async function main(): Promise<void> {
   });
   const prisma = new PrismaClient();
 
+  const instance = process.env.VIEWMARK_INSTANCE === '1';
   // eslint-disable-next-line no-console
-  console.log(`[reoptimize] start mv=${modelVersionId} key=${processedKey}`);
+  console.log(`[reoptimize] start mv=${modelVersionId} key=${processedKey} instance=${instance}`);
   const res = await runScenePackageBuild({
     prisma,
     storage,
     modelVersionId,
     processedKey,
+    instance,
     onEvent: (event, payload) => {
       // eslint-disable-next-line no-console
       console.log(`[reoptimize] ${event}`, JSON.stringify(payload));

@@ -40,8 +40,18 @@ export type GpuChunk = {
   indexFormat: GPUIndexFormat | null;
   indexCount: number;
   drawCount: number;
+  /**
+   * Per-instance world matrices (vertex buffer, stepMode 'instance', 64 bytes
+   * each). Ordinary chunks get one identity matrix; instanced chunks get one
+   * per copy. Always non-null so the render loop has a single draw path.
+   */
+  instanceBuffer: GPUBuffer;
+  instanceCount: number;
   materialId: string | null;
 };
+
+/** Column-major identity 4×4 — the implicit transform for non-instanced chunks. */
+const IDENTITY_MAT4 = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 
 export type GpuMaterial = {
   id: string;
@@ -156,6 +166,20 @@ export function createSceneResources(
       ibo.unmap();
     }
 
+    // Instance matrices: the chunk's own when instanced, else one identity so
+    // the (LOCAL · matrix) vertex path also produces correct world-space
+    // positions for ordinary, already-baked chunks.
+    const instanceData =
+      decoded.instances && decoded.instanceCount > 0 ? decoded.instances : IDENTITY_MAT4;
+    const instanceCount = decoded.instances && decoded.instanceCount > 0 ? decoded.instanceCount : 1;
+    const instanceBuffer = device.createBuffer({
+      size: alignTo(instanceData.byteLength, 4),
+      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+      mappedAtCreation: true,
+    });
+    new Float32Array(instanceBuffer.getMappedRange()).set(instanceData);
+    instanceBuffer.unmap();
+
     chunks.set(src.ref.id, {
       ref: src.ref,
       vbo,
@@ -165,6 +189,8 @@ export function createSceneResources(
       indexFormat,
       indexCount: decoded.indexCount,
       drawCount: decoded.indexCount > 0 ? decoded.indexCount : decoded.vertexCount,
+      instanceBuffer,
+      instanceCount,
       materialId: src.ref.materialId ?? null,
     });
   }
@@ -293,6 +319,7 @@ export function disposeSceneResources(scene: GpuSceneResources | null): void {
     c.vbo.destroy();
     c.uvBuffer.destroy();
     c.ibo?.destroy();
+    c.instanceBuffer.destroy();
   }
   for (const m of scene.materials.values()) {
     m.uniformBuffer.destroy();

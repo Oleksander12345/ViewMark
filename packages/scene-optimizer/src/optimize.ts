@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import {
   NodeIO,
   type Material as GltfMaterial,
@@ -109,7 +111,22 @@ export type OptimizeOptions = {
         /** Max relative geometric error meshopt may introduce (0–1). Default 0.05. */
         error?: number;
       };
+  /**
+   * GPU instancing (opt-in, default off). When enabled, primitives sharing
+   * byte-identical LOCAL geometry under the same material are collapsed into a
+   * single instanced chunk: the geometry is stored once in local space plus a
+   * per-instance world-matrix list, instead of baking N world-space copies.
+   * Groups below {@link INSTANCE_GROUP_MIN} fall back to the merge path.
+   *
+   * Off by default so existing viewers (which don't yet read the INSTANCED
+   * flag) keep working until the renderer supports it. A probe on the 300 MB
+   * stress scene found 12k spheres collapse to 25 local geometries.
+   */
+  instance?: boolean;
 };
+
+/** Minimum identical-geometry copies before a group is worth instancing. */
+export const INSTANCE_GROUP_MIN = 8;
 
 /** Default triangle budget above which adaptive decimation kicks in. */
 export const DEFAULT_DECIMATION_TARGET = 2_000_000;
@@ -338,10 +355,10 @@ export async function optimizeDocument(
       });
       return null;
     }
-    const positions = transformPositions(
-      toFloat32(posAttr.getArray() as Float32Array),
-      world,
-    );
+    // Keep the LOCAL (pre-transform) positions for instancing dedup, and
+    // transform a separate copy to world space for bounds + the merge path.
+    const localPositions = toFloat32(posAttr.getArray() as Float32Array);
+    const positions = transformPositions(new Float32Array(localPositions), world);
     const vertexCount = positions.length / 3;
     if (vertexCount === 0) {
       warnings.push({ code: 'geometry.skipped', message: 'Empty primitive skipped.' });
@@ -368,9 +385,14 @@ export async function optimizeDocument(
       ? materialIndex.get(primitive.getMaterial()!) ?? defaultMaterialId
       : defaultMaterialId;
 
+    const finalUvs = uvs && uvs.length === vertexCount * 2 ? uvs : null;
+
     return {
       positions,
-      uvs: uvs && uvs.length === vertexCount * 2 ? uvs : null,
+      localPositions,
+      worldMatrix: world,
+      geometryHash: hashGeometry(localPositions, indices, finalUvs),
+      uvs: finalUvs,
       indices,
       vertexCount,
       triangleCount: Math.floor(indices.length / 3),
@@ -381,7 +403,7 @@ export async function optimizeDocument(
     };
   }
 
-  const { chunks, chunkRefs, objects, stats } = buildMergedChunks(collected);
+  const { chunks, chunkRefs, objects, stats } = buildMergedChunks(collected, options.instance === true);
 
   if (decimation) {
     const pct = Math.round((1 - decimation.toTriangles / decimation.fromTriangles) * 100);
@@ -429,6 +451,25 @@ function toFloat32(input: Float32Array): Float32Array {
   return input instanceof Float32Array ? new Float32Array(input) : new Float32Array(input);
 }
 
+/**
+ * sha1 over LOCAL positions + indices + UVs. Two primitives with the same hash
+ * are byte-identical geometry (ignoring their world transform) and so can share
+ * one instanced chunk. Index element width and UV presence are mixed in so a
+ * u16-vs-u32 list, or geometry with vs without UVs, never collide.
+ */
+function hashGeometry(
+  localPositions: Float32Array,
+  indices: Uint32Array,
+  uvs: Float32Array | null,
+): string {
+  const h = createHash('sha1');
+  h.update(Buffer.from(localPositions.buffer, localPositions.byteOffset, localPositions.byteLength));
+  h.update(Buffer.from(indices.buffer, indices.byteOffset, indices.byteLength));
+  if (uvs) h.update(Buffer.from(uvs.buffer, uvs.byteOffset, uvs.byteLength));
+  else h.update(Buffer.from('no-uv'));
+  return h.digest('hex');
+}
+
 function transformPositions(positions: Float32Array, m: number[]): Float32Array {
   const out = positions;
   for (let i = 0; i < out.length; i += 3) {
@@ -471,7 +512,14 @@ export const MAX_MERGED_VERTICES = 256_000;
 
 /** Transformed, normal-stripped geometry for one source primitive. */
 type CollectedPrim = {
+  /** World-space positions (transform baked) — used by the merge path + bounds. */
   positions: Float32Array;
+  /** Local-space positions (pre-transform) — used by the instancing path. */
+  localPositions: Float32Array;
+  /** Column-major 4×4 node world matrix (this prim's instance transform). */
+  worldMatrix: number[];
+  /** sha1 of local positions + indices + UVs — the instancing dedup key. */
+  geometryHash: string;
   uvs: Float32Array | null;
   /** uint32, primitive-local (rebased during merge). */
   indices: Uint32Array;
@@ -490,7 +538,7 @@ type MergedChunks = {
   stats: { meshCount: number; vertexCount: number; triangleCount: number };
 };
 
-function buildMergedChunks(prims: CollectedPrim[]): MergedChunks {
+function buildMergedChunks(prims: CollectedPrim[], instance: boolean): MergedChunks {
   const chunks = new Map<string, Uint8Array>();
   const chunkRefs: ChunkRef[] = [];
   const objects: SceneObject[] = [];
@@ -498,9 +546,73 @@ function buildMergedChunks(prims: CollectedPrim[]): MergedChunks {
   let nextChunkIdx = 0;
   let nextObjectIdx = 0;
 
+  const pushObject = (p: CollectedPrim, chunkId: string): void => {
+    objects.push({
+      id: `obj_${nextObjectIdx++}`,
+      ...(p.nodeName ? { name: p.nodeName } : {}),
+      chunkId,
+      ...(p.meshName ? { meshName: p.meshName } : {}),
+      bounds: p.bounds,
+    });
+    stats.meshCount += 1;
+    stats.vertexCount += p.vertexCount;
+    stats.triangleCount += p.triangleCount;
+  };
+
+  // ── Instancing pass (opt-in) ─────────────────────────────────────────────
+  // Collapse byte-identical local geometry under one material into a single
+  // instanced chunk. Groups too small to be worth it fall through to merge.
+  let mergeInput = prims;
+  if (instance) {
+    const byGeom = new Map<string, CollectedPrim[]>();
+    for (const p of prims) {
+      const key = `${p.materialId} ${p.geometryHash}`;
+      const g = byGeom.get(key);
+      if (g) g.push(p);
+      else byGeom.set(key, [p]);
+    }
+    const rest: CollectedPrim[] = [];
+    for (const group of byGeom.values()) {
+      if (group.length < INSTANCE_GROUP_MIN) {
+        rest.push(...group);
+        continue;
+      }
+      // One instanced chunk: geometry stored once (local), N world matrices.
+      const id = `chunk_${String(nextChunkIdx++).padStart(5, '0')}`;
+      const rep = group[0]!;
+      const instances = new Float32Array(group.length * 16);
+      group.forEach((p, i) => instances.set(p.worldMatrix, i * 16));
+      chunks.set(
+        id,
+        encodeChunk({
+          positions: rep.localPositions,
+          normals: null,
+          uvs: rep.uvs,
+          indices: rep.indices,
+          quantize: true,
+          instances,
+        }),
+      );
+      chunkRefs.push({
+        id,
+        uri: `chunks/${id}.bin`,
+        // World-space union over all instances so frustum culling still works.
+        bounds: unionBounds(group.map((p) => p.bounds)),
+        vertexCount: rep.vertexCount, // ONE stored copy
+        triangleCount: rep.triangleCount, // ONE stored copy
+        materialId: rep.materialId,
+        instanceCount: group.length,
+      });
+      // One object per instance, in matrix order (the viewer maps a picked
+      // instanceIndex back to the object by this same ordering).
+      for (const p of group) pushObject(p, id);
+    }
+    mergeInput = rest;
+  }
+
   // Group by material, preserving first-seen order for deterministic ids.
   const groups = new Map<string, CollectedPrim[]>();
-  for (const p of prims) {
+  for (const p of mergeInput) {
     let g = groups.get(p.materialId);
     if (!g) {
       g = [];
@@ -509,7 +621,8 @@ function buildMergedChunks(prims: CollectedPrim[]): MergedChunks {
     g.push(p);
   }
 
-  const sceneBounds = prims.length > 0 ? unionBounds(prims.map((p) => p.bounds)) : unionBounds([]);
+  const sceneBounds =
+    mergeInput.length > 0 ? unionBounds(mergeInput.map((p) => p.bounds)) : unionBounds([]);
 
   const flushBucket = (bucket: CollectedPrim[], materialId: string): void => {
     if (bucket.length === 0) return;
@@ -535,18 +648,7 @@ function buildMergedChunks(prims: CollectedPrim[]): MergedChunks {
       triangleCount: merged.triangleCount,
       materialId,
     });
-    for (const p of bucket) {
-      objects.push({
-        id: `obj_${nextObjectIdx++}`,
-        ...(p.nodeName ? { name: p.nodeName } : {}),
-        chunkId: id,
-        ...(p.meshName ? { meshName: p.meshName } : {}),
-        bounds: p.bounds,
-      });
-      stats.meshCount += 1;
-      stats.vertexCount += p.vertexCount;
-      stats.triangleCount += p.triangleCount;
-    }
+    for (const p of bucket) pushObject(p, id);
   };
 
   for (const [materialId, groupPrims] of groups) {

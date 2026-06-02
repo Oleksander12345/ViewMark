@@ -7,6 +7,11 @@
  *   Vertex layout:
  *     buffer 0: position (vec3<f32>, stride 12)
  *     buffer 1: uv       (vec2<f32>, stride 8)
+ *     buffer 2: instance world matrix (4 × vec4<f32>, stride 64, stepMode
+ *               'instance') — column-major 4×4. Ordinary (non-instanced)
+ *               chunks bind a single identity matrix and draw instanceCount=1,
+ *               so the shader is uniform across both paths. Instanced chunks
+ *               carry LOCAL positions that this matrix lifts to world space.
  *
  *   Bind groups:
  *     group(0) binding(0) — Camera uniform
@@ -52,6 +57,11 @@ struct Material {
 struct VsIn {
   @location(0) position: vec3<f32>,
   @location(1) uv: vec2<f32>,
+  // Per-instance world matrix, column-major (one vec4 per column).
+  @location(2) m0: vec4<f32>,
+  @location(3) m1: vec4<f32>,
+  @location(4) m2: vec4<f32>,
+  @location(5) m3: vec4<f32>,
 };
 
 struct VsOut {
@@ -63,8 +73,10 @@ struct VsOut {
 @vertex
 fn vs(in: VsIn) -> VsOut {
   var out: VsOut;
-  out.clipPos = camera.viewProjection * vec4<f32>(in.position, 1.0);
-  out.worldPos = in.position;
+  let instanceMat = mat4x4<f32>(in.m0, in.m1, in.m2, in.m3);
+  let worldPos = instanceMat * vec4<f32>(in.position, 1.0);
+  out.clipPos = camera.viewProjection * worldPos;
+  out.worldPos = worldPos.xyz;
   out.uv = in.uv;
   return out;
 }

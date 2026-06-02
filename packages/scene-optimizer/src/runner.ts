@@ -28,6 +28,12 @@ export type RunScenePackageInput = {
   processedKey: string;
   /** Storage prefix where the optimized package lands. Defaults to `<dir>/scene`. */
   scenePackageBaseKey?: string;
+  /**
+   * Opt into GPU instancing (collapse identical local geometry into instanced
+   * chunks). Off by default; the production pipeline keeps the baked path until
+   * instancing graduates. Used by the reoptimize script to rebuild a test scene.
+   */
+  instance?: boolean;
   onEvent?: (event: 'success' | 'failure', payload: Record<string, unknown>) => void;
 };
 
@@ -47,7 +53,7 @@ export async function runScenePackageBuild(
   try {
     const glb = await readObjectBuffer(input.storage, input.processedKey);
 
-    const optimized = await optimizeGlb(glb);
+    const optimized = await optimizeGlb(glb, { instance: input.instance === true });
     const basePath = input.scenePackageBaseKey ?? defaultScenePackageBase(input.processedKey);
     const upload = await uploadScenePackage(input.storage, {
       basePath,

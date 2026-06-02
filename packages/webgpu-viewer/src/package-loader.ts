@@ -195,6 +195,9 @@ export async function loadObjectsTable(
   const cached = await idbGet(objectsUrl);
   if (cached) {
     const tCache = nowMs();
+    // Capture the size before decode: the worker path transfers (detaches)
+    // `cached`, after which `cached.byteLength` reads 0.
+    const cachedBytes = cached.byteLength;
     const objects = isBinary
       ? (workerFactory ? await decodeInWorker(cached, true, workerFactory) : decodeObjectsTable(cached))
       : parseObjectsTable(JSON.parse(new TextDecoder().decode(cached)));
@@ -203,7 +206,7 @@ export async function loadObjectsTable(
       objects,
       fetchMs: 0,
       parseMs: tParse - tCache,
-      bytes: cached.byteLength,
+      bytes: cachedBytes,
       fromCache: true,
     };
   }
@@ -224,8 +227,10 @@ export async function loadObjectsTable(
     const buf = await resp.arrayBuffer();
     rawBytes = buf.byteLength;
     // Store in IndexedDB for next time (fire-and-forget, before decode so it
-    // doesn't block the decode path).
-    void idbSet(objectsUrl, buf);
+    // doesn't block the decode path). The worker decode below TRANSFERS `buf`
+    // (detaching it), and idbSet runs async — so it must cache an independent
+    // copy, or the IDB `put` throws DataCloneError on the detached buffer.
+    void idbSet(objectsUrl, workerFactory ? buf.slice(0) : buf);
     const tDecode = nowMs();
     objects = workerFactory
       ? await decodeInWorker(buf, true, workerFactory)

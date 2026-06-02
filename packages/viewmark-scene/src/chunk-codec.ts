@@ -39,6 +39,15 @@ export function encodeChunk(input: EncodeChunkInput): Uint8Array {
   const indexCount = indices?.length ?? 0;
   const use16 = indices instanceof Uint16Array;
 
+  // ── Instancing ───────────────────────────────────────────────────────────
+  const instances = input.instances && input.instances.length > 0 ? input.instances : null;
+  if (instances && instances.length % 16 !== 0) {
+    throw new Error(
+      `instances length ${instances.length} is not a multiple of 16 (column-major 4×4 per instance)`,
+    );
+  }
+  const instanceCount = instances ? instances.length / 16 : 0;
+
   // ── Position quantisation ────────────────────────────────────────────────
   const quantize = input.quantize === true;
   let quantOrigin: Float32Array | null = null;
@@ -53,6 +62,7 @@ export function encodeChunk(input: EncodeChunkInput): Uint8Array {
   if (hasUvs)           flags |= CHUNK_FLAGS.HAS_UVS;
   if (use16)            flags |= CHUNK_FLAGS.INDICES_16;
   if (quantize)         flags |= CHUNK_FLAGS.POSITIONS_QUANTIZED;
+  if (instances)        flags |= CHUNK_FLAGS.INSTANCED;
 
   const headerBytes = quantize
     ? CHUNK_HEADER_BYTES + CHUNK_QUANT_EXT_BYTES
@@ -63,6 +73,8 @@ export function encodeChunk(input: EncodeChunkInput): Uint8Array {
   if (hasNormals) body += input.normals!.byteLength;
   if (hasUvs)     body += input.uvs!.byteLength;
   if (indexCount > 0) body += use16 ? indexCount * 2 : indexCount * 4;
+  // Instance block: 4-byte count + instanceCount × 16 float32 matrices.
+  if (instances) body += 4 + instanceCount * 16 * 4;
 
   const out  = new Uint8Array(headerBytes + body);
   const view = new DataView(out.buffer);
@@ -108,6 +120,14 @@ export function encodeChunk(input: EncodeChunkInput): Uint8Array {
   if (indexCount > 0) {
     const idx = indices!;
     out.set(new Uint8Array(idx.buffer, idx.byteOffset, idx.byteLength), cursor);
+    cursor += idx.byteLength;
+  }
+
+  // Instance block trails the body: count (u32) + count × 16 float32 matrices.
+  if (instances) {
+    view.setUint32(cursor, instanceCount, true);
+    cursor += 4;
+    out.set(new Uint8Array(instances.buffer, instances.byteOffset, instances.byteLength), cursor);
   }
 
   return out;
@@ -147,6 +167,7 @@ export function decodeChunk(buffer: ArrayBuffer | Uint8Array): DecodedChunk {
   const hasUvs      = (flags & CHUNK_FLAGS.HAS_UVS)             !== 0;
   const use16       = (flags & CHUNK_FLAGS.INDICES_16)           !== 0;
   const isQuantized = (flags & CHUNK_FLAGS.POSITIONS_QUANTIZED)  !== 0;
+  const isInstanced = (flags & CHUNK_FLAGS.INSTANCED)           !== 0;
 
   // Read quantisation extension if present.
   let quantOrigin: Float32Array | null = null;
@@ -194,12 +215,22 @@ export function decodeChunk(buffer: ArrayBuffer | Uint8Array): DecodedChunk {
   if (indexCount > 0) {
     if (use16) {
       indices = readUint16(u8, cursor, indexCount);
+      cursor += indexCount * 2;
     } else {
       indices = readUint32(u8, cursor, indexCount);
+      cursor += indexCount * 4;
     }
   }
 
-  return { positions, normals, uvs, indices, vertexCount, indexCount };
+  let instances: Float32Array | null = null;
+  let instanceCount = 0;
+  if (isInstanced) {
+    instanceCount = view.getUint32(cursor, true);
+    cursor += 4;
+    instances = readFloat32(u8, cursor, instanceCount * 16);
+  }
+
+  return { positions, normals, uvs, indices, vertexCount, indexCount, instances, instanceCount };
 }
 
 // ---------------------------------------------------------------------------
