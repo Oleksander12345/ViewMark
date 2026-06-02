@@ -54,6 +54,11 @@ async function main(): Promise<void> {
         password: process.env.REDIS_PASSWORD || undefined,
       },
       concurrency: Number(process.env.WORKER_CONCURRENCY ?? 2),
+      // Optimizing a multi-hundred-MB GLB (decimation + chunk upload) can run
+      // for minutes and, under memory pressure, starve the lock-renewal timer.
+      // The default 30s lock then marks the job "stalled" and re-runs it,
+      // looping forever on big scenes. Hold the lock well past the worst case.
+      lockDuration: 15 * 60 * 1000,
     },
   );
 
