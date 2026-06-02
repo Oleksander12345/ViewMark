@@ -14,6 +14,7 @@ import {
   disposeSceneResources,
   loadSceneTextures,
   type ChunkSource,
+  type GpuChunk,
   type GpuSceneResources,
   type TextureLoadFailure,
 } from './gpu-resources';
@@ -23,6 +24,7 @@ import {
   mat4Invert,
   makePickingRay,
   projectWorldToScreen,
+  sphereIntersectsFrustum,
   type FrustumPlanes,
   type Vec3,
   type ScreenPoint,
@@ -35,6 +37,17 @@ import {
 } from './package-loader';
 import { buildBvh, raycastBvh, type Bvh } from './bvh';
 import { VIEWER_SHADER_WGSL } from './shaders';
+
+// LOD switch thresholds in *pixels of on-screen bounding-sphere radius*:
+// below LOD1 → drop to the medium level, below LOD2 → the coarsest.
+const LOD1_PIXEL_RADIUS = 24;
+const LOD2_PIXEL_RADIUS = 8;
+// Per-render scratch for LOD bucketing (single-threaded render path). Sized to
+// a generous max level count; only the first `levelCount` slots are used.
+const MAX_LOD_LEVELS = 8;
+const LOD_SCRATCH_COUNTS = new Int32Array(MAX_LOD_LEVELS);
+const LOD_SCRATCH_OFFSETS = new Int32Array(MAX_LOD_LEVELS);
+const LOD_SCRATCH_CURSOR = new Int32Array(MAX_LOD_LEVELS);
 
 export type WebGpuViewerOptions = {
   /** Default true. When false, the viewer renders but doesn't run the camera input loop. */
@@ -173,6 +186,9 @@ export class WebGpuViewer {
   /** BVH over object AABBs for O(log n) picking; rebuilt when objects change. */
   private bvh: Bvh | null = null;
   private bvhObjects: GpuSceneResources['objects'] | null = null;
+  /** Reused scratch for repacking the visible-instance matrices per render. */
+  private instanceScratch = new Float32Array(0);
+  private levelScratch = new Int32Array(0);
 
   // --- camera + frame state -----------------------------------------------
   private canvas: HTMLCanvasElement | null = null;
@@ -655,13 +671,16 @@ export class WebGpuViewer {
     pass.setPipeline(this.pipeline);
     pass.setBindGroup(0, this.cameraBindGroup!);
 
+    // World-units → pixels factor for screen-space LOD selection.
+    const viewportH = this.canvas!.clientHeight || 1;
+    const fovY = (this.camera.fovYDeg * Math.PI) / 180;
+    const projScale = viewportH / (2 * Math.tan(fovY / 2));
+
     let visibleCount = 0;
     let drawCalls = 0;
 
-    // Draw per chunk — the optimizer merges meshes sharing a material into
-    // one chunk, so a chunk already contains every mesh's baked geometry.
-    // Iterating objects here would redraw a merged chunk once per source
-    // mesh; iterating chunks issues exactly one draw call per chunk.
+    // Draw per chunk. Instanced chunks run a per-instance cull + LOD pass;
+    // everything else is one draw at a chunk-level LOD.
     for (const chunk of this.scene.chunks.values()) {
       if (
         this.opts.enableFrustumCulling &&
@@ -676,10 +695,23 @@ export class WebGpuViewer {
       pass.setBindGroup(1, mat.bindGroup);
       pass.setVertexBuffer(0, chunk.vbo);
       pass.setVertexBuffer(1, chunk.uvBuffer);
+
+      if (chunk.instanceCount > 1 && chunk.instanceMatrices) {
+        const calls = this.drawInstancedLod(pass, chunk, eye, projScale);
+        if (calls > 0) {
+          visibleCount += 1;
+          drawCalls += calls;
+        }
+        continue;
+      }
+
+      // Single instance (identity or a baked merged chunk): one draw, with a
+      // chunk-level LOD picked from its on-screen size.
       pass.setVertexBuffer(2, chunk.instanceBuffer);
-      if (chunk.ibo && chunk.indexFormat) {
-        pass.setIndexBuffer(chunk.ibo, chunk.indexFormat);
-        pass.drawIndexed(chunk.drawCount, chunk.instanceCount);
+      const lod = this.pickChunkLod(chunk, eye, projScale);
+      if (lod) {
+        pass.setIndexBuffer(lod.ibo, lod.indexFormat);
+        pass.drawIndexed(lod.indexCount, chunk.instanceCount);
       } else {
         pass.draw(chunk.drawCount, chunk.instanceCount);
       }
@@ -691,6 +723,111 @@ export class WebGpuViewer {
     this.device.queue.submit([encoder.finish()]);
 
     this.recordFrameStats(visibleCount, drawCalls);
+  }
+
+  /**
+   * Per-instance frustum cull + LOD for one instanced chunk. Classifies every
+   * instance by its on-screen size (culled instances dropped), repacks the
+   * visible matrices grouped by LOD level into a scratch buffer, uploads once,
+   * and issues one drawIndexed per non-empty level (firstInstance offsets).
+   * Returns the number of draw calls issued.
+   */
+  private drawInstancedLod(
+    pass: GPURenderPassEncoder,
+    chunk: GpuChunk,
+    eye: Vec3,
+    projScale: number,
+  ): number {
+    const n = chunk.instanceCount;
+    const m = chunk.instanceMatrices!;
+    const centers = chunk.instanceCenters!;
+    const radii = chunk.instanceRadii!;
+    const levelCount = 1 + chunk.lodExtraIbos.length;
+    const cull = this.opts.enableFrustumCulling;
+
+    if (this.levelScratch.length < n) this.levelScratch = new Int32Array(n);
+    const level = this.levelScratch;
+    const counts = LOD_SCRATCH_COUNTS;
+    for (let l = 0; l < levelCount; l++) counts[l] = 0;
+
+    // Pass 1 — classify each instance into a LOD level (or -1 = culled).
+    let visible = 0;
+    for (let i = 0; i < n; i++) {
+      const cx = centers[i * 3]!, cy = centers[i * 3 + 1]!, cz = centers[i * 3 + 2]!;
+      const r = radii[i]!;
+      if (cull && !sphereIntersectsFrustum(cx, cy, cz, r, this.frustum)) {
+        level[i] = -1;
+        continue;
+      }
+      const dx = cx - eye[0], dy = cy - eye[1], dz = cz - eye[2];
+      const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-6;
+      const pixelRadius = (r * projScale) / dist;
+      let lv = pixelRadius < LOD2_PIXEL_RADIUS ? 2 : pixelRadius < LOD1_PIXEL_RADIUS ? 1 : 0;
+      if (lv > levelCount - 1) lv = levelCount - 1;
+      level[i] = lv;
+      counts[lv] = counts[lv]! + 1;
+      visible++;
+    }
+    if (visible === 0) return 0;
+
+    // Contiguous offset per level in the repacked buffer.
+    const offsets = LOD_SCRATCH_OFFSETS;
+    const cursor = LOD_SCRATCH_CURSOR;
+    let acc = 0;
+    for (let l = 0; l < levelCount; l++) {
+      offsets[l] = acc;
+      cursor[l] = acc;
+      acc += counts[l]!;
+    }
+
+    // Pass 2 — repack visible matrices grouped by level.
+    if (this.instanceScratch.length < visible * 16) this.instanceScratch = new Float32Array(visible * 16);
+    const scratch = this.instanceScratch;
+    for (let i = 0; i < n; i++) {
+      const lv = level[i]!;
+      if (lv < 0) continue;
+      const dst = cursor[lv]! * 16;
+      const o = i * 16;
+      for (let k = 0; k < 16; k++) scratch[dst + k] = m[o + k]!;
+      cursor[lv] = cursor[lv]! + 1;
+    }
+
+    this.device!.queue.writeBuffer(chunk.instanceBuffer, 0, scratch, 0, visible * 16);
+    pass.setVertexBuffer(2, chunk.instanceBuffer);
+
+    let calls = 0;
+    for (let l = 0; l < levelCount; l++) {
+      const count = counts[l]!;
+      if (count === 0) continue;
+      const lod = l === 0 ? chunk : chunk.lodExtraIbos[l - 1]!;
+      pass.setIndexBuffer(lod.ibo!, lod.indexFormat!);
+      pass.drawIndexed(lod.indexCount, count, 0, 0, offsets[l]!);
+      calls++;
+    }
+    return calls;
+  }
+
+  /**
+   * Pick a single LOD level for a non-instanced chunk by its on-screen size,
+   * returning that level's index buffer (or null when the chunk is non-indexed).
+   */
+  private pickChunkLod(
+    chunk: GpuChunk,
+    eye: Vec3,
+    projScale: number,
+  ): { ibo: GPUBuffer; indexFormat: GPUIndexFormat; indexCount: number } | null {
+    if (!chunk.ibo || !chunk.indexFormat) return null;
+    const base = { ibo: chunk.ibo, indexFormat: chunk.indexFormat, indexCount: chunk.indexCount };
+    if (chunk.lodExtraIbos.length === 0) return base;
+    const c = chunk.ref.bounds.center;
+    const r = chunk.ref.bounds.diagonal * 0.5;
+    const dx = c.x - eye[0], dy = c.y - eye[1], dz = c.z - eye[2];
+    const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-6;
+    const pixelRadius = (r * projScale) / dist;
+    const last = chunk.lodExtraIbos.length; // level index of coarsest
+    let lv = pixelRadius < LOD2_PIXEL_RADIUS ? 2 : pixelRadius < LOD1_PIXEL_RADIUS ? 1 : 0;
+    if (lv > last) lv = last;
+    return lv === 0 ? base : chunk.lodExtraIbos[lv - 1]!;
   }
 
   // -------------------------------------------------------------------------

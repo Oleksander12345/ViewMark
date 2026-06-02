@@ -47,6 +47,19 @@ export type GpuChunk = {
    */
   instanceBuffer: GPUBuffer;
   instanceCount: number;
+  /**
+   * Extra coarser LOD index buffers (LOD1, LOD2, …); LOD0 is `ibo`/`indexCount`.
+   * Empty when the chunk carries no LODs.
+   */
+  lodExtraIbos: Array<{ ibo: GPUBuffer; indexFormat: GPUIndexFormat; indexCount: number }>;
+  /**
+   * Per-instance world bounding spheres + matrices for per-instance frustum
+   * culling and LOD selection. Null when instanceCount <= 1 (nothing to pick).
+   * `instanceMatrices` is the CPU copy used to repack the visible subset.
+   */
+  instanceMatrices: Float32Array | null;
+  instanceCenters: Float32Array | null; // N × 3 world centres
+  instanceRadii: Float32Array | null; // N world radii
   materialId: string | null;
 };
 
@@ -149,21 +162,13 @@ export function createSceneResources(
 
     let ibo: GPUBuffer | null = null;
     let indexFormat: GPUIndexFormat | null = null;
+    const lodExtraIbos: GpuChunk['lodExtraIbos'] = [];
     if (decoded.indices) {
-      const is16 = decoded.indices instanceof Uint16Array;
-      indexFormat = is16 ? 'uint16' : 'uint32';
-      ibo = device.createBuffer({
-        size: alignTo(decoded.indices.byteLength, 4),
-        usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST,
-        mappedAtCreation: true,
-      });
-      const mapped = ibo.getMappedRange();
-      if (is16) {
-        new Uint16Array(mapped).set(decoded.indices as Uint16Array);
-      } else {
-        new Uint32Array(mapped).set(decoded.indices as Uint32Array);
-      }
-      ibo.unmap();
+      const base = makeIndexBuffer(device, decoded.indices);
+      ibo = base.ibo;
+      indexFormat = base.indexFormat;
+      // Coarser LOD levels index the same positions; one GPU index buffer each.
+      for (const lvl of decoded.lodIndices) lodExtraIbos.push(makeIndexBuffer(device, lvl));
     }
 
     // Instance matrices: the chunk's own when instanced, else one identity so
@@ -180,6 +185,31 @@ export function createSceneResources(
     new Float32Array(instanceBuffer.getMappedRange()).set(instanceData);
     instanceBuffer.unmap();
 
+    // Per-instance world bounding spheres (for cull + LOD). Only meaningful
+    // when there is a real cloud of instances to pick between.
+    let instanceMatrices: Float32Array | null = null;
+    let instanceCenters: Float32Array | null = null;
+    let instanceRadii: Float32Array | null = null;
+    if (decoded.instances && decoded.instanceCount > 1) {
+      const n = decoded.instanceCount;
+      const m = decoded.instances;
+      const [lcx, lcy, lcz, lr] = localSphere(decoded.positions);
+      // Copy the matrices off the (large) chunk buffer so it can be GC'd.
+      instanceMatrices = new Float32Array(m);
+      instanceCenters = new Float32Array(n * 3);
+      instanceRadii = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        const o = i * 16;
+        instanceCenters[i * 3] = m[o]! * lcx + m[o + 4]! * lcy + m[o + 8]! * lcz + m[o + 12]!;
+        instanceCenters[i * 3 + 1] = m[o + 1]! * lcx + m[o + 5]! * lcy + m[o + 9]! * lcz + m[o + 13]!;
+        instanceCenters[i * 3 + 2] = m[o + 2]! * lcx + m[o + 6]! * lcy + m[o + 10]! * lcz + m[o + 14]!;
+        const s0 = Math.hypot(m[o]!, m[o + 1]!, m[o + 2]!);
+        const s1 = Math.hypot(m[o + 4]!, m[o + 5]!, m[o + 6]!);
+        const s2 = Math.hypot(m[o + 8]!, m[o + 9]!, m[o + 10]!);
+        instanceRadii[i] = lr * Math.max(s0, s1, s2);
+      }
+    }
+
     chunks.set(src.ref.id, {
       ref: src.ref,
       vbo,
@@ -191,6 +221,10 @@ export function createSceneResources(
       drawCount: decoded.indexCount > 0 ? decoded.indexCount : decoded.vertexCount,
       instanceBuffer,
       instanceCount,
+      lodExtraIbos,
+      instanceMatrices,
+      instanceCenters,
+      instanceRadii,
       materialId: src.ref.materialId ?? null,
     });
   }
@@ -319,6 +353,7 @@ export function disposeSceneResources(scene: GpuSceneResources | null): void {
     c.vbo.destroy();
     c.uvBuffer.destroy();
     c.ibo?.destroy();
+    for (const lod of c.lodExtraIbos) lod.ibo.destroy();
     c.instanceBuffer.destroy();
   }
   for (const m of scene.materials.values()) {
@@ -365,4 +400,39 @@ function writeMaterialUniform(
 function alignTo(value: number, alignment: number): number {
   const r = value % alignment;
   return r === 0 ? value : value + (alignment - r);
+}
+
+function makeIndexBuffer(
+  device: GPUDevice,
+  indices: Uint16Array | Uint32Array,
+): { ibo: GPUBuffer; indexFormat: GPUIndexFormat; indexCount: number } {
+  const is16 = indices instanceof Uint16Array;
+  const ibo = device.createBuffer({
+    size: alignTo(indices.byteLength, 4),
+    usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST,
+    mappedAtCreation: true,
+  });
+  const mapped = ibo.getMappedRange();
+  if (is16) new Uint16Array(mapped).set(indices as Uint16Array);
+  else new Uint32Array(mapped).set(indices as Uint32Array);
+  ibo.unmap();
+  return { ibo, indexFormat: is16 ? 'uint16' : 'uint32', indexCount: indices.length };
+}
+
+/** Local-space bounding sphere [cx, cy, cz, radius] from a positions array. */
+function localSphere(positions: Float32Array): [number, number, number, number] {
+  let mnx = Infinity, mny = Infinity, mnz = Infinity;
+  let mxx = -Infinity, mxy = -Infinity, mxz = -Infinity;
+  for (let i = 0; i < positions.length; i += 3) {
+    const x = positions[i]!, y = positions[i + 1]!, z = positions[i + 2]!;
+    if (x < mnx) mnx = x; if (x > mxx) mxx = x;
+    if (y < mny) mny = y; if (y > mxy) mxy = y;
+    if (z < mnz) mnz = z; if (z > mxz) mxz = z;
+  }
+  return [
+    (mnx + mxx) / 2,
+    (mny + mxy) / 2,
+    (mnz + mxz) / 2,
+    0.5 * Math.hypot(mxx - mnx, mxy - mny, mxz - mnz),
+  ];
 }
