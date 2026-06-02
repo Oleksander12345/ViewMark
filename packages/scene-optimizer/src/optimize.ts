@@ -146,6 +146,9 @@ export type OptimizeOptions = {
 /** Minimum identical-geometry copies before a group is worth instancing. */
 export const INSTANCE_GROUP_MIN = 8;
 
+/** Shared empty array for the non-instancing path (localPositions unused there). */
+const EMPTY_F32 = new Float32Array(0);
+
 /** Resolved LOD generation config. */
 type LodConfig = { ratios: number[]; error: number; minIndexCount: number };
 
@@ -374,6 +377,7 @@ export async function optimizeDocument(
   // We collect transformed geometry first (one record per primitive) and
   // merge afterwards so the merge can group by material and bucket by a
   // vertex cap. Normals are never read — see the module docstring.
+  const instance = options.instance === true;
   const collected: CollectedPrim[] = [];
 
   for (const scene of root.listScenes()) {
@@ -412,10 +416,20 @@ export async function optimizeDocument(
       });
       return null;
     }
-    // Keep the LOCAL (pre-transform) positions for instancing dedup, and
-    // transform a separate copy to world space for bounds + the merge path.
-    const localPositions = toFloat32(posAttr.getArray() as Float32Array);
-    const positions = transformPositions(new Float32Array(localPositions), world);
+    // World positions feed bounds + the merge path. The instancing path also
+    // needs the LOCAL (pre-transform) positions for dedup, so keep a separate
+    // copy ONLY then — otherwise transform in place to avoid a second full copy
+    // of every vertex (meaningful heap headroom on large scenes).
+    const src = toFloat32(posAttr.getArray() as Float32Array);
+    let localPositions: Float32Array;
+    let positions: Float32Array;
+    if (instance) {
+      localPositions = src;
+      positions = transformPositions(new Float32Array(src), world);
+    } else {
+      localPositions = EMPTY_F32;
+      positions = transformPositions(src, world);
+    }
     const vertexCount = positions.length / 3;
     if (vertexCount === 0) {
       warnings.push({ code: 'geometry.skipped', message: 'Empty primitive skipped.' });
@@ -448,7 +462,7 @@ export async function optimizeDocument(
       positions,
       localPositions,
       worldMatrix: world,
-      geometryHash: hashGeometry(localPositions, indices, finalUvs),
+      geometryHash: instance ? hashGeometry(localPositions, indices, finalUvs) : '',
       uvs: finalUvs,
       indices,
       vertexCount,
@@ -463,11 +477,7 @@ export async function optimizeDocument(
   const lodConfig = resolveLodConfig(options.lod);
   // meshopt must be ready before buildMergedChunks (which calls simplify synchronously).
   if (lodConfig) await MeshoptSimplifier.ready;
-  const { chunks, chunkRefs, objects, stats } = buildMergedChunks(
-    collected,
-    options.instance === true,
-    lodConfig,
-  );
+  const { chunks, chunkRefs, objects, stats } = buildMergedChunks(collected, instance, lodConfig);
 
   if (decimation) {
     const pct = Math.round((1 - decimation.toTriangles / decimation.fromTriangles) * 100);

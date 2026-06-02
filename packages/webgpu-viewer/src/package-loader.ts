@@ -198,9 +198,13 @@ export async function loadObjectsTable(
     // Capture the size before decode: the worker path transfers (detaches)
     // `cached`, after which `cached.byteLength` reads 0.
     const cachedBytes = cached.byteLength;
+    // Cached bytes are stored as fetched (gzip-compressed for new packages);
+    // inflate before decode. gunzip yields a fresh buffer, so the worker's
+    // transfer can't detach the cached entry.
+    const buf = isBinary ? await maybeGunzip(cached) : cached;
     const objects = isBinary
-      ? (workerFactory ? await decodeInWorker(cached, true, workerFactory) : decodeObjectsTable(cached))
-      : parseObjectsTable(JSON.parse(new TextDecoder().decode(cached)));
+      ? (workerFactory ? await decodeInWorker(buf, true, workerFactory) : decodeObjectsTable(buf))
+      : parseObjectsTable(JSON.parse(new TextDecoder().decode(buf)));
     const tParse = nowMs();
     return {
       objects,
@@ -224,13 +228,13 @@ export async function loadObjectsTable(
   let rawBytes: number;
 
   if (isBinary) {
-    const buf = await resp.arrayBuffer();
-    rawBytes = buf.byteLength;
-    // Store in IndexedDB for next time (fire-and-forget, before decode so it
-    // doesn't block the decode path). The worker decode below TRANSFERS `buf`
-    // (detaching it), and idbSet runs async — so it must cache an independent
-    // copy, or the IDB `put` throws DataCloneError on the detached buffer.
-    void idbSet(objectsUrl, workerFactory ? buf.slice(0) : buf);
+    const raw = await resp.arrayBuffer();
+    rawBytes = raw.byteLength;
+    // Cache the bytes exactly as fetched (gzip-compressed for new packages) —
+    // small footprint, and a fresh buffer for the cache so the worker transfer
+    // below can't detach it. gunzip the working copy before decode.
+    void idbSet(objectsUrl, raw.slice(0));
+    const buf = await maybeGunzip(raw);
     const tDecode = nowMs();
     objects = workerFactory
       ? await decodeInWorker(buf, true, workerFactory)

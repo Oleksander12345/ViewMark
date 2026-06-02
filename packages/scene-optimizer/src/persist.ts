@@ -76,6 +76,10 @@ export async function uploadScenePackage(
     });
     chunkKeys[id] = key;
     bytesWritten += buf.byteLength;
+    // Release this chunk's buffer as soon as it's uploaded so we never hold the
+    // whole chunk set in memory at once — critical headroom for large scenes.
+    // (The caller reads counts off the manifest, not this Map, after upload.)
+    input.result.chunks.delete(id);
   }
 
   for (const [id, tex] of input.result.textures) {
@@ -98,7 +102,11 @@ export async function uploadScenePackage(
   if (input.result.manifest.objectsUri) {
     objectsKey = `${base}/${OBJECTS_SIDECAR_FILENAME}`;
     const encoded    = encodeObjectsTable(input.result.objects);
-    const objectsBody = Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength);
+    // gzip the sidecar for transport (the loader inflates via maybeGunzip).
+    const objectsBody = gzipSync(
+      Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength),
+      { level: 9 },
+    );
     await storage.put({
       key: objectsKey,
       body: objectsBody,

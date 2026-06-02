@@ -1,6 +1,12 @@
 import { gzipSync } from 'node:zlib';
 
-import { decodeChunk, encodeChunk } from '@viewmark/scene';
+import {
+  decodeChunk,
+  decodeObjectsTable,
+  encodeChunk,
+  encodeObjectsTable,
+  type SceneObject,
+} from '@viewmark/scene';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -38,6 +44,26 @@ describe('maybeGunzip — chunk transport compression', () => {
     const out = await maybeGunzip(toArrayBuffer(Buffer.from(chunk)));
     // Same bytes, still decodable.
     expect(decodeChunk(out).vertexCount).toBe(3);
+  });
+
+  it('round-trips a gzipped objects.bin sidecar', async () => {
+    const bounds = {
+      min: { x: 0, y: 0, z: 0 },
+      max: { x: 1, y: 1, z: 1 },
+      center: { x: 0.5, y: 0.5, z: 0.5 },
+      size: { x: 1, y: 1, z: 1 },
+      diagonal: Math.sqrt(3),
+    };
+    const objects: SceneObject[] = [
+      { id: 'obj_0', chunkId: 'chunk_00000', name: 'A', bounds },
+      { id: 'obj_1', chunkId: 'chunk_00000', meshName: 'm', bounds },
+    ];
+    const encoded = encodeObjectsTable(objects);
+    const gz = gzipSync(Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength), { level: 9 });
+    const out = decodeObjectsTable(await maybeGunzip(toArrayBuffer(gz)));
+    expect(out).toHaveLength(2);
+    expect(out[0]!.id).toBe('obj_0');
+    expect(out[1]!.meshName).toBe('m');
   });
 });
 
