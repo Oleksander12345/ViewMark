@@ -83,7 +83,15 @@ export function WebGpuCanvas({ payload }: Props) {
 
     // `?dev=1` enables the one-shot scene-load timing/size dump in the console
     // (and the extra manifest-size instrumentation behind it).
-    const viewer = new WebGpuViewer({ logTimings: devEnabled });
+    //
+    // workerFactory: offloads the 37 ms objects-binary decode off the main
+    // thread so picking activation never causes a visible frame drop.
+    const viewer = new WebGpuViewer({
+      logTimings: devEnabled,
+      workerFactory: typeof Worker !== 'undefined'
+        ? () => new Worker(new URL('@viewmark/webgpu-viewer/src/objects-decode-worker', import.meta.url))
+        : undefined,
+    });
     viewerRef.current = viewer;
 
     (async () => {

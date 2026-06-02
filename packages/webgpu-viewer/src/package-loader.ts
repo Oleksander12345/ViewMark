@@ -179,10 +179,14 @@ export type LoadedObjectsTable = {
  * Caching: a successful fetch is stored in IndexedDB under the URL key.
  * On subsequent loads (same model version, same browser) the network is
  * skipped entirely — the cache hit decodes in ~2 ms with no round-trip.
+ *
+ * Worker: when `workerFactory` is provided, the binary decode (37 ms) runs
+ * off the main thread, keeping UI interactions jank-free even on first pick.
  */
 export async function loadObjectsTable(
   objectsUrl: string,
   signal?: AbortSignal,
+  workerFactory?: () => Worker,
 ): Promise<LoadedObjectsTable> {
   const isBinary = objectsUrl.endsWith('.bin');
   const t0 = nowMs();
@@ -192,7 +196,7 @@ export async function loadObjectsTable(
   if (cached) {
     const tCache = nowMs();
     const objects = isBinary
-      ? decodeObjectsTable(cached)
+      ? (workerFactory ? await decodeInWorker(cached, true, workerFactory) : decodeObjectsTable(cached))
       : parseObjectsTable(JSON.parse(new TextDecoder().decode(cached)));
     const tParse = nowMs();
     return {
@@ -219,11 +223,14 @@ export async function loadObjectsTable(
   if (isBinary) {
     const buf = await resp.arrayBuffer();
     rawBytes = buf.byteLength;
-    const tDecode = nowMs();
-    objects = decodeObjectsTable(buf);
-    const tParse = nowMs();
-    // Store in IndexedDB for next time (fire-and-forget).
+    // Store in IndexedDB for next time (fire-and-forget, before decode so it
+    // doesn't block the decode path).
     void idbSet(objectsUrl, buf);
+    const tDecode = nowMs();
+    objects = workerFactory
+      ? await decodeInWorker(buf, true, workerFactory)
+      : decodeObjectsTable(buf);
+    const tParse = nowMs();
     return {
       objects,
       fetchMs: tDecode - t0,
@@ -248,6 +255,43 @@ export async function loadObjectsTable(
       fromCache: false,
     };
   }
+}
+
+// ---------------------------------------------------------------------------
+// Worker-based decode (moves the 37 ms binary parse off the main thread)
+// ---------------------------------------------------------------------------
+
+let _workerCallId = 0;
+
+function decodeInWorker(
+  buffer: ArrayBuffer,
+  isBinary: boolean,
+  factory: () => Worker,
+): Promise<SceneObjectsTable> {
+  return new Promise((resolve, reject) => {
+    let worker: Worker;
+    try {
+      worker = factory();
+    } catch {
+      // Worker instantiation failed (SSR, unsupported env) → fall back inline.
+      resolve(isBinary ? decodeObjectsTable(buffer) : parseObjectsTable(JSON.parse(new TextDecoder().decode(buffer))));
+      return;
+    }
+    const id = ++_workerCallId;
+    const handler = (e: MessageEvent<{ id: number; objects: SceneObjectsTable; error?: string }>) => {
+      if (e.data.id !== id) return;
+      worker.removeEventListener('message', handler);
+      worker.terminate();
+      if (e.data.error) {
+        reject(new Error(e.data.error));
+      } else {
+        resolve(e.data.objects);
+      }
+    };
+    worker.addEventListener('message', handler);
+    // Transfer the buffer to the worker (zero-copy).
+    worker.postMessage({ id, buffer, isBinary }, [buffer]);
+  });
 }
 
 // ---------------------------------------------------------------------------

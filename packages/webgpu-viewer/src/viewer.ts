@@ -57,6 +57,21 @@ export type WebGpuViewerOptions = {
    * `?dev=1`. Never enable in production — it adds a stringify+parse pass.
    */
   logTimings?: boolean;
+  /**
+   * Factory that returns a fresh `Worker` for off-thread objects decode.
+   * When provided, the 37 ms binary decode runs in the worker so the main
+   * thread stays responsive when picking activates. Example usage in a
+   * Next.js app:
+   *
+   * ```ts
+   * workerFactory: () => new Worker(
+   *   new URL('@viewmark/webgpu-viewer/objects-decode-worker', import.meta.url)
+   * )
+   * ```
+   *
+   * When absent the decode runs inline on the main thread (current default).
+   */
+  workerFactory?: () => Worker;
 };
 
 /** Idle gap (ms) after the last camera input before full resolution is restored. */
@@ -128,6 +143,7 @@ export class WebGpuViewer {
     maxDevicePixelRatio: number;
     interactiveResolutionScale: number;
     logTimings: boolean;
+    workerFactory?: () => Worker;
   };
 
   // --- render-on-demand + dynamic resolution -------------------------------
@@ -179,6 +195,7 @@ export class WebGpuViewer {
       maxDevicePixelRatio: options.maxDevicePixelRatio ?? 2,
       interactiveResolutionScale: options.interactiveResolutionScale ?? 0.6,
       logTimings: options.logTimings ?? false,
+      workerFactory: options.workerFactory,
     };
   }
 
@@ -335,7 +352,7 @@ export class WebGpuViewer {
     if (!manifest.objectsUri) return;
     const url = new URL(manifest.objectsUri, manifestUrl).toString();
     try {
-      const res = await loadObjectsTable(url);
+      const res = await loadObjectsTable(url, undefined, this.opts.workerFactory);
       // Attach for picking. Objects don't affect the rendered image, so no
       // repaint is needed; picking simply starts returning hits.
       if (this.scene) this.scene.objects = res.objects;
