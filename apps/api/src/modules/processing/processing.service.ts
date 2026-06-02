@@ -104,12 +104,18 @@ export class ProcessingService {
       data: { modelVersionId, status: 'QUEUED', type },
     });
 
+    // Use the ProcessingJob's own cuid as the BullMQ job id. It's globally
+    // unique and stable, so ProcessingJob.jobId (a UNIQUE column) can never
+    // collide — even if Redis is wiped/reset and BullMQ's auto-increment id
+    // counter restarts from 1 while old numeric ids still live in Postgres.
+    // Bonus: makes the enqueue idempotent per ProcessingJob.
     let queueJobId: string;
     if (type === 'MAX_CONVERSION') {
       const queueJob = await getMaxConversionQueue(this.conn).add(
         JOB_NAMES.CONVERT_MAX,
         { modelVersionId, processingJobId: job.id } satisfies MaxConversionJobData,
         {
+          jobId: job.id,
           attempts: 2, // conversions are heavy; fewer retries
           backoff: { type: 'exponential', delay: 15_000 },
           removeOnComplete: 200,
@@ -122,6 +128,7 @@ export class ProcessingService {
         JOB_NAMES.PROCESS_MODEL,
         { modelVersionId, processingJobId: job.id } satisfies ModelProcessingJobData,
         {
+          jobId: job.id,
           attempts: 3,
           backoff: { type: 'exponential', delay: 5_000 },
           removeOnComplete: 200,
