@@ -1,4 +1,5 @@
 import {
+  decodeObjectsTable,
   parseManifest,
   parseObjectsTable,
   type SceneManifest,
@@ -166,29 +167,133 @@ export type LoadedObjectsTable = {
   fetchMs: number;
   parseMs: number;
   bytes: number;
+  /** True when the data came from the IndexedDB cache (no network round-trip). */
+  fromCache: boolean;
 };
 
 /**
- * Fetch + parse the objects sidecar (`objects.json`). Called separately from
- * {@link loadScenePackage} so the object table never blocks the first frame —
- * it's needed only for picking and comment/issue anchoring.
+ * Fetch + decode the objects sidecar (`objects.bin` or legacy `objects.json`).
+ * Called separately from {@link loadScenePackage} so object loading never
+ * blocks the first frame (objects are needed only for picking / anchoring).
+ *
+ * Caching: a successful fetch is stored in IndexedDB under the URL key.
+ * On subsequent loads (same model version, same browser) the network is
+ * skipped entirely — the cache hit decodes in ~2 ms with no round-trip.
  */
 export async function loadObjectsTable(
   objectsUrl: string,
   signal?: AbortSignal,
 ): Promise<LoadedObjectsTable> {
+  const isBinary = objectsUrl.endsWith('.bin');
   const t0 = nowMs();
+
+  // --- IndexedDB cache check ---
+  const cached = await idbGet(objectsUrl);
+  if (cached) {
+    const tCache = nowMs();
+    const objects = isBinary
+      ? decodeObjectsTable(cached)
+      : parseObjectsTable(JSON.parse(new TextDecoder().decode(cached)));
+    const tParse = nowMs();
+    return {
+      objects,
+      fetchMs: 0,
+      parseMs: tParse - tCache,
+      bytes: cached.byteLength,
+      fromCache: true,
+    };
+  }
+
+  // --- Network fetch ---
   const resp = await fetch(objectsUrl, { signal });
   if (!resp.ok) {
     throw new Error(
       `Objects sidecar fetch failed: HTTP ${resp.status} ${resp.statusText} (${objectsUrl})`,
     );
   }
-  const text = await resp.text();
   const tFetch = nowMs();
-  const objects = parseObjectsTable(JSON.parse(text));
-  const tParse = nowMs();
-  return { objects, fetchMs: tFetch - t0, parseMs: tParse - tFetch, bytes: byteLength(text) };
+
+  let objects: SceneObjectsTable;
+  let rawBytes: number;
+
+  if (isBinary) {
+    const buf = await resp.arrayBuffer();
+    rawBytes = buf.byteLength;
+    const tDecode = nowMs();
+    objects = decodeObjectsTable(buf);
+    const tParse = nowMs();
+    // Store in IndexedDB for next time (fire-and-forget).
+    void idbSet(objectsUrl, buf);
+    return {
+      objects,
+      fetchMs: tDecode - t0,
+      parseMs: tParse - tDecode,
+      bytes: rawBytes,
+      fromCache: false,
+    };
+  } else {
+    // Legacy JSON path (objects.json — backward compat).
+    const text = await resp.text();
+    rawBytes = byteLength(text);
+    const tGotText = nowMs();
+    objects = parseObjectsTable(JSON.parse(text));
+    const tParse = nowMs();
+    const encoded = new TextEncoder().encode(text);
+    void idbSet(objectsUrl, encoded.buffer);
+    return {
+      objects,
+      fetchMs: tGotText - t0,
+      parseMs: tParse - tGotText,
+      bytes: rawBytes,
+      fromCache: false,
+    };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Minimal IndexedDB wrapper (browser-only, silently no-ops in non-browser)
+// ---------------------------------------------------------------------------
+
+const IDB_DB_NAME    = 'viewmark-scene-cache';
+const IDB_STORE_NAME = 'objects-tables';
+const IDB_VERSION    = 1;
+
+let _idb: IDBDatabase | null | false = null; // null = not opened yet, false = failed
+
+async function openIdb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return null;
+  if (_idb === false) return null;
+  if (_idb) return _idb;
+  return new Promise((resolve) => {
+    const req = indexedDB.open(IDB_DB_NAME, IDB_VERSION);
+    req.onupgradeneeded = () => {
+      req.result.createObjectStore(IDB_STORE_NAME);
+    };
+    req.onsuccess = () => { _idb = req.result; resolve(_idb); };
+    req.onerror   = () => { _idb = false; resolve(null); };
+  });
+}
+
+async function idbGet(key: string): Promise<ArrayBuffer | null> {
+  const db = await openIdb();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    const tx  = db.transaction(IDB_STORE_NAME, 'readonly');
+    const req = tx.objectStore(IDB_STORE_NAME).get(key);
+    req.onsuccess = () => resolve((req.result as ArrayBuffer) ?? null);
+    req.onerror   = () => resolve(null);
+  });
+}
+
+async function idbSet(key: string, value: ArrayBuffer): Promise<void> {
+  const db = await openIdb();
+  if (!db) return;
+  return new Promise((resolve) => {
+    const tx  = db.transaction(IDB_STORE_NAME, 'readwrite');
+    const req = tx.objectStore(IDB_STORE_NAME).put(value, key);
+    req.onsuccess = () => resolve();
+    req.onerror   = () => resolve(); // non-fatal
+  });
 }
 
 async function fetchChunk(

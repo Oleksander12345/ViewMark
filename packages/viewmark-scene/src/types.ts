@@ -21,11 +21,40 @@ import { z } from 'zod';
 export const SCENE_PACKAGE_VERSION = 1 as const;
 
 /**
- * Filename of the objects sidecar, written next to `manifest.json` and
- * referenced by `SceneManifest.objectsUri`. Shared by the optimizer (writer)
- * and the viewer (reader) so the two never drift.
+ * Filename of the objects sidecar (binary format), written next to
+ * `manifest.json` and referenced by `SceneManifest.objectsUri`.
+ * Phase 4 switched from `objects.json` (5.17 MB text) to `objects.bin`
+ * (binary typed arrays, ~1.3 MB) — 75% smaller, no JSON.parse/Zod cost.
+ *
+ * Legacy packages with `objectsUri: 'objects.json'` are still supported:
+ * the loader detects the extension and falls back to the JSON path.
  */
-export const OBJECTS_SIDECAR_FILENAME = 'objects.json' as const;
+export const OBJECTS_SIDECAR_FILENAME = 'objects.bin' as const;
+
+// ---------------------------------------------------------------------------
+// Binary objects-table constants (objects.bin)
+// ---------------------------------------------------------------------------
+
+/**
+ * Binary layout for `objects.bin` — see `objects-codec.ts` for full docs.
+ *
+ * Header (OBJECTS_BIN_HEADER_BYTES = 16 bytes):
+ *   [0-3]   magic = "VMOB"
+ *   [4-5]   version = 1 (uint16)
+ *   [6-7]   reserved (uint16, 0)
+ *   [8-11]  objectCount (uint32)
+ *   [12-15] stringTableSize (uint32)
+ *
+ * Fixed records (OBJECTS_BIN_RECORD_BYTES = 76 bytes each):
+ *   [+0..+23]  four string refs: {offset u32, len u16} × 4 (id, name, chunkId, meshName)
+ *   [+24..+75] bounds: 13 × float32 (min·xyz max·xyz center·xyz size·xyz diagonal)
+ *
+ * String table: raw UTF-8 bytes, addressed by the offsets above.
+ */
+export const OBJECTS_BIN_MAGIC   = 'VMOB' as const;
+export const OBJECTS_BIN_VERSION = 1 as const;
+export const OBJECTS_BIN_HEADER_BYTES = 16 as const;
+export const OBJECTS_BIN_RECORD_BYTES = 76 as const; // 24 string-refs + 52 bounds
 
 /** AABB stored on the manifest. Match the scene-analyzer bounds shape so
  * callers can compute either from the same primitives. */

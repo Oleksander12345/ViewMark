@@ -312,7 +312,7 @@ describe('loadScenePackage', () => {
 });
 
 describe('loadObjectsTable', () => {
-  it('fetches and parses the objects sidecar', async () => {
+  it('fetches and parses the legacy JSON sidecar', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => okJson(MANIFEST.objects)));
 
     const res = await loadObjectsTable('https://cdn.example/scene/objects.json');
@@ -321,6 +321,25 @@ describe('loadObjectsTable', () => {
     expect(res.bytes).toBe(new TextEncoder().encode(JSON.stringify(MANIFEST.objects)).length);
     expect(res.fetchMs).toBeGreaterThanOrEqual(0);
     expect(res.parseMs).toBeGreaterThanOrEqual(0);
+    expect(res.fromCache).toBe(false);
+  });
+
+  it('fetches and decodes the binary sidecar', async () => {
+    const { encodeObjectsTable } = await import('@viewmark/scene');
+    const encoded = encodeObjectsTable(MANIFEST.objects);
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      arrayBuffer: async () => encoded.buffer,
+    }) as Response);
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await loadObjectsTable('https://cdn.example/scene/objects.bin');
+    expect(res.objects).toHaveLength(3);
+    expect(res.objects[0]?.id).toBe(MANIFEST.objects[0]?.id);
+    expect(res.fromCache).toBe(false);
+    expect(res.bytes).toBe(encoded.byteLength);
   });
 
   it('throws with the URL on an HTTP error', async () => {

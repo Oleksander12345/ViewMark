@@ -1,4 +1,4 @@
-import { OBJECTS_SIDECAR_FILENAME, type SceneManifest } from '@viewmark/scene';
+import { OBJECTS_SIDECAR_FILENAME, encodeObjectsTable, type SceneManifest } from '@viewmark/scene';
 
 import type { OptimizeResult, OptimizerWarning } from './optimize';
 
@@ -86,13 +86,16 @@ export async function uploadScenePackage(
 
   // Objects sidecar — written BEFORE the manifest so the viewer can never
   // observe a manifest whose `objectsUri` points at a not-yet-readable file.
+  // Phase 4: binary format (objects.bin) instead of JSON — 75% smaller,
+  // no JSON.parse / Zod cost on the read side.
   if (input.result.manifest.objectsUri) {
     objectsKey = `${base}/${OBJECTS_SIDECAR_FILENAME}`;
-    const objectsBody = Buffer.from(JSON.stringify(input.result.objects), 'utf8');
+    const encoded    = encodeObjectsTable(input.result.objects);
+    const objectsBody = Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength);
     await storage.put({
       key: objectsKey,
       body: objectsBody,
-      contentType: 'application/json',
+      contentType: 'application/octet-stream',
       size: objectsBody.byteLength,
     });
     bytesWritten += objectsBody.byteLength;

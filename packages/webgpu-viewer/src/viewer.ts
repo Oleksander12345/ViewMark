@@ -341,9 +341,10 @@ export class WebGpuViewer {
       if (this.scene) this.scene.objects = res.objects;
       this.statsState.objectCount = res.objects.length;
       if (this.opts.logTimings && typeof console !== 'undefined') {
+        const src = res.fromCache ? '(IndexedDB cache)' : '(network)';
         // eslint-disable-next-line no-console
         console.log(
-          `[ViewMark perf] objects sidecar: fetch ${res.fetchMs.toFixed(1)} ms · parse ${res.parseMs.toFixed(1)} ms · ${(res.bytes / 1_048_576).toFixed(2)} MB · ${res.objects.length} objects (off the first-frame path)`,
+          `[ViewMark perf] objects sidecar ${src}: fetch ${res.fetchMs.toFixed(1)} ms · decode ${res.parseMs.toFixed(1)} ms · ${(res.bytes / 1_048_576).toFixed(2)} MB · ${res.objects.length} objects (off first-frame path)`,
         );
       }
     } catch (err) {

@@ -50,7 +50,7 @@ describe('optimizer — unit triangle', () => {
     // Objects live in the sidecar now; the manifest only points at it.
     expect(r.objects).toHaveLength(1);
     expect(r.manifest.objects).toHaveLength(0);
-    expect(r.manifest.objectsUri).toBe('objects.json');
+    expect(r.manifest.objectsUri).toBe('objects.bin');
     // Default material + the red one.
     expect(r.manifest.materials.length).toBe(2);
     expect(r.manifest.warnings).toEqual([]);
