@@ -34,14 +34,16 @@ async function main(): Promise<void> {
   const prisma = new PrismaClient();
 
   const instance = process.env.VIEWMARK_INSTANCE === '1';
+  const lod = process.env.VIEWMARK_LOD === '1';
   // eslint-disable-next-line no-console
-  console.log(`[reoptimize] start mv=${modelVersionId} key=${processedKey} instance=${instance}`);
+  console.log(`[reoptimize] start mv=${modelVersionId} key=${processedKey} instance=${instance} lod=${lod}`);
   const res = await runScenePackageBuild({
     prisma,
     storage,
     modelVersionId,
     processedKey,
     instance,
+    lod,
     onEvent: (event, payload) => {
       // eslint-disable-next-line no-console
       console.log(`[reoptimize] ${event}`, JSON.stringify(payload));

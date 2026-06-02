@@ -209,3 +209,53 @@ describe('chunk codec — instanced chunks', () => {
     ).toThrow(/multiple of 16/);
   });
 });
+
+describe('chunk codec — LOD index buffers', () => {
+  const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+
+  it('round-trips extra LOD levels alongside the base indices', () => {
+    const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0]);
+    const base = new Uint32Array([0, 1, 2, 1, 3, 2]); // 2 triangles (LOD0)
+    const lod1 = new Uint32Array([0, 1, 2]); // 1 triangle (coarser)
+
+    const bin = encodeChunk({ positions, indices: base, lodIndices: [lod1] });
+    const flags = new DataView(bin.buffer, bin.byteOffset, bin.byteLength).getUint16(10, true);
+    expect(flags & CHUNK_FLAGS.HAS_LODS).toBeTruthy();
+
+    const out = decodeChunk(bin);
+    expect(Array.from(out.indices!)).toEqual([0, 1, 2, 1, 3, 2]);
+    expect(out.lodIndices).toHaveLength(1);
+    expect(Array.from(out.lodIndices[0]!)).toEqual([0, 1, 2]);
+    expect(out.lodIndices[0]).toBeInstanceOf(Uint32Array);
+  });
+
+  it('composes LODs with instancing and quantisation', () => {
+    const positions = new Float32Array([0, 0, 0, 2, 0, 0, 0, 2, 0, 2, 2, 0]);
+    const base = new Uint32Array([0, 1, 2, 1, 3, 2]);
+    const lod1 = new Uint32Array([0, 1, 3]);
+    const lod2 = new Uint32Array([0, 1, 2]);
+    const instances = new Float32Array([...identity, ...identity, ...identity]);
+
+    const out = decodeChunk(
+      encodeChunk({ positions, indices: base, instances, quantize: true, lodIndices: [lod1, lod2] }),
+    );
+    expect(out.instanceCount).toBe(3);
+    expect(out.lodIndices).toHaveLength(2);
+    expect(Array.from(out.lodIndices[1]!)).toEqual([0, 1, 2]);
+  });
+
+  it('ordinary chunks decode with an empty lodIndices array', () => {
+    const out = decodeChunk(encodeChunk({ positions: new Float32Array([0, 0, 0]) }));
+    expect(out.lodIndices).toEqual([]);
+  });
+
+  it('rejects an LOD level whose element width differs from the base', () => {
+    expect(() =>
+      encodeChunk({
+        positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+        indices: new Uint16Array([0, 1, 2]),
+        lodIndices: [new Uint32Array([0, 1, 2])],
+      }),
+    ).toThrow(/element width/);
+  });
+});

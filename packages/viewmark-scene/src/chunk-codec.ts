@@ -48,6 +48,17 @@ export function encodeChunk(input: EncodeChunkInput): Uint8Array {
   }
   const instanceCount = instances ? instances.length / 16 : 0;
 
+  // ── LOD index buffers ──────────────────────────────────────────────────
+  const lodIndices = input.lodIndices && input.lodIndices.length > 0 ? input.lodIndices : null;
+  if (lodIndices) {
+    if (!indices) throw new Error('lodIndices require base indices (LOD0)');
+    for (const lvl of lodIndices) {
+      if (lvl instanceof Uint16Array !== use16) {
+        throw new Error('every LOD index buffer must match the base index element width');
+      }
+    }
+  }
+
   // ── Position quantisation ────────────────────────────────────────────────
   const quantize = input.quantize === true;
   let quantOrigin: Float32Array | null = null;
@@ -63,6 +74,7 @@ export function encodeChunk(input: EncodeChunkInput): Uint8Array {
   if (use16)            flags |= CHUNK_FLAGS.INDICES_16;
   if (quantize)         flags |= CHUNK_FLAGS.POSITIONS_QUANTIZED;
   if (instances)        flags |= CHUNK_FLAGS.INSTANCED;
+  if (lodIndices)       flags |= CHUNK_FLAGS.HAS_LODS;
 
   const headerBytes = quantize
     ? CHUNK_HEADER_BYTES + CHUNK_QUANT_EXT_BYTES
@@ -75,6 +87,11 @@ export function encodeChunk(input: EncodeChunkInput): Uint8Array {
   if (indexCount > 0) body += use16 ? indexCount * 2 : indexCount * 4;
   // Instance block: 4-byte count + instanceCount × 16 float32 matrices.
   if (instances) body += 4 + instanceCount * 16 * 4;
+  // LOD block: 4-byte level count + per level (4-byte count + index bytes).
+  if (lodIndices) {
+    body += 4;
+    for (const lvl of lodIndices) body += 4 + lvl.byteLength;
+  }
 
   const out  = new Uint8Array(headerBytes + body);
   const view = new DataView(out.buffer);
@@ -128,6 +145,21 @@ export function encodeChunk(input: EncodeChunkInput): Uint8Array {
     view.setUint32(cursor, instanceCount, true);
     cursor += 4;
     out.set(new Uint8Array(instances.buffer, instances.byteOffset, instances.byteLength), cursor);
+    cursor += instances.byteLength;
+  }
+
+  // LOD block trails the instance block: level count, then per level a u32
+  // index count followed by the index bytes (packed tight; the decoder's
+  // typed-array readers copy on misalignment).
+  if (lodIndices) {
+    view.setUint32(cursor, lodIndices.length, true);
+    cursor += 4;
+    for (const lvl of lodIndices) {
+      view.setUint32(cursor, lvl.length, true);
+      cursor += 4;
+      out.set(new Uint8Array(lvl.buffer, lvl.byteOffset, lvl.byteLength), cursor);
+      cursor += lvl.byteLength;
+    }
   }
 
   return out;
@@ -168,6 +200,7 @@ export function decodeChunk(buffer: ArrayBuffer | Uint8Array): DecodedChunk {
   const use16       = (flags & CHUNK_FLAGS.INDICES_16)           !== 0;
   const isQuantized = (flags & CHUNK_FLAGS.POSITIONS_QUANTIZED)  !== 0;
   const isInstanced = (flags & CHUNK_FLAGS.INSTANCED)           !== 0;
+  const hasLods     = (flags & CHUNK_FLAGS.HAS_LODS)            !== 0;
 
   // Read quantisation extension if present.
   let quantOrigin: Float32Array | null = null;
@@ -228,9 +261,37 @@ export function decodeChunk(buffer: ArrayBuffer | Uint8Array): DecodedChunk {
     instanceCount = view.getUint32(cursor, true);
     cursor += 4;
     instances = readFloat32(u8, cursor, instanceCount * 16);
+    cursor += instanceCount * 16 * 4;
   }
 
-  return { positions, normals, uvs, indices, vertexCount, indexCount, instances, instanceCount };
+  const lodIndices: Array<Uint16Array | Uint32Array> = [];
+  if (hasLods) {
+    const levels = view.getUint32(cursor, true);
+    cursor += 4;
+    for (let l = 0; l < levels; l++) {
+      const count = view.getUint32(cursor, true);
+      cursor += 4;
+      if (use16) {
+        lodIndices.push(readUint16(u8, cursor, count));
+        cursor += count * 2;
+      } else {
+        lodIndices.push(readUint32(u8, cursor, count));
+        cursor += count * 4;
+      }
+    }
+  }
+
+  return {
+    positions,
+    normals,
+    uvs,
+    indices,
+    vertexCount,
+    indexCount,
+    instances,
+    instanceCount,
+    lodIndices,
+  };
 }
 
 // ---------------------------------------------------------------------------

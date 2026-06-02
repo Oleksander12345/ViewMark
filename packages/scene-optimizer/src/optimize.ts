@@ -123,10 +123,67 @@ export type OptimizeOptions = {
    * stress scene found 12k spheres collapse to 25 local geometries.
    */
   instance?: boolean;
+  /**
+   * Generate coarser LOD index buffers per chunk (opt-in, default off). The
+   * viewer picks a level by an object's screen-space size, cutting the
+   * triangles a weak GPU rasterises for distant geometry. Each level reuses the
+   * chunk's positions — only the index buffer shrinks (meshopt simplify).
+   *
+   * `true` uses the defaults below; pass an object to tune.
+   */
+  lod?:
+    | boolean
+    | {
+        /** Target index-count ratios for the extra levels. Default [0.4, 0.12]. */
+        ratios?: number[];
+        /** Max relative geometric error per level (0–1). Default 0.2. */
+        error?: number;
+        /** Skip LOD generation below this base triangle count. Default 64. */
+        minTriangles?: number;
+      };
 };
 
 /** Minimum identical-geometry copies before a group is worth instancing. */
 export const INSTANCE_GROUP_MIN = 8;
+
+/** Resolved LOD generation config. */
+type LodConfig = { ratios: number[]; error: number; minIndexCount: number };
+
+function resolveLodConfig(opt: OptimizeOptions['lod']): LodConfig | null {
+  if (!opt) return null;
+  const o = opt === true ? {} : opt;
+  return {
+    ratios: o.ratios ?? [0.4, 0.12],
+    error: o.error ?? 0.2,
+    minIndexCount: Math.max(3, (o.minTriangles ?? 64) * 3),
+  };
+}
+
+/**
+ * Build coarser LOD index buffers for one geometry via meshopt simplify. Each
+ * level indexes the SAME positions; only the index buffer shrinks. Requires
+ * `MeshoptSimplifier.ready` to have resolved. Returns [] when the geometry is
+ * too small or cannot be simplified further.
+ */
+function buildLodIndices(
+  positions: Float32Array,
+  indices: Uint32Array,
+  cfg: LodConfig,
+): Uint32Array[] {
+  if (indices.length < cfg.minIndexCount) return [];
+  const out: Uint32Array[] = [];
+  let prevLen = indices.length;
+  for (const ratio of cfg.ratios) {
+    const target = Math.max(3, Math.floor((indices.length * ratio) / 3) * 3);
+    if (target >= prevLen) continue;
+    const [lod] = MeshoptSimplifier.simplify(indices, positions, 3, target, cfg.error);
+    if (lod.length >= 3 && lod.length < prevLen) {
+      out.push(lod);
+      prevLen = lod.length;
+    }
+  }
+  return out;
+}
 
 /** Default triangle budget above which adaptive decimation kicks in. */
 export const DEFAULT_DECIMATION_TARGET = 2_000_000;
@@ -403,7 +460,14 @@ export async function optimizeDocument(
     };
   }
 
-  const { chunks, chunkRefs, objects, stats } = buildMergedChunks(collected, options.instance === true);
+  const lodConfig = resolveLodConfig(options.lod);
+  // meshopt must be ready before buildMergedChunks (which calls simplify synchronously).
+  if (lodConfig) await MeshoptSimplifier.ready;
+  const { chunks, chunkRefs, objects, stats } = buildMergedChunks(
+    collected,
+    options.instance === true,
+    lodConfig,
+  );
 
   if (decimation) {
     const pct = Math.round((1 - decimation.toTriangles / decimation.fromTriangles) * 100);
@@ -538,7 +602,11 @@ type MergedChunks = {
   stats: { meshCount: number; vertexCount: number; triangleCount: number };
 };
 
-function buildMergedChunks(prims: CollectedPrim[], instance: boolean): MergedChunks {
+function buildMergedChunks(
+  prims: CollectedPrim[],
+  instance: boolean,
+  lod: LodConfig | null,
+): MergedChunks {
   const chunks = new Map<string, Uint8Array>();
   const chunkRefs: ChunkRef[] = [];
   const objects: SceneObject[] = [];
@@ -591,6 +659,7 @@ function buildMergedChunks(prims: CollectedPrim[], instance: boolean): MergedChu
           indices: rep.indices,
           quantize: true,
           instances,
+          lodIndices: lod ? buildLodIndices(rep.localPositions, rep.indices, lod) : undefined,
         }),
       );
       chunkRefs.push({
@@ -638,6 +707,7 @@ function buildMergedChunks(prims: CollectedPrim[], instance: boolean): MergedChu
         // Quantise positions to int16 by default: ~50% fewer bytes per chunk.
         // Decode happens on the CPU in the loader (transparent to GPU path).
         quantize: true,
+        lodIndices: lod ? buildLodIndices(merged.positions, merged.indices, lod) : undefined,
       }),
     );
     chunkRefs.push({

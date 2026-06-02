@@ -235,12 +235,21 @@ export type SceneManifest = z.infer<typeof SceneManifestSchema>;
 //                 An instanced chunk stores its geometry ONCE in LOCAL space;
 //                 the viewer expands it with drawIndexed(n, instanceCount).
 //
+//   LOD block (opt — present when HAS_LODS flag set; trails the instance block):
+//           4     extraLevelCount (uint32) — number of coarser levels after LOD0
+//           per level:
+//             4   indexCount (uint32)
+//             ?   index data — indexCount × (2 or 4) bytes, SAME width as the
+//                 base (LOD0) indices. Each level indexes the same positions;
+//                 the base indices are LOD0, these are progressively coarser.
+//
 // Flags:
 //   bit 0 — has normals
 //   bit 1 — has UVs
 //   bit 2 — indices are uint16 (otherwise uint32)
 //   bit 3 — positions are quantised int16 (dequant with quantOrigin/quantScale header)
 //   bit 4 — chunk is instanced; positions are LOCAL, instance block trails the body
+//   bit 5 — chunk carries extra LOD index buffers (LOD block trails the instance block)
 
 export const CHUNK_MAGIC = 'VMCHUNK1' as const;
 export const CHUNK_VERSION = 1 as const;
@@ -260,6 +269,12 @@ export const CHUNK_FLAGS = {
    * trails the body. Drawn as drawIndexed(indexCount, instanceCount).
    */
   INSTANCED: 1 << 4,
+  /**
+   * Chunk carries extra, coarser LOD index buffers after the base (LOD0)
+   * indices. Each level indexes the same positions; the viewer picks one by
+   * screen-space size. Block trails the instance block.
+   */
+  HAS_LODS: 1 << 5,
 } as const;
 
 /**
@@ -281,6 +296,11 @@ export type DecodedChunk = {
    */
   instances: Float32Array | null;
   instanceCount: number;
+  /**
+   * Extra coarser LOD index buffers (LOD1, LOD2, …) over the same positions;
+   * empty when the chunk carries no LODs. `indices` above is LOD0 (finest).
+   */
+  lodIndices: Array<Uint16Array | Uint32Array>;
 };
 
 export type EncodeChunkInput = {
@@ -305,4 +325,10 @@ export type EncodeChunkInput = {
    * geometry of a single instance. Omit/empty for ordinary chunks.
    */
   instances?: Float32Array | null;
+  /**
+   * Extra coarser LOD index buffers (LOD1, LOD2, …), each indexing the same
+   * positions as the base `indices` (LOD0) and the SAME element width. When
+   * present + non-empty the chunk is written with the HAS_LODS flag.
+   */
+  lodIndices?: Array<Uint16Array | Uint32Array> | null;
 };

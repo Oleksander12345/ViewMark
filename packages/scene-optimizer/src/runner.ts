@@ -34,6 +34,8 @@ export type RunScenePackageInput = {
    * instancing graduates. Used by the reoptimize script to rebuild a test scene.
    */
   instance?: boolean;
+  /** Opt into per-chunk LOD index buffers (coarser levels for distant geometry). */
+  lod?: boolean;
   onEvent?: (event: 'success' | 'failure', payload: Record<string, unknown>) => void;
 };
 
@@ -53,7 +55,10 @@ export async function runScenePackageBuild(
   try {
     const glb = await readObjectBuffer(input.storage, input.processedKey);
 
-    const optimized = await optimizeGlb(glb, { instance: input.instance === true });
+    const optimized = await optimizeGlb(glb, {
+      instance: input.instance === true,
+      lod: input.lod === true,
+    });
     const basePath = input.scenePackageBaseKey ?? defaultScenePackageBase(input.processedKey);
     const upload = await uploadScenePackage(input.storage, {
       basePath,
