@@ -23,7 +23,6 @@ import {
   mat4Invert,
   makePickingRay,
   projectWorldToScreen,
-  rayIntersectAabb,
   type FrustumPlanes,
   type Vec3,
   type ScreenPoint,
@@ -34,6 +33,7 @@ import {
   type LoadOptions,
   type LoadedScene,
 } from './package-loader';
+import { buildBvh, raycastBvh, type Bvh } from './bvh';
 import { VIEWER_SHADER_WGSL } from './shaders';
 
 export type WebGpuViewerOptions = {
@@ -170,6 +170,9 @@ export class WebGpuViewer {
   private scene: GpuSceneResources | null = null;
   /** Stored so re-runs of the texture load can resolve relative URIs. */
   private lastManifestUrl: string | null = null;
+  /** BVH over object AABBs for O(log n) picking; rebuilt when objects change. */
+  private bvh: Bvh | null = null;
+  private bvhObjects: GpuSceneResources['objects'] | null = null;
 
   // --- camera + frame state -----------------------------------------------
   private canvas: HTMLCanvasElement | null = null;
@@ -356,6 +359,9 @@ export class WebGpuViewer {
       // Attach for picking. Objects don't affect the rendered image, so no
       // repaint is needed; picking simply starts returning hits.
       if (this.scene) this.scene.objects = res.objects;
+      // Build the picking BVH now (off the first-frame path) so the first
+      // click is instant rather than paying the build then.
+      this.ensureBvh(res.objects);
       this.statsState.objectCount = res.objects.length;
       if (this.opts.logTimings && typeof console !== 'undefined') {
         const src = res.fromCache ? '(IndexedDB cache)' : '(network)';
@@ -503,12 +509,15 @@ export class WebGpuViewer {
   }
 
   /**
-   * Bounding-box picking. Walks every object's AABB; returns the closest
-   * hit. v1 is precise enough for "click → create comment / select issue"
-   * UX; exact triangle picking will land in v2.
+   * Bounding-box picking via a BVH over object AABBs — O(log n) instead of
+   * walking all 12k objects per click. v1 is precise enough for "click →
+   * create comment / select issue" UX; exact triangle picking will land in v2.
    */
   pick(screenX: number, screenY: number): WebGpuPickHit | null {
     if (!this.canvas || !this.scene) return null;
+    const objects = this.scene.objects;
+    if (objects.length === 0) return null;
+
     const { vp, eye } = computeViewProjection(
       this.camera,
       this.canvas.clientWidth || 1,
@@ -525,20 +534,27 @@ export class WebGpuViewer {
       this.canvas.clientHeight || 1,
     );
 
-    let best: WebGpuPickHit | null = null;
-    for (const obj of this.scene.objects) {
-      const t = rayIntersectAabb(ray, obj.bounds);
-      if (t == null) continue;
-      if (!best || t < best.distance) {
-        best = {
-          objectId: obj.id,
-          chunkId: obj.chunkId,
-          ...(obj.meshName ? { meshName: obj.meshName } : {}),
-          distance: t,
-        };
-      }
-    }
-    return best;
+    this.ensureBvh(objects);
+    const hit = this.bvh ? raycastBvh(this.bvh, objects, ray) : null;
+    if (!hit) return null;
+    const obj = objects[hit.index]!;
+    return {
+      objectId: obj.id,
+      chunkId: obj.chunkId,
+      ...(obj.meshName ? { meshName: obj.meshName } : {}),
+      distance: hit.t,
+    };
+  }
+
+  /**
+   * Build the picking BVH if missing or stale. Stale = the objects array
+   * reference changed (e.g. the lazy sidecar replaced the empty inline table).
+   * Build is ~a few ms for 12k objects, paid once off the first-frame path.
+   */
+  private ensureBvh(objects: GpuSceneResources['objects']): void {
+    if (this.bvh && this.bvhObjects === objects) return;
+    this.bvh = buildBvh(objects);
+    this.bvhObjects = objects;
   }
 
   // -------------------------------------------------------------------------
