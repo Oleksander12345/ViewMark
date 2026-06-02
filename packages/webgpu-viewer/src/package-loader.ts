@@ -365,8 +365,25 @@ async function fetchChunk(
       `Chunk fetch failed for ${id} (${url}): HTTP ${resp.status} ${resp.statusText}`,
     );
   }
-  const binary = await resp.arrayBuffer();
-  return { id, binary };
+  const raw = await resp.arrayBuffer();
+  return { id, binary: await maybeGunzip(raw) };
+}
+
+/**
+ * Inflate a chunk payload if it is gzip-compressed (magic `0x1f 0x8b`),
+ * otherwise return it untouched. The optimizer gzips chunks for transport;
+ * legacy uncompressed chunks start with the `VMCHUNK1` magic and pass through.
+ * Exported for deterministic round-trip testing.
+ */
+export async function maybeGunzip(buf: ArrayBuffer): Promise<ArrayBuffer> {
+  if (buf.byteLength < 2) return buf;
+  const head = new Uint8Array(buf, 0, 2);
+  if (head[0] !== 0x1f || head[1] !== 0x8b) return buf;
+  if (typeof DecompressionStream === 'undefined') {
+    throw new Error('Chunk is gzip-compressed but DecompressionStream is unavailable in this environment');
+  }
+  const stream = new Response(buf).body!.pipeThrough(new DecompressionStream('gzip'));
+  return new Response(stream).arrayBuffer();
 }
 
 /**

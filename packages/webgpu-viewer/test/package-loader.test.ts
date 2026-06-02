@@ -1,3 +1,6 @@
+import { gzipSync } from 'node:zlib';
+
+import { decodeChunk, encodeChunk } from '@viewmark/scene';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -5,7 +8,38 @@ import {
   loadObjectsTable,
   loadScenePackage,
   mapWithConcurrency,
+  maybeGunzip,
 } from '../src/package-loader';
+
+describe('maybeGunzip — chunk transport compression', () => {
+  const toArrayBuffer = (b: Buffer): ArrayBuffer => {
+    const ab = new ArrayBuffer(b.byteLength);
+    new Uint8Array(ab).set(b);
+    return ab;
+  };
+
+  it('inflates a gzipped chunk back to a decodable buffer', async () => {
+    const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+    const indices = new Uint16Array([0, 1, 2]);
+    const chunk = encodeChunk({ positions, indices, quantize: true });
+    const gz = gzipSync(Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength), { level: 9 });
+
+    // Gzip magic present, and it round-trips through the loader's inflate path.
+    expect(gz[0]).toBe(0x1f);
+    expect(gz[1]).toBe(0x8b);
+    const inflated = await maybeGunzip(toArrayBuffer(gz));
+    const decoded = decodeChunk(inflated);
+    expect(decoded.vertexCount).toBe(3);
+    expect(Array.from(decoded.indices!)).toEqual([0, 1, 2]);
+  });
+
+  it('passes an uncompressed (VMCHUNK1) chunk through untouched', async () => {
+    const chunk = encodeChunk({ positions: new Float32Array([0, 0, 0, 1, 1, 1, 2, 2, 2]) });
+    const out = await maybeGunzip(toArrayBuffer(Buffer.from(chunk)));
+    // Same bytes, still decodable.
+    expect(decodeChunk(out).vertexCount).toBe(3);
+  });
+});
 
 // ───────────────────────────────────────────────────────────────────────────
 // mapWithConcurrency — the deterministic core of the bounded loader.

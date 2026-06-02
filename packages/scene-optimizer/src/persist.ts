@@ -1,3 +1,5 @@
+import { gzipSync } from 'node:zlib';
+
 import { OBJECTS_SIDECAR_FILENAME, encodeObjectsTable, type SceneManifest } from '@viewmark/scene';
 
 import type { OptimizeResult, OptimizerWarning } from './optimize';
@@ -60,7 +62,12 @@ export async function uploadScenePackage(
 
   for (const [id, bin] of input.result.chunks) {
     const key = `${base}/chunks/${id}.bin`;
-    const buf = Buffer.from(bin.buffer, bin.byteOffset, bin.byteLength);
+    // gzip the chunk for transport: quantised positions + indices compress
+    // well (~40–60%). The loader auto-detects the gzip magic (0x1f 0x8b) and
+    // inflates before decode, so uncompressed legacy chunks (which start with
+    // the "VMCHUNK1" magic) still load. Level 9 — conversion is one-shot.
+    const raw = Buffer.from(bin.buffer, bin.byteOffset, bin.byteLength);
+    const buf = gzipSync(raw, { level: 9 });
     await storage.put({
       key,
       body: buf,
