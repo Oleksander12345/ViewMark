@@ -117,9 +117,15 @@ export type WebGpuViewerStats = {
   objectsBytes: number | null;
   renderCriticalBytes: number | null;
   objectsParseMs: number | null;
-  /** Frame time over the recent EWMA window. */
+  /** Frame time over the recent EWMA window (CPU/wall-clock). */
   frameTimeMs: number;
   fps: number;
+  /**
+   * GPU render-pass time from WebGPU timestamp queries, in ms. `null` when the
+   * 'timestamp-query' feature is unavailable or no frame has been measured yet.
+   * Measured on rendered frames only (render-on-demand → updates during orbit).
+   */
+  gpuFrameTimeMs: number | null;
   chunkCount: number;
   visibleChunkCount: number;
   drawCallsLastFrame: number;
@@ -189,6 +195,12 @@ export class WebGpuViewer {
   /** Reused scratch for repacking the visible-instance matrices per render. */
   private instanceScratch = new Float32Array(0);
   private levelScratch = new Int32Array(0);
+  // GPU-timing (WebGPU timestamp queries) — null/false when unsupported.
+  private timestampsSupported = false;
+  private timestampQuerySet: GPUQuerySet | null = null;
+  private timestampResolve: GPUBuffer | null = null;
+  private timestampReadback: GPUBuffer | null = null;
+  private timestampReadPending = false;
 
   // --- camera + frame state -----------------------------------------------
   private canvas: HTMLCanvasElement | null = null;
@@ -243,7 +255,23 @@ export class WebGpuViewer {
     const adapter = (await gpu.requestAdapter()) as unknown as GPUAdapter | null;
     this.adapter = adapter;
     if (!this.adapter) throw new Error('Failed to acquire a WebGPU adapter.');
-    this.device = await this.adapter.requestDevice();
+    // Opt into GPU timestamp queries when the adapter supports them, for the
+    // GPU-frame-time HUD. Degrades cleanly (stat stays null) when absent.
+    this.timestampsSupported = this.adapter.features?.has?.('timestamp-query') ?? false;
+    this.device = await this.adapter.requestDevice(
+      this.timestampsSupported ? { requiredFeatures: ['timestamp-query'] } : undefined,
+    );
+    if (this.timestampsSupported) {
+      this.timestampQuerySet = this.device.createQuerySet({ type: 'timestamp', count: 2 });
+      this.timestampResolve = this.device.createBuffer({
+        size: 16, // 2 × u64
+        usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC,
+      });
+      this.timestampReadback = this.device.createBuffer({
+        size: 16,
+        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+      });
+    }
 
     this.format = gpu.getPreferredCanvasFormat();
     this.context = canvas.getContext('webgpu') as GPUCanvasContext | null;
@@ -274,6 +302,12 @@ export class WebGpuViewer {
     this.depthView = null;
     this.cameraBuffer?.destroy();
     this.cameraBuffer = null;
+    this.timestampQuerySet?.destroy();
+    this.timestampQuerySet = null;
+    this.timestampResolve?.destroy();
+    this.timestampResolve = null;
+    this.timestampReadback?.destroy();
+    this.timestampReadback = null;
     this.context = null;
     this.device?.destroy();
     this.device = null;
@@ -650,6 +684,10 @@ export class WebGpuViewer {
       extractFrustumPlanes(this.vpScratch, this.frustum);
     }
 
+    // Only time the pass when no readback is still in flight (the readback
+    // buffer is mapped) — otherwise we'd resolve/copy into a busy buffer.
+    const timeThisFrame = this.timestampsSupported && !this.timestampReadPending;
+
     const encoder = this.device.createCommandEncoder();
     const pass = encoder.beginRenderPass({
       colorAttachments: [
@@ -666,6 +704,15 @@ export class WebGpuViewer {
         depthLoadOp: 'clear',
         depthStoreOp: 'store',
       },
+      ...(timeThisFrame
+        ? {
+            timestampWrites: {
+              querySet: this.timestampQuerySet!,
+              beginningOfPassWriteIndex: 0,
+              endOfPassWriteIndex: 1,
+            },
+          }
+        : {}),
     });
 
     pass.setPipeline(this.pipeline);
@@ -720,9 +767,40 @@ export class WebGpuViewer {
     }
 
     pass.end();
+    if (timeThisFrame) {
+      encoder.resolveQuerySet(this.timestampQuerySet!, 0, 2, this.timestampResolve!, 0);
+      encoder.copyBufferToBuffer(this.timestampResolve!, 0, this.timestampReadback!, 0, 16);
+    }
     this.device.queue.submit([encoder.finish()]);
 
+    if (timeThisFrame) this.readGpuTimestamps();
+
     this.recordFrameStats(visibleCount, drawCalls);
+  }
+
+  /**
+   * Map the timestamp readback buffer (async, 1 frame stale) and compute the
+   * GPU render-pass time. Guarded by `timestampReadPending` so we never map a
+   * buffer that a copy is about to write. WebGPU timestamps are nanoseconds.
+   */
+  private readGpuTimestamps(): void {
+    const buf = this.timestampReadback;
+    if (!buf) return;
+    this.timestampReadPending = true;
+    buf
+      .mapAsync(GPUMapMode.READ)
+      .then(() => {
+        const ticks = new BigUint64Array(buf.getMappedRange().slice(0));
+        const deltaNs = Number(ticks[1]! - ticks[0]!);
+        buf.unmap();
+        if (deltaNs >= 0 && Number.isFinite(deltaNs)) {
+          this.statsState.gpuFrameTimeMs = deltaNs / 1_000_000;
+        }
+        this.timestampReadPending = false;
+      })
+      .catch(() => {
+        this.timestampReadPending = false;
+      });
   }
 
   /**
@@ -854,6 +932,7 @@ export class WebGpuViewer {
       objectsParseMs: this.statsState.objectsParseMs,
       frameTimeMs: this.statsState.frameTimeMs,
       fps: this.statsState.fps,
+      gpuFrameTimeMs: this.statsState.gpuFrameTimeMs,
       chunkCount: this.statsState.chunkCount,
       visibleChunkCount: this.statsState.visibleChunkCount,
       drawCallsLastFrame: this.statsState.drawCallsLastFrame,
@@ -1054,6 +1133,7 @@ type StatsState = {
   lastFrameTs: number;
   frameTimeMs: number;
   fps: number;
+  gpuFrameTimeMs: number | null;
   chunkCount: number;
   visibleChunkCount: number;
   drawCallsLastFrame: number;
@@ -1086,6 +1166,7 @@ function createStatsState(): StatsState {
     lastFrameTs: 0,
     frameTimeMs: 0,
     fps: 0,
+    gpuFrameTimeMs: null,
     chunkCount: 0,
     visibleChunkCount: 0,
     drawCallsLastFrame: 0,
