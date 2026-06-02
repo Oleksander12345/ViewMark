@@ -20,6 +20,18 @@ export type ProjectDto = {
   updatedAt: string;
 };
 
+/**
+ * Queue-capacity snapshot for upload backpressure. When `accepting` is false
+ * the client should pause submitting new uploads until it flips back true.
+ */
+export type ProcessingCapacityDto = {
+  accepting: boolean;
+  /** Combined pending+active jobs across the conversion + processing queues. */
+  depth: number;
+  highWater: number;
+  lowWater: number;
+};
+
 export type ModelVersionDto = {
   id: string;
   projectId: string;

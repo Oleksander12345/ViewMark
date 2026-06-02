@@ -104,6 +104,10 @@ export class ModelVersionsService {
     projectId: string,
     input: InitUploadInput,
   ): Promise<InitUploadResponseDto> {
+    // Backpressure: refuse to start a new upload when the processing queues are
+    // saturated, so we never accumulate uploaded-but-stuck files. The client
+    // pauses on 429 and retries once the gate reopens.
+    await this.processing.assertCapacityAvailable();
     const project = await this.projects.get(workspaceId, projectId);
     const { sourceFormat, extension } = this.files.validateModelUpload({
       originalName: input.fileName,

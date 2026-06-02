@@ -5,6 +5,7 @@ import type {
   ConversionReportDto,
   InitUploadResponseDto,
   ModelVersionDto,
+  ProcessingCapacityDto,
   ProjectDto,
   SceneAnalysisResponseDto,
   SceneIssueDto,
@@ -25,6 +26,17 @@ import type {
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 
+/** Error carrying the HTTP status so callers can branch (e.g. 429 backpressure). */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_URL}${path}`, {
     ...init,
@@ -36,7 +48,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     const text = await res.text().catch(() => '');
-    throw new Error(`API ${res.status} ${path}: ${text || res.statusText}`);
+    throw new ApiError(res.status, `API ${res.status} ${path}: ${text || res.statusText}`);
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
@@ -142,24 +154,43 @@ export const api = {
     projectId: string,
     file: File,
     onProgress?: (p: UploadProgress) => void,
+    /** Called while the upload is paused by queue backpressure (429 on init). */
+    onQueueWait?: (waitedSeconds: number) => void,
   ): Promise<ModelVersionDto> => {
-    const init = await request<InitUploadResponseDto>(
-      `/projects/${projectId}/model-versions/init`,
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          fileName: file.name,
-          size: file.size,
-          contentType: file.type || undefined,
-        }),
-      },
-    );
+    const initBody = JSON.stringify({
+      fileName: file.name,
+      size: file.size,
+      contentType: file.type || undefined,
+    });
+    // Backpressure: the API returns 429 from `init` when the processing queues
+    // are saturated. Pause and retry (polling every 5s) until the gate reopens,
+    // rather than uploading a file that would just pile up unprocessed.
+    let init: InitUploadResponseDto | undefined;
+    const POLL_MS = 5000;
+    const MAX_WAITS = 240; // ~20 min ceiling, then surface the error
+    for (let attempt = 0; ; attempt++) {
+      try {
+        init = await request<InitUploadResponseDto>(
+          `/projects/${projectId}/model-versions/init`,
+          { method: 'POST', body: initBody },
+        );
+        break;
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 429 && attempt < MAX_WAITS) {
+          onQueueWait?.((attempt + 1) * (POLL_MS / 1000));
+          await new Promise((r) => setTimeout(r, POLL_MS));
+          continue;
+        }
+        throw e;
+      }
+    }
     await putFileToSignedUrl(init.upload, file, onProgress);
     return request<ModelVersionDto>(
       `/projects/${projectId}/model-versions/${init.modelVersion.id}/complete`,
       { method: 'POST' },
     );
   },
+  getProcessingCapacity: () => request<ProcessingCapacityDto>('/processing/capacity'),
   getModelVersion: (id: string) => request<ModelVersionDto>(`/model-versions/${id}`),
   getModelVersionStatus: (id: string) =>
     request<{ status: ModelVersionDto['status']; errorMessage: string | null }>(
