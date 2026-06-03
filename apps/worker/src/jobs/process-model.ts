@@ -55,10 +55,14 @@ export async function processModelJob({
     throw new Error(error);
   }
 
-  // Wrong worker: this queue is for native GLB/GLTF. If a MAX version landed
-  // here, fail cleanly so an operator can investigate.
-  if (mv.sourceFormat !== 'GLB' && mv.sourceFormat !== 'GLTF') {
-    const error = `Wrong worker for ${mv.sourceFormat}: route to max-converter-worker`;
+  // Locate the GLB to optimize. Native GLB/GLTF uploads ARE the GLB
+  // (`originalKey`); converted formats (MAX) carry their GLB at `processedKey`,
+  // written by the max-converter before it hands the version off to this queue.
+  // A MAX version with no `processedKey` reached us before conversion — fail.
+  const isNative = mv.sourceFormat === 'GLB' || mv.sourceFormat === 'GLTF';
+  const glbKey = isNative ? mv.originalKey : mv.processedKey;
+  if (!glbKey) {
+    const error = `No GLB to optimize for ${mv.sourceFormat} (processedKey missing — not converted yet?)`;
     await prisma.$transaction([
       prisma.modelVersion.update({
         where: { id: modelVersionId },
@@ -105,29 +109,23 @@ export async function processModelJob({
   ]);
 
   try {
-    if (!mv.originalKey) {
-      throw new Error('ModelVersion has no originalKey — upload likely failed');
+    const glbExists = await storage.exists(glbKey);
+    if (!glbExists) {
+      throw new Error(`GLB missing in storage: ${glbKey}`);
     }
-    const originalExists = await storage.exists(mv.originalKey);
-    if (!originalExists) {
-      throw new Error(`Original file missing in storage: ${mv.originalKey}`);
+    const glbObject = await storage.get(glbKey);
+    if (!glbObject.size) {
+      throw new Error(`GLB is empty: ${glbKey}`);
     }
-    const originalObject = await storage.get(mv.originalKey);
-    if (!originalObject.size) {
-      throw new Error(`Original file is empty: ${mv.originalKey}`);
-    }
-    originalObject.body.destroy();
+    glbObject.body.destroy();
 
-    // TODO: real optimization pipeline goes here. Today this is a passthrough.
-    const processedKey = mv.originalKey;
-    const processedExists = await storage.exists(processedKey);
-    if (!processedExists) {
-      throw new Error(`Processed file missing in storage: ${processedKey}`);
-    }
+    // The GLB is the processed asset (native upload) or the converter's output
+    // (MAX). The scene package is built from it below.
+    const processedKey = glbKey;
 
     const result = {
       bytesIn: mv.originalSize,
-      bytesOut: mv.originalSize,
+      bytesOut: glbObject.size,
       optimizationsApplied: [] as string[],
     };
 
@@ -139,7 +137,9 @@ export async function processModelJob({
           processedKey,
           metadata: result,
           errorMessage: null,
-          conversionProvider: 'NATIVE_GLB_PASSTHROUGH',
+          // Native GLB/GLTF is a passthrough; for converted formats keep the
+          // provider the converter already recorded (e.g. MAXSCRIPT_3DSMAXBATCH).
+          ...(isNative ? { conversionProvider: 'NATIVE_GLB_PASSTHROUGH' as const } : {}),
         },
       }),
       prisma.processingJob.update({

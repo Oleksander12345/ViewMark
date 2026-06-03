@@ -168,12 +168,12 @@ describe('processModelJob', () => {
       filesInStorage: new Set(),
     });
 
-    await expect(processModelJob({ prisma, storage, job })).rejects.toThrow(/Original file missing/);
+    await expect(processModelJob({ prisma, storage, job })).rejects.toThrow(/GLB missing/);
 
     expect(store.modelVersion.status).toBe('FAILED');
-    expect(store.modelVersion.errorMessage).toMatch(/Original file missing/);
+    expect(store.modelVersion.errorMessage).toMatch(/GLB missing/);
     expect(store.processingJob.status).toBe('FAILED');
-    expect(store.processingJob.errorMessage).toMatch(/Original file missing/);
+    expect(store.processingJob.errorMessage).toMatch(/GLB missing/);
     expect(store.project.activeModelVersionId).toBeNull();
   });
 
@@ -199,17 +199,43 @@ describe('processModelJob', () => {
     expect(store.project.activeModelVersionId).toBeNull();
   });
 
-  it('refuses to process a MAX version (wrong worker)', async () => {
+  it('fails a MAX version that has not been converted yet (no processedKey)', async () => {
     const { prisma, storage, job, store } = makeFakes({
       ...baseFixtures,
-      modelVersion: { ...baseFixtures.modelVersion, sourceFormat: 'MAX' as const },
+      modelVersion: { ...baseFixtures.modelVersion, sourceFormat: 'MAX' as const, processedKey: null },
       filesInStorage: new Set([baseFixtures.modelVersion.originalKey]),
     });
 
-    await expect(processModelJob({ prisma, storage, job })).rejects.toThrow(/Wrong worker/);
+    await expect(processModelJob({ prisma, storage, job })).rejects.toThrow(/No GLB to optimize/);
     expect(store.modelVersion.status).toBe('FAILED');
-    expect(store.modelVersion.errorMessage).toMatch(/max-converter-worker/);
+    expect(store.modelVersion.errorMessage).toMatch(/processedKey missing/);
     expect(store.project.activeModelVersionId).toBeNull();
+  });
+
+  it('processes a CONVERTED MAX version using the GLB at processedKey', async () => {
+    // The gap fix: after the max-converter writes processedKey and hands off to
+    // this queue, we optimize the converted GLB and finalize READY — instead of
+    // rejecting MAX outright (which left converted models with no scene package).
+    const processedKey = 'projects/p1/versions/mv1/processed.glb';
+    const { prisma, storage, job, store } = makeFakes({
+      ...baseFixtures,
+      modelVersion: {
+        ...baseFixtures.modelVersion,
+        sourceFormat: 'MAX' as const,
+        processedKey,
+        conversionProvider: 'MAXSCRIPT_3DSMAXBATCH' as const,
+      },
+      filesInStorage: new Set([processedKey]),
+    });
+
+    const result = await processModelJob({ prisma, storage, job });
+
+    expect(result.status).toBe('READY');
+    expect(store.modelVersion.status).toBe('READY');
+    expect(store.modelVersion.processedKey).toBe(processedKey);
+    // The converter's provider is preserved (not overwritten with the native one).
+    expect(store.modelVersion.conversionProvider).toBe('MAXSCRIPT_3DSMAXBATCH');
+    expect(store.project.activeModelVersionId).toBe('mv1');
   });
 
   it('marks FAILED when the original file is zero bytes', async () => {

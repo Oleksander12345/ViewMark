@@ -4,9 +4,10 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 
+import { enqueueModelProcessing } from '../queue';
 import { logJob } from '../log';
 import { parseMaxReportJson, sanitizeMaxReport, type SanitizedReport } from './report-parser';
-import { markConverting, markFailed, markReady } from './state';
+import { markConverted, markConverting, markFailed } from './state';
 import type { ConversionResult, ConverterDeps } from './types';
 
 const DEFAULT_TIMEOUT_MS = 15 * 60 * 1000; // 15 min
@@ -248,12 +249,11 @@ export async function convertWindowsLocalJob({
       tempDir,
     };
 
-    await markReady(prisma, {
+    await markConverted(prisma, {
       modelVersionId,
       processingJobId,
       processedKey,
       provider,
-      projectId: mv.projectId,
       runResult,
       contextPatch: {
         outputFileSize: size,
@@ -264,6 +264,18 @@ export async function convertWindowsLocalJob({
       },
       logsKey,
     });
+    // Hand off to the model-processing pipeline (optimize → scene package →
+    // analyze → READY) — the same path native GLB uploads take. Without this,
+    // converted MAX versions reached READY with no viewable scene package.
+    await enqueueModelProcessing(
+      prisma,
+      {
+        host: env.REDIS_HOST ?? 'localhost',
+        port: Number(env.REDIS_PORT ?? 6379),
+        password: env.REDIS_PASSWORD || undefined,
+      },
+      modelVersionId,
+    );
 
     const finishedAt = new Date();
     logJob({
