@@ -1,4 +1,5 @@
 import { NodeIO, type Document, type Node, type Primitive } from '@gltf-transform/core';
+import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 
 import type {
   PerMeshBounds,
@@ -28,7 +29,9 @@ export async function analyzeBuffer(
   buffer: Uint8Array,
   opts: AnalyzeOptions,
 ): Promise<SceneAnalysisResult> {
-  const io = new NodeIO();
+  // Register standard KHR/EXT extensions so assets using them (e.g.
+  // KHR_texture_transform, KHR_materials_*) parse instead of throwing.
+  const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
   let doc: Document;
 
   if (opts.format === 'GLTF') {

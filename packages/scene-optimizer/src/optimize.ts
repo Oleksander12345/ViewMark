@@ -7,6 +7,7 @@ import {
   type Primitive,
   type Texture as GltfTexture,
 } from '@gltf-transform/core';
+import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { simplify, weld } from '@gltf-transform/functions';
 import { MeshoptSimplifier } from 'meshoptimizer';
 import {
@@ -220,7 +221,11 @@ export async function optimizeGlb(
   buffer: Uint8Array,
   options: OptimizeOptions = {},
 ): Promise<OptimizeResult> {
-  const io = new NodeIO();
+  // Register the standard KHR/EXT extensions so GLBs that use them (e.g.
+  // KHR_texture_transform, KHR_materials_*) read instead of throwing
+  // "Missing required extension". We don't act on most of them, but the file
+  // must parse for us to extract geometry + base-colour textures.
+  const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
   const doc = await io.readBinary(buffer);
   return optimizeDocument(doc, options);
 }

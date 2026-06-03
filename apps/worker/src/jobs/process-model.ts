@@ -166,30 +166,32 @@ export async function processModelJob({
       },
     });
 
-    if (sceneResult.ok) {
-      // Build the WebGPU-native scene package (manifest + chunks) before
-      // the AI step so the viewerAsset is in place by the time the
-      // dashboard polls. Best-effort: failures leave `viewerAssetError`
-      // on the version and don't block READY.
-      await runScenePackageBuild({
-        prisma,
-        storage,
-        modelVersionId,
-        processedKey,
-        onEvent: (event, payload) => {
-          // eslint-disable-next-line no-console
-          console.log(
-            JSON.stringify({
-              ts: new Date().toISOString(),
-              tag: 'glb-worker',
-              event: `scene-package.${event}`,
-              ...payload,
-            }),
-          );
-        },
-      });
+    // Build the WebGPU-native scene package (manifest + chunks). This is the
+    // VIEWABLE asset and is INDEPENDENT of QA analysis — a scene-analysis
+    // failure (e.g. an unsupported extension) must not leave the model without
+    // a viewable package. Best-effort: failures set `viewerAssetError` and
+    // don't block READY.
+    await runScenePackageBuild({
+      prisma,
+      storage,
+      modelVersionId,
+      processedKey,
+      onEvent: (event, payload) => {
+        // eslint-disable-next-line no-console
+        console.log(
+          JSON.stringify({
+            ts: new Date().toISOString(),
+            tag: 'glb-worker',
+            event: `scene-package.${event}`,
+            ...payload,
+          }),
+        );
+      },
+    });
 
-      // AI step is best-effort: never throws. Skipped cleanly when disabled.
+    // AI summary needs the analysis output, so it only runs when analysis
+    // succeeded. Best-effort: never throws; skipped cleanly when disabled.
+    if (sceneResult.ok) {
       await runAiSummary({
         prisma,
         provider: aiSummary,

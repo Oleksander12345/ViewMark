@@ -305,6 +305,9 @@ importers:
       '@gltf-transform/core':
         specifier: ^4.1.0
         version: 4.3.0
+      '@gltf-transform/extensions':
+        specifier: ^4.0.0
+        version: 4.3.0
       '@viewmark/db':
         specifier: workspace:*
         version: link:../db
@@ -328,6 +331,9 @@ importers:
   packages/scene-optimizer:
     dependencies:
       '@gltf-transform/core':
+        specifier: ^4.0.0
+        version: 4.3.0
+      '@gltf-transform/extensions':
         specifier: ^4.0.0
         version: 4.3.0
       '@gltf-transform/functions':
