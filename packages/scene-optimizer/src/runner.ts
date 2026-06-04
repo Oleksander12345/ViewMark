@@ -1,7 +1,13 @@
+import { createWriteStream } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pipeline } from 'node:stream/promises';
+
 import type { Prisma, PrismaClient } from '@viewmark/db';
 import type { StorageAdapter } from '@viewmark/storage';
 
-import { optimizeGlb } from './optimize';
+import { optimizeGlbFile } from './optimize';
 import {
   buildViewerAssetMetadata,
   uploadScenePackage,
@@ -53,33 +59,43 @@ export async function runScenePackageBuild(
 ): Promise<RunScenePackageResult> {
   const startedAt = Date.now();
   try {
-    const glb = await readObjectBuffer(input.storage, input.processedKey);
+    // Stream the processed GLB straight to a temp file instead of buffering the
+    // whole thing in RAM (Buffer.concat). The optimizer then reads it from disk,
+    // so we never hold a full-GLB copy alive during the heavy optimize stage —
+    // the single biggest RAM term for 2–5 GB scenes. Cleaned up in `finally`.
+    const tmpDir = await mkdtemp(join(tmpdir(), 'vm-opt-'));
+    const tmpGlb = join(tmpDir, 'input.glb');
+    try {
+      await streamObjectToFile(input.storage, input.processedKey, tmpGlb);
 
-    const optimized = await optimizeGlb(glb, {
-      instance: input.instance === true,
-      lod: input.lod === true,
-    });
-    const basePath = input.scenePackageBaseKey ?? defaultScenePackageBase(input.processedKey);
-    const upload = await uploadScenePackage(input.storage, {
-      basePath,
-      result: optimized,
-    });
-    const viewerAsset = buildViewerAssetMetadata(optimized.manifest, upload);
+      const optimized = await optimizeGlbFile(tmpGlb, {
+        instance: input.instance === true,
+        lod: input.lod === true,
+      });
+      const basePath = input.scenePackageBaseKey ?? defaultScenePackageBase(input.processedKey);
+      const upload = await uploadScenePackage(input.storage, {
+        basePath,
+        result: optimized,
+      });
+      const viewerAsset = buildViewerAssetMetadata(optimized.manifest, upload);
 
-    await mergeViewerAsset(input.prisma, input.modelVersionId, viewerAsset);
+      await mergeViewerAsset(input.prisma, input.modelVersionId, viewerAsset);
 
-    const durationMs = Date.now() - startedAt;
-    input.onEvent?.('success', {
-      modelVersionId: input.modelVersionId,
-      chunkCount: optimized.manifest.chunks.length,
-      // `manifest.objects` is now empty (moved to the sidecar); count the
-      // real object table off the result.
-      objectCount: optimized.objects.length,
-      bytesWritten: upload.bytesWritten,
-      warningCount: optimized.warnings.length,
-      durationMs,
-    });
-    return { ok: true, viewerAsset, warnings: optimized.warnings, durationMs };
+      const durationMs = Date.now() - startedAt;
+      input.onEvent?.('success', {
+        modelVersionId: input.modelVersionId,
+        chunkCount: optimized.manifest.chunks.length,
+        // `manifest.objects` is now empty (moved to the sidecar); count the
+        // real object table off the result.
+        objectCount: optimized.objects.length,
+        bytesWritten: upload.bytesWritten,
+        warningCount: optimized.warnings.length,
+        durationMs,
+      });
+      return { ok: true, viewerAsset, warnings: optimized.warnings, durationMs };
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     input.onEvent?.('failure', { modelVersionId: input.modelVersionId, message });
@@ -103,13 +119,13 @@ function defaultScenePackageBase(processedKey: string): string {
   return dir ? `${dir}/scene` : 'scene';
 }
 
-async function readObjectBuffer(storage: StorageAdapter, key: string): Promise<Uint8Array> {
+async function streamObjectToFile(
+  storage: StorageAdapter,
+  key: string,
+  destPath: string,
+): Promise<void> {
   const obj = await storage.get(key);
-  const chunks: Buffer[] = [];
-  for await (const chunk of obj.body) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array));
-  }
-  return new Uint8Array(Buffer.concat(chunks));
+  await pipeline(obj.body, createWriteStream(destPath));
 }
 
 async function mergeViewerAsset(

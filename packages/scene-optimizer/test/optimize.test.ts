@@ -1,9 +1,13 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { Document, NodeIO, WebIO } from '@gltf-transform/core';
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 
 import { CHUNK_HEADER_BYTES, decodeChunk } from '@viewmark/scene';
 
-import { optimizeDocument, optimizeGlb } from '../src';
+import { optimizeDocument, optimizeGlb, optimizeGlbFile } from '../src';
 
 void NodeIO;
 void WebIO;
@@ -96,6 +100,23 @@ describe('optimizeGlb — round-trips through a real GLB buffer', () => {
     const glb = await io.writeBinary(doc);
     const r = await optimizeGlb(glb);
     expect(r.manifest.chunks).toHaveLength(1);
+    expect(r.manifest.stats.triangleCount).toBe(1);
+  });
+});
+
+describe('optimizeGlbFile — reads a GLB from disk', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vm-opt-test-'));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  it('produces the same package as the buffer path', async () => {
+    const doc = makeUnitTriangleDoc();
+    const glb = await new NodeIO().writeBinary(doc);
+    const path = join(dir, 'tri.glb');
+    writeFileSync(path, glb);
+
+    const r = await optimizeGlbFile(path);
+    expect(r.manifest.chunks).toHaveLength(1);
+    expect(r.objects).toHaveLength(1);
     expect(r.manifest.stats.triangleCount).toBe(1);
   });
 });

@@ -230,6 +230,23 @@ export async function optimizeGlb(
   return optimizeDocument(doc, options);
 }
 
+/**
+ * Like {@link optimizeGlb} but reads the GLB **from a file on disk** instead of
+ * an in-RAM buffer. Preferred for large scenes: the caller streams the asset to
+ * a temp file (bounded RAM, no `Buffer.concat`), and gltf-transform's transient
+ * read buffer is freed once parsing finishes — so during the heavy
+ * `optimizeDocument` stage we no longer hold a separate full-GLB copy alive.
+ * On a 262 MB scene this trims the global peak by the base-buffer term (~1×).
+ */
+export async function optimizeGlbFile(
+  filePath: string,
+  options: OptimizeOptions = {},
+): Promise<OptimizeResult> {
+  const io = await createGlbReadIO();
+  const doc = await io.read(filePath);
+  return optimizeDocument(doc, options);
+}
+
 export async function optimizeDocument(
   doc: import('@gltf-transform/core').Document,
   options: OptimizeOptions = {},

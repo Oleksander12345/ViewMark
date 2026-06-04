@@ -20,7 +20,12 @@
 import { readFileSync } from 'node:fs';
 import v8 from 'node:v8';
 
-import { createGlbReadIO, optimizeDocument, type OptimizeResult } from '@viewmark/scene-optimizer';
+import {
+  createGlbReadIO,
+  optimizeDocument,
+  optimizeGlbFile,
+  type OptimizeResult,
+} from '@viewmark/scene-optimizer';
 
 /* eslint-disable no-console */
 
@@ -80,27 +85,38 @@ async function stage<T>(name: string, fn: () => Promise<T> | T): Promise<T> {
 async function main(): Promise<void> {
   const glbPath = process.argv[2];
   const mode = process.argv[3] === 'plain' ? 'plain' : 'instance';
-  if (!glbPath) throw new Error('usage: profile-stages <glbPath> [instance|plain]');
-  console.log(`[stages] ${glbPath} · mode=${mode} · heapLimit=${mb(v8.getHeapStatistics().heap_size_limit)}`);
+  // 'buffer' (default): decompose the buffered path (holds the GLB in RAM).
+  // 'file': run optimizeGlbFile (temp-file ingest) under one sampler to A/B the
+  //         base-buffer term that temp-file ingest removes.
+  const ingest = process.argv[4] === 'file' ? 'file' : 'buffer';
+  if (!glbPath) throw new Error('usage: profile-stages <glbPath> [instance|plain] [buffer|file]');
+  console.log(`[stages] ${glbPath} · mode=${mode} · ingest=${ingest} · heapLimit=${mb(v8.getHeapStatistics().heap_size_limit)}`);
   if (!global.gc) console.log('[stages] (run with --expose-gc for cleaner per-stage deltas)');
 
-  // Stage 1 — read the whole GLB into a buffer (what readObjectBuffer does today).
-  const glb = await stage('1. read file → Uint8Array', () => new Uint8Array(readFileSync(glbPath)));
-  const inputMb = glb.byteLength / 1_048_576;
+  const opts = mode === 'instance' ? { instance: true, lod: true } : {};
+  let result: OptimizeResult;
+  let inputMb: number;
 
-  // Stage 2 — parse into a gltf-transform Document.
-  const io = await createGlbReadIO();
-  const doc = await stage('2. readBinary → Document', () => io.readBinary(glb));
+  if (ingest === 'file') {
+    inputMb = readFileSync(glbPath).byteLength / 1_048_576;
+    result = await stage('optimizeGlbFile (temp-file ingest)', () => optimizeGlbFile(glbPath, opts));
+  } else {
+    // Stage 1 — read the whole GLB into a buffer (what the old runner did).
+    const glb = await stage('1. read file → Uint8Array', () => new Uint8Array(readFileSync(glbPath)));
+    inputMb = glb.byteLength / 1_048_576;
 
-  // Stage 3 — full optimize (collection + decimation + chunk build).
-  const result: OptimizeResult = await stage('3. optimizeDocument', () =>
-    optimizeDocument(doc, mode === 'instance' ? { instance: true, lod: true } : {}),
-  );
+    // Stage 2 — parse into a gltf-transform Document.
+    const io = await createGlbReadIO();
+    const doc = await stage('2. readBinary → Document', () => io.readBinary(glb));
+
+    // Stage 3 — full optimize (collection + decimation + chunk build).
+    result = await stage('3. optimizeDocument', () => optimizeDocument(doc, opts));
+  }
 
   let chunkBytes = 0;
   for (const b of result.chunks.values()) chunkBytes += b.byteLength;
 
-  console.log(`\n=== summary (input ${mb(glb.byteLength)}) ===`);
+  console.log(`\n=== summary (input ${inputMb.toFixed(1)} MB) ===`);
   console.log(`  GLOBAL peak rss : ${mb(globalPeakRss)}   (${(globalPeakRss / 1_048_576 / inputMb).toFixed(1)}× input)`);
   console.log(`  output          : ${result.chunks.size} chunks (${mb(chunkBytes)}), ${result.objects.length} objects`);
   console.log('\n  Read the per-stage Δ arrayBuffers: it attributes the external-memory');

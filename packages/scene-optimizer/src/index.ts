@@ -1,6 +1,7 @@
 export {
   optimizeDocument,
   optimizeGlb,
+  optimizeGlbFile,
   computeBoundsFromPositions,
   unionBounds,
   MAX_MERGED_VERTICES,
