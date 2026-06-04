@@ -6,11 +6,14 @@ import { pipeline } from 'node:stream/promises';
 
 import { enqueueModelProcessing } from '../queue';
 import { logJob } from '../log';
+import { BoundedCapture } from './bounded-output';
 import { parseMaxReportJson, sanitizeMaxReport, type SanitizedReport } from './report-parser';
 import { markConverted, markConverting, markFailed } from './state';
 import type { ConversionResult, ConverterDeps } from './types';
 
 const DEFAULT_TIMEOUT_MS = 15 * 60 * 1000; // 15 min
+/** Default cap on captured stdout/stderr (chars). Keeps head+tail, drops middle. */
+const DEFAULT_LOG_CAP_CHARS = 1_000_000; // ~1 MB per stream
 const MODE = 'windows-local' as const;
 
 type WindowsConfig = {
@@ -20,6 +23,7 @@ type WindowsConfig = {
   tempBaseDir: string;
   timeoutMs: number;
   keepFailedTemp: boolean;
+  logCapChars: number;
 };
 
 function readConfig(env: NodeJS.ProcessEnv): WindowsConfig {
@@ -30,6 +34,7 @@ function readConfig(env: NodeJS.ProcessEnv): WindowsConfig {
     tempBaseDir: env.MAX_CONVERTER_TEMP_DIR ?? 'C:\\viewmark\\tmp',
     timeoutMs: Number(env.MAX_CONVERTER_TIMEOUT_MS ?? DEFAULT_TIMEOUT_MS),
     keepFailedTemp: env.MAX_CONVERTER_KEEP_FAILED_TEMP === 'true',
+    logCapChars: Number(env.MAX_CONVERTER_LOG_CAP_BYTES ?? DEFAULT_LOG_CAP_CHARS),
   };
 }
 
@@ -184,7 +189,12 @@ export async function convertWindowsLocalJob({
     // contain credentials.
     commandStr = `${exe} ${args.map((a) => `"${a}"`).join(' ')}`;
 
-    const { exitCode, stdout, stderr } = await runWithTimeout(exe, args, cfg.timeoutMs);
+    const { exitCode, stdout, stderr } = await runWithTimeout(
+      exe,
+      args,
+      cfg.timeoutMs,
+      cfg.logCapChars,
+    );
     await writeFile(stdoutPath, stdout);
     await writeFile(stderrPath, stderr);
 
@@ -333,21 +343,25 @@ function runWithTimeout(
   exe: string,
   args: string[],
   timeoutMs: number,
+  logCapChars: number,
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
   return new Promise((resolveProm, rejectProm) => {
     const child = spawn(exe, args, { windowsHide: true });
-    let stdout = '';
-    let stderr = '';
+    // Bound the captured logs so a chatty 3ds Max run can't grow stdout/stderr
+    // unbounded in RAM right next to a 3ds Max process that's already near its
+    // memory ceiling. Keeps the head + tail (where errors live), drops the middle.
+    const stdout = new BoundedCapture(logCapChars);
+    const stderr = new BoundedCapture(logCapChars);
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
       rejectProm(new Error(`3ds Max exceeded ${timeoutMs}ms timeout`));
     }, timeoutMs);
 
     child.stdout.on('data', (d: Buffer) => {
-      stdout += d.toString();
+      stdout.push(d.toString());
     });
     child.stderr.on('data', (d: Buffer) => {
-      stderr += d.toString();
+      stderr.push(d.toString());
     });
     child.on('error', (err) => {
       clearTimeout(timer);
@@ -355,7 +369,7 @@ function runWithTimeout(
     });
     child.on('close', (code) => {
       clearTimeout(timer);
-      resolveProm({ exitCode: code ?? -1, stdout, stderr });
+      resolveProm({ exitCode: code ?? -1, stdout: stdout.toString(), stderr: stderr.toString() });
     });
   });
 }
