@@ -32,6 +32,8 @@ export { createGlbReadIO } from './glb-io';
 
 export { optimizeGlbFileStreaming, StreamingUnsupportedError } from './optimize-streaming';
 
+export { mergeScenePackages } from './merge-packages';
+
 export { probeInstancing, measureInstancing } from './probe';
 export type {
   InstancingProbeResult,

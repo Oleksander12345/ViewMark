@@ -7,13 +7,14 @@ import { pipeline } from 'node:stream/promises';
 import type { Prisma, PrismaClient } from '@viewmark/db';
 import type { StorageAdapter } from '@viewmark/storage';
 
+import { mergeScenePackages } from './merge-packages';
 import { optimizeGlbFile } from './optimize';
 import {
   buildViewerAssetMetadata,
   uploadScenePackage,
   type ViewerAssetMetadata,
 } from './persist';
-import type { OptimizerWarning } from './optimize';
+import type { OptimizeResult, OptimizerWarning } from './optimize';
 
 /**
  * High-level worker entry point: read the processed GLB from storage,
@@ -32,6 +33,13 @@ export type RunScenePackageInput = {
   modelVersionId: string;
   /** Storage key of the processed GLB to consume. */
   processedKey: string;
+  /**
+   * Split-export parts: storage keys of the GLBs a single source was exported
+   * to (to bound 3ds Max's peak RAM). When set & non-empty, each part is
+   * optimized independently and the resulting scene packages are merged into
+   * one. When absent, `processedKey` is used as the sole part.
+   */
+  processedKeys?: string[];
   /** Storage prefix where the optimized package lands. Defaults to `<dir>/scene`. */
   scenePackageBaseKey?: string;
   /**
@@ -70,15 +78,25 @@ export async function runScenePackageBuild(
     // so we never hold a full-GLB copy alive during the heavy optimize stage —
     // the single biggest RAM term for 2–5 GB scenes. Cleaned up in `finally`.
     const tmpDir = await mkdtemp(join(tmpdir(), 'vm-opt-'));
-    const tmpGlb = join(tmpDir, 'input.glb');
     try {
-      await streamObjectToFile(input.storage, input.processedKey, tmpGlb);
-
-      const optimized = await optimizeGlbFile(tmpGlb, {
+      const keys =
+        input.processedKeys && input.processedKeys.length > 0
+          ? input.processedKeys
+          : [input.processedKey];
+      const opts = {
         instance: input.instance === true,
         lod: input.lod === true,
         streaming: input.streaming === true,
-      });
+      };
+      const results: OptimizeResult[] = [];
+      for (let i = 0; i < keys.length; i++) {
+        const tmpGlb = join(tmpDir, `input-${i}.glb`);
+        await streamObjectToFile(input.storage, keys[i]!, tmpGlb);
+        results.push(await optimizeGlbFile(tmpGlb, opts));
+        // Free each part's temp GLB as we go (only one part on disk at a time).
+        await rm(tmpGlb, { force: true });
+      }
+      const optimized = results.length === 1 ? results[0]! : mergeScenePackages(results);
       const basePath = input.scenePackageBaseKey ?? defaultScenePackageBase(input.processedKey);
       const upload = await uploadScenePackage(input.storage, {
         basePath,
