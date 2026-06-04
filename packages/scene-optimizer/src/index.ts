@@ -27,6 +27,8 @@ export type {
 export { runScenePackageBuild } from './runner';
 export type { RunScenePackageInput, RunScenePackageResult } from './runner';
 
+export { createGlbReadIO } from './glb-io';
+
 export { probeInstancing, measureInstancing } from './probe';
 export type {
   InstancingProbeResult,
