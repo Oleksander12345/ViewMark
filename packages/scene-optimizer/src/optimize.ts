@@ -1,13 +1,11 @@
 import { createHash } from 'node:crypto';
 
 import {
-  NodeIO,
   type Material as GltfMaterial,
   type Node,
   type Primitive,
   type Texture as GltfTexture,
 } from '@gltf-transform/core';
-import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { simplify, weld } from '@gltf-transform/functions';
 import { MeshoptSimplifier } from 'meshoptimizer';
 import {
@@ -22,6 +20,8 @@ import {
   type SceneManifest,
   type SceneObject,
 } from '@viewmark/scene';
+
+import { createGlbReadIO } from './glb-io';
 
 /**
  * GLB → ViewMark Scene Package — v1.
@@ -221,11 +221,11 @@ export async function optimizeGlb(
   buffer: Uint8Array,
   options: OptimizeOptions = {},
 ): Promise<OptimizeResult> {
-  // Register the standard KHR/EXT extensions so GLBs that use them (e.g.
-  // KHR_texture_transform, KHR_materials_*) read instead of throwing
-  // "Missing required extension". We don't act on most of them, but the file
-  // must parse for us to extract geometry + base-colour textures.
-  const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
+  // createGlbReadIO registers the standard KHR/EXT extensions (so GLBs that use
+  // them parse instead of throwing "Missing required extension") AND the meshopt
+  // decoder (so EXT_meshopt_compression geometry decodes on read). We rebake the
+  // geometry into our own chunk format, so the viewer never decodes meshopt.
+  const io = await createGlbReadIO();
   const doc = await io.readBinary(buffer);
   return optimizeDocument(doc, options);
 }

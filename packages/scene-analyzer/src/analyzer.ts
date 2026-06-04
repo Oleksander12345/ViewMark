@@ -1,5 +1,6 @@
 import { NodeIO, type Document, type Node, type Primitive } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
+import { MeshoptDecoder } from 'meshoptimizer';
 
 import type {
   PerMeshBounds,
@@ -30,8 +31,13 @@ export async function analyzeBuffer(
   opts: AnalyzeOptions,
 ): Promise<SceneAnalysisResult> {
   // Register standard KHR/EXT extensions so assets using them (e.g.
-  // KHR_texture_transform, KHR_materials_*) parse instead of throwing.
-  const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
+  // KHR_texture_transform, KHR_materials_*) parse instead of throwing, and the
+  // meshopt decoder so EXT_meshopt_compression geometry decodes on read (else
+  // QA silently skips every meshopt-compressed scene).
+  await MeshoptDecoder.ready;
+  const io = new NodeIO()
+    .registerExtensions(ALL_EXTENSIONS)
+    .registerDependencies({ 'meshopt.decoder': MeshoptDecoder });
   let doc: Document;
 
   if (opts.format === 'GLTF') {

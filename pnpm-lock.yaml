@@ -317,6 +317,9 @@ importers:
       '@viewmark/storage':
         specifier: workspace:*
         version: link:../storage
+      meshoptimizer:
+        specifier: ^1.1.1
+        version: 1.1.1
     devDependencies:
       '@types/node':
         specifier: ^20.11.0

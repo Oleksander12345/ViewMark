@@ -13,11 +13,11 @@
  */
 import { createHash } from 'node:crypto';
 
-import { NodeIO, type Document, type Node } from '@gltf-transform/core';
-import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
+import { type Document, type Node } from '@gltf-transform/core';
 import { simplify, weld } from '@gltf-transform/functions';
 import { MeshoptSimplifier } from 'meshoptimizer';
 
+import { createGlbReadIO } from './glb-io';
 import { DEFAULT_DECIMATION_TARGET, INSTANCE_GROUP_MIN, optimizeGlb } from './optimize';
 
 const MIN_DECIMATION_RATIO = 0.05;
@@ -142,7 +142,7 @@ function analyse(label: string, doc: Document): GeometryProbeReport {
  * geometry survives simplification (the §4 blocking risk).
  */
 export async function probeInstancing(glb: Uint8Array): Promise<InstancingProbeResult> {
-  const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
+  const io = await createGlbReadIO();
 
   const docRaw = await io.readBinary(glb);
   const before = analyse('BEFORE decimation (raw GLB)', docRaw);
