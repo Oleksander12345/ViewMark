@@ -10,6 +10,25 @@ import {
   uniqueBasenames,
 } from '../src/converters/report-parser';
 
+describe('sanitizeMaxReport — split parts', () => {
+  it('defaults splitStrategy to off and parts to empty', () => {
+    const r = sanitizeMaxReport({ success: true });
+    expect(r.splitStrategy).toBe('off');
+    expect(r.parts).toEqual([]);
+  });
+
+  it('keeps .glb part basenames and strips any path / non-glb entries', () => {
+    const r = sanitizeMaxReport({
+      success: true,
+      splitStrategy: 'merge',
+      parts: ['part.000.glb', 'C:\\viewmark\\tmp\\x\\part.001.glb', 'report.json', 42, 'part.000.glb'],
+    });
+    expect(r.splitStrategy).toBe('merge');
+    // path collapsed to basename, non-glb + duplicate dropped.
+    expect(r.parts).toEqual(['part.000.glb', 'part.001.glb']);
+  });
+});
+
 describe('parseMaxReportJson', () => {
   it('parses strict JSON without changing its values', () => {
     expect(parseMaxReportJson('{"outputFileSize":3128,"name":"texture123L.png"}')).toEqual({

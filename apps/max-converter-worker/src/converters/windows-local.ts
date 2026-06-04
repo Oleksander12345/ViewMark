@@ -24,9 +24,14 @@ type WindowsConfig = {
   timeoutMs: number;
   keepFailedTemp: boolean;
   logCapChars: number;
+  /** 'off' (single export) | 'selected' | 'merge'. Bounds 3ds Max peak RAM. */
+  splitStrategy: string;
+  /** Nodes per exported part when splitting. */
+  splitBatchNodes: number;
 };
 
 function readConfig(env: NodeJS.ProcessEnv): WindowsConfig {
+  const splitStrategy = (env.MAX_SPLIT_STRATEGY ?? 'off').toLowerCase();
   return {
     batchExe: env.MAX_3DSMAX_BATCH_PATH,
     maxExe: env.MAX_3DSMAX_EXE_PATH,
@@ -35,6 +40,8 @@ function readConfig(env: NodeJS.ProcessEnv): WindowsConfig {
     timeoutMs: Number(env.MAX_CONVERTER_TIMEOUT_MS ?? DEFAULT_TIMEOUT_MS),
     keepFailedTemp: env.MAX_CONVERTER_KEEP_FAILED_TEMP === 'true',
     logCapChars: Number(env.MAX_CONVERTER_LOG_CAP_BYTES ?? DEFAULT_LOG_CAP_CHARS),
+    splitStrategy: ['off', 'selected', 'merge'].includes(splitStrategy) ? splitStrategy : 'off',
+    splitBatchNodes: Math.max(1, Number(env.MAX_SPLIT_BATCH_NODES ?? 2000) || 2000),
   };
 }
 
@@ -182,6 +189,10 @@ export async function convertWindowsLocalJob({
           `input:${toMaxCliPath(inputPath)}`,
           '-mxsString',
           `output:${toMaxCliPath(outputPath)}`,
+          '-mxsString',
+          `splitStrategy:${cfg.splitStrategy}`,
+          '-mxsString',
+          `splitBatchNodes:${cfg.splitBatchNodes}`,
         ]
       : ['-U', 'MAXScript', cfg.scriptPath, '-q', '-silent', '-mip'];
     provider = useBatch ? 'MAXSCRIPT_3DSMAXBATCH' : 'MAXSCRIPT_3DSMAX';
@@ -201,13 +212,9 @@ export async function convertWindowsLocalJob({
     if (exitCode !== 0) {
       throw new Error(`3ds Max exited with code ${exitCode}. See logs at ${stderrPath}`);
     }
-    if (!existsSync(outputPath) || statSync(outputPath).size === 0) {
-      throw new Error(
-        'MAXScript finished but no .glb was produced. ' +
-          'Check for missing plugins or unsupported renderer-specific materials.',
-      );
-    }
 
+    // Parse the report first — it tells us whether the export was split into
+    // parts (part.000.glb, …) instead of a single out.glb.
     let sanitizedReport: SanitizedReport | null = null;
     if (existsSync(reportPath)) {
       try {
@@ -218,16 +225,54 @@ export async function convertWindowsLocalJob({
       }
     }
 
-    const processedKey = `projects/${mv.projectId}/versions/${mv.id}/processed.glb`;
-    const size = statSync(outputPath).size;
-    await storage.put({
-      key: processedKey,
-      body: createReadStream(outputPath),
-      contentType: 'model/gltf-binary',
-      size,
-    });
-    const ok = await storage.exists(processedKey);
-    if (!ok) throw new Error(`Failed to store processed asset at "${processedKey}"`);
+    const baseKey = `projects/${mv.projectId}/versions/${mv.id}`;
+    const useSplit = cfg.splitStrategy !== 'off' && (sanitizedReport?.parts.length ?? 0) > 0;
+
+    // `processedKey` is the PRIMARY GLB (compat: exists/size checks, viewer
+    // Babylon fallback). For a split export it's part 0; `conversionParts`
+    // carries every part for the optimizer to merge.
+    let processedKey: string;
+    let primarySize: number;
+    let conversionParts: string[] | undefined;
+
+    if (useSplit) {
+      const partKeys: string[] = [];
+      for (const baseName of sanitizedReport!.parts) {
+        const partPath = join(tempDir, baseName);
+        if (!existsSync(partPath) || statSync(partPath).size === 0) {
+          throw new Error(`Split export listed "${baseName}" but the file is missing or empty.`);
+        }
+        const partKey = `${baseKey}/parts/${baseName}`;
+        await storage.put({
+          key: partKey,
+          body: createReadStream(partPath),
+          contentType: 'model/gltf-binary',
+          size: statSync(partPath).size,
+        });
+        partKeys.push(partKey);
+      }
+      conversionParts = partKeys;
+      processedKey = partKeys[0]!;
+      primarySize = statSync(join(tempDir, sanitizedReport!.parts[0]!)).size;
+    } else {
+      if (!existsSync(outputPath) || statSync(outputPath).size === 0) {
+        throw new Error(
+          'MAXScript finished but no .glb was produced. ' +
+            'Check for missing plugins or unsupported renderer-specific materials.',
+        );
+      }
+      processedKey = `${baseKey}/processed.glb`;
+      primarySize = statSync(outputPath).size;
+      await storage.put({
+        key: processedKey,
+        body: createReadStream(outputPath),
+        contentType: 'model/gltf-binary',
+        size: primarySize,
+      });
+      const ok = await storage.exists(processedKey);
+      if (!ok) throw new Error(`Failed to store processed asset at "${processedKey}"`);
+    }
+    const size = primarySize;
 
     const logsKeyCandidate = `projects/${mv.projectId}/versions/${mv.id}/conversion-logs.txt`;
     await storage.put({
@@ -257,6 +302,9 @@ export async function convertWindowsLocalJob({
         : null,
       processedSize: size,
       tempDir,
+      // When the scene was split, the optimizer must consume + merge every part;
+      // process-model reads this off ModelVersion.metadata. Absent for single export.
+      ...(conversionParts ? { conversionParts } : {}),
     };
 
     await markConverted(prisma, {

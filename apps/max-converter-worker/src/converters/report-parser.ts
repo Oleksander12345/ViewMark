@@ -67,11 +67,20 @@ export type SanitizedReport = {
   materialCount: number | null;
   warnings: string[];
   textureDiagnostics: TextureDiagnostics;
+  /** Split strategy the MAXScript ran: 'off' | 'selected' | 'merge'. */
+  splitStrategy: string;
+  /**
+   * Basenames of the .glb parts produced (sanitized to basenames). Empty or a
+   * single entry means a non-split export; >1 means the scene was split and the
+   * worker uploads each part for the optimizer to merge.
+   */
+  parts: string[];
   /** Original payload, with paths still present. Kept in-memory only —
    * never persisted into a Prisma column nor sent to the API. */
   rawReport: Record<string, unknown>;
 };
 
+export const MAX_PARTS = 10_000;
 export const MAX_MISSING_BASENAMES = 50;
 export const MAX_UNSUPPORTED_CLASSES = 20;
 export const MAX_WARNINGS = 20;
@@ -131,12 +140,22 @@ export function sanitizeMaxReport(raw: unknown): SanitizedReport {
 
   const embeddingAttempts = pickEmbeddingAttempts(obj.embeddingAttempts);
 
+  const splitStrategy =
+    typeof obj.splitStrategy === 'string' && obj.splitStrategy.length > 0
+      ? obj.splitStrategy.slice(0, 16)
+      : 'off';
+  // Parts come from the MAXScript as basenames; re-run through toBasename as a
+  // defensive measure so a path can never reach the worker's upload key.
+  const parts = uniqueBasenames(obj.parts, MAX_PARTS).filter((p) => /\.glb$/i.test(p));
+
   return {
     success,
     outputFileSize,
     objectCount,
     materialCount,
     warnings,
+    splitStrategy,
+    parts,
     textureDiagnostics: {
       bitmapTextureCount,
       existingBitmapCount,

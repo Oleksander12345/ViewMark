@@ -171,11 +171,16 @@ export async function processModelJob({
     // failure (e.g. an unsupported extension) must not leave the model without
     // a viewable package. Best-effort: failures set `viewerAssetError` and
     // don't block READY.
+    // Split-export MAX: the converter wrote each part's key onto metadata.
+    // Optimize every part and merge their packages. Absent → single processedKey.
+    const conversionParts = readConversionParts(mv.metadata);
+
     await runScenePackageBuild({
       prisma,
       storage,
       modelVersionId,
       processedKey,
+      ...(conversionParts.length > 0 ? { processedKeys: conversionParts } : {}),
       // Opt-in (env) until the streaming collector is the proven default. Falls
       // back to the buffered path for geometry it can't stream.
       streaming: process.env.VIEWMARK_STREAMING === '1',
@@ -236,4 +241,16 @@ export async function processModelJob({
     ]);
     throw err;
   }
+}
+
+/**
+ * Read split-export part keys off ModelVersion.metadata (written by the
+ * max-converter as `conversionParts`). Returns [] when absent/invalid so the
+ * caller falls back to the single `processedKey`.
+ */
+function readConversionParts(metadata: unknown): string[] {
+  if (!metadata || typeof metadata !== 'object') return [];
+  const raw = (metadata as Record<string, unknown>).conversionParts;
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((k): k is string => typeof k === 'string' && k.length > 0);
 }
