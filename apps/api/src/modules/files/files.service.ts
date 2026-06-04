@@ -6,16 +6,25 @@ import {
   SUPPORTED_UPLOAD_FORMATS,
   type ModelSourceFormat,
 } from '@viewmark/shared';
-import type { StorageAdapter } from '@viewmark/storage';
+import type { SignedUpload, StorageAdapter } from '@viewmark/storage';
 import { extname } from 'node:path';
 
 import { STORAGE } from '../storage/storage.module';
 
-export type UploadedModelFile = {
-  buffer: Buffer;
+/**
+ * Just the fields needed to validate an upload and pick a storage key.
+ * Shared by the legacy multipart path (which also carries a buffer) and the
+ * presigned-init path (metadata only — bytes go straight to storage).
+ */
+export type ModelUploadMetadata = {
   originalName: string;
-  mimeType: string;
   size: number;
+  mimeType?: string;
+};
+
+export type UploadedModelFile = ModelUploadMetadata & {
+  buffer: Buffer;
+  mimeType: string;
 };
 
 @Injectable()
@@ -28,7 +37,7 @@ export class FilesService {
    * Recognized but not yet supported (.fbx/.obj) return a clean
    * "coming soon" error rather than a generic 400.
    */
-  validateModelUpload(file: UploadedModelFile): {
+  validateModelUpload(file: ModelUploadMetadata): {
     sourceFormat: ModelSourceFormat;
     extension: string;
   } {
@@ -94,5 +103,19 @@ export class FilesService {
 
   async getPublicUrl(key: string): Promise<string> {
     return this.storage.getPublicUrl(key);
+  }
+
+  /**
+   * Mint a direct-to-storage upload instruction for the browser. The bytes
+   * never traverse the API process — they go straight to S3/MinIO (or, in
+   * local dev, to the `/local-upload` proxy route).
+   */
+  async getSignedUploadUrl(key: string, contentType?: string): Promise<SignedUpload> {
+    return this.storage.getSignedUploadUrl({
+      key,
+      // A concrete content-type makes the S3 signature deterministic and is
+      // echoed back so the browser sends exactly this header.
+      contentType: contentType?.trim() || 'application/octet-stream',
+    });
   }
 }

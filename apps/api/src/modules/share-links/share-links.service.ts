@@ -4,7 +4,7 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import type { ShareLinkDto, ViewerPayloadDto } from '@viewmark/contracts';
+import type { ShareLinkDto, ViewerIssuesPageDto, ViewerPayloadDto, ViewerSceneIssueDto } from '@viewmark/contracts';
 import { nanoid } from 'nanoid';
 
 import { CommentsService } from '../comments/comments.service';
@@ -117,6 +117,14 @@ export class ShareLinksService {
     // `ai.summary` is excluded entirely: it carries a client-friendly
     // restatement plus designer-facing recommendations that should not
     // leak through a share link until the designer has reviewed it.
+    //
+    // Lazy loading: the payload carries only the top-50 most severe issues
+    // (enough for the pin overlay); the full list is fetched lazily through
+    // GET /share-links/:shareId/issues when the side panel opens.
+    const PAYLOAD_ISSUES_CAP = 50;
+    const issueCount = await this.prisma.sceneIssue.count({
+      where: { modelVersionId: modelVersion.id, status: 'OPEN', type: { not: 'ai.summary' } },
+    });
     const issuesRaw = await this.prisma.sceneIssue.findMany({
       where: {
         modelVersionId: modelVersion.id,
@@ -124,16 +132,9 @@ export class ShareLinksService {
         type: { not: 'ai.summary' },
       },
       orderBy: [{ severity: 'desc' }, { createdAt: 'desc' }],
+      take: PAYLOAD_ISSUES_CAP,
     });
-    const issues = issuesRaw.map((row) => ({
-      id: row.id,
-      type: row.type,
-      severity: row.severity,
-      title: row.title,
-      description: row.description,
-      meshName: row.meshName,
-      position: parsePosition(row.positionJson),
-    }));
+    const issues = issuesRaw.map((row) => toViewerIssueDto(row));
 
     return {
       shareId: link.shareId,
@@ -158,6 +159,54 @@ export class ShareLinksService {
       },
       comments,
       issues,
+      issueCount,
+    };
+  }
+
+  /**
+   * Public paginated issues endpoint — called lazily by the viewer when the
+   * side panel opens rather than up-front. The share link must exist and not
+   * be revoked; no auth beyond that.
+   */
+  async getIssuesPage(
+    shareId: string,
+    page: number,
+    pageSize: number,
+  ): Promise<ViewerIssuesPageDto> {
+    const link = await this.prisma.shareLink.findUnique({
+      where: { shareId },
+      include: { project: { include: { activeModelVersion: true } } },
+    });
+    if (!link || link.revokedAt) throw new NotFoundException('Share link not found');
+    if (link.expiresAt && link.expiresAt < new Date()) {
+      throw new ForbiddenException('Share link expired');
+    }
+    const modelVersion = link.project.activeModelVersion;
+    if (!modelVersion || modelVersion.status !== 'READY') {
+      throw new NotFoundException('Model version is not ready');
+    }
+    const modelVersionId = modelVersion.id;
+
+    const where = {
+      modelVersionId,
+      status: 'OPEN' as const,
+      type: { not: 'ai.summary' as const },
+    };
+    const total = await this.prisma.sceneIssue.count({ where });
+    const rows = await this.prisma.sceneIssue.findMany({
+      where,
+      orderBy: [{ severity: 'desc' }, { createdAt: 'desc' }],
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+    });
+
+    return {
+      shareId,
+      total,
+      page,
+      pageSize,
+      totalPages: Math.ceil(total / pageSize),
+      issues: rows.map((row) => toViewerIssueDto(row)),
     };
   }
 
@@ -192,6 +241,26 @@ function parsePosition(raw: unknown): { x: number; y: number; z: number } | null
   const p = raw as Record<string, unknown>;
   if (typeof p.x !== 'number' || typeof p.y !== 'number' || typeof p.z !== 'number') return null;
   return { x: p.x, y: p.y, z: p.z };
+}
+
+function toViewerIssueDto(row: {
+  id: string;
+  type: string;
+  severity: string;
+  title: string;
+  description: string;
+  meshName: string | null;
+  positionJson: unknown;
+}): ViewerSceneIssueDto {
+  return {
+    id: row.id,
+    type: row.type as ViewerSceneIssueDto['type'],
+    severity: row.severity as ViewerSceneIssueDto['severity'],
+    title: row.title,
+    description: row.description,
+    meshName: row.meshName,
+    position: parsePosition(row.positionJson),
+  };
 }
 
 function toShareLinkDto(row: {

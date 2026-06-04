@@ -317,6 +317,28 @@ export function extractFrustumPlanes(
   return out;
 }
 
+/**
+ * Quick bounding-sphere vs frustum cull. Returns false only when the sphere is
+ * fully outside some plane (false-negative-free, conservative). Used for
+ * per-instance culling, where building an AABB per instance is wasteful.
+ */
+export function sphereIntersectsFrustum(
+  cx: number,
+  cy: number,
+  cz: number,
+  radius: number,
+  planes: FrustumPlanes,
+): boolean {
+  for (let i = 0; i < 6; i++) {
+    const a = planes[i * 4]!;
+    const b = planes[i * 4 + 1]!;
+    const c = planes[i * 4 + 2]!;
+    const d = planes[i * 4 + 3]!;
+    if (a * cx + b * cy + c * cz + d < -radius) return false;
+  }
+  return true;
+}
+
 function setPlane(out: FrustumPlanes, i: number, a: number, b: number, c: number, d: number): void {
   const inv = 1 / Math.hypot(a, b, c);
   out[i * 4] = a * inv;

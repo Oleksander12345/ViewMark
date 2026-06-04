@@ -1,7 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
-import type { ModelVersionDto } from '@viewmark/contracts';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import type { InitUploadResponseDto, ModelVersionDto } from '@viewmark/contracts';
 import type {
   ConversionProvider,
+  InitUploadInput,
   ModelSourceFormat,
   ModelVersionStatus,
 } from '@viewmark/shared';
@@ -90,6 +91,92 @@ export class ModelVersionsService {
     // Re-read to surface the latest status the enqueue step set (QUEUED).
     const final = await this.prisma.modelVersion.findUnique({ where: { id: updated.id } });
     return toDto(final ?? updated);
+  }
+
+  /**
+   * Phase 1 of the direct-to-storage upload. Validates the file metadata,
+   * creates the ModelVersion row in `UPLOADING`, and returns a presigned
+   * upload instruction. NO bytes touch the API process — the browser PUTs
+   * them straight to storage, then calls `completeUpload`.
+   */
+  async initUpload(
+    workspaceId: string,
+    projectId: string,
+    input: InitUploadInput,
+  ): Promise<InitUploadResponseDto> {
+    // Backpressure: refuse to start a new upload when the processing queues are
+    // saturated, so we never accumulate uploaded-but-stuck files. The client
+    // pauses on 429 and retries once the gate reopens.
+    await this.processing.assertCapacityAvailable();
+    const project = await this.projects.get(workspaceId, projectId);
+    const { sourceFormat, extension } = this.files.validateModelUpload({
+      originalName: input.fileName,
+      size: input.size,
+      mimeType: input.contentType,
+    });
+
+    const latest = await this.prisma.modelVersion.findFirst({
+      where: { projectId: project.id },
+      orderBy: { version: 'desc' },
+      select: { version: true },
+    });
+    const nextVersion = (latest?.version ?? 0) + 1;
+
+    const created = await this.prisma.modelVersion.create({
+      data: {
+        projectId: project.id,
+        version: nextVersion,
+        sourceFormat: sourceFormat as ModelSourceFormat,
+        status: 'UPLOADING',
+        originalKey: '',
+        originalFileName: input.fileName,
+        originalSize: input.size,
+      },
+    });
+
+    const key = this.files.buildOriginalKey(project.id, created.id, extension);
+    const updated = await this.prisma.modelVersion.update({
+      where: { id: created.id },
+      data: { originalKey: key },
+    });
+
+    const upload = await this.files.getSignedUploadUrl(key, input.contentType);
+    return { modelVersion: toDto(updated), upload };
+  }
+
+  /**
+   * Phase 2 of the direct-to-storage upload. Confirms the bytes actually
+   * landed in storage, then enqueues processing. Idempotent: re-calling
+   * after the version has already left `UPLOADING` is a no-op that returns
+   * the current state.
+   */
+  async completeUpload(
+    workspaceId: string,
+    projectId: string,
+    modelVersionId: string,
+  ): Promise<ModelVersionDto> {
+    const project = await this.projects.get(workspaceId, projectId);
+    const mv = await this.prisma.modelVersion.findUnique({ where: { id: modelVersionId } });
+    if (!mv || mv.projectId !== project.id) {
+      throw new NotFoundException('Model version not found');
+    }
+
+    // Already completed (QUEUED/CONVERTING/READY/...) — don't double-enqueue.
+    if (mv.status !== 'UPLOADING') {
+      return toDto(mv);
+    }
+
+    const exists = await this.files.exists(mv.originalKey);
+    if (!exists) {
+      throw new BadRequestException(
+        'Uploaded file was not found in storage. The upload may have failed — please retry.',
+      );
+    }
+
+    await this.processing.enqueueForModelVersion(mv.id, mv.sourceFormat as ModelSourceFormat);
+
+    const final = await this.prisma.modelVersion.findUnique({ where: { id: mv.id } });
+    return toDto(final ?? mv);
   }
 
   async reprocess(modelVersionId: string): Promise<{ processingJobId: string }> {

@@ -1,9 +1,13 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { Document, NodeIO, WebIO } from '@gltf-transform/core';
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 
 import { CHUNK_HEADER_BYTES, decodeChunk } from '@viewmark/scene';
 
-import { optimizeDocument, optimizeGlb } from '../src';
+import { optimizeDocument, optimizeGlb, optimizeGlbFile } from '../src';
 
 void NodeIO;
 void WebIO;
@@ -47,7 +51,10 @@ describe('optimizer — unit triangle', () => {
   it('emits one chunk + one object + one material', async () => {
     const r = await optimizeDocument(makeUnitTriangleDoc());
     expect(r.manifest.chunks).toHaveLength(1);
-    expect(r.manifest.objects).toHaveLength(1);
+    // Objects live in the sidecar now; the manifest only points at it.
+    expect(r.objects).toHaveLength(1);
+    expect(r.manifest.objects).toHaveLength(0);
+    expect(r.manifest.objectsUri).toBe('objects.bin');
     // Default material + the red one.
     expect(r.manifest.materials.length).toBe(2);
     expect(r.manifest.warnings).toEqual([]);
@@ -61,7 +68,11 @@ describe('optimizer — unit triangle', () => {
     expect(decoded.vertexCount).toBe(3);
     expect(decoded.indexCount).toBe(3);
     expect(bin!.byteLength).toBeGreaterThanOrEqual(CHUNK_HEADER_BYTES);
-    expect(Array.from(decoded.positions)).toEqual([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+    // Quantised positions may have rounding error ≤ range/65534 ≈ 1.5e-5.
+    const expected = [0, 0, 0, 1, 0, 0, 0, 1, 0];
+    for (let i = 0; i < expected.length; i++) {
+      expect(decoded.positions[i]).toBeCloseTo(expected[i]!, 3);
+    }
   });
 
   it('manifest bounds union covers the chunk', async () => {
@@ -89,6 +100,23 @@ describe('optimizeGlb — round-trips through a real GLB buffer', () => {
     const glb = await io.writeBinary(doc);
     const r = await optimizeGlb(glb);
     expect(r.manifest.chunks).toHaveLength(1);
+    expect(r.manifest.stats.triangleCount).toBe(1);
+  });
+});
+
+describe('optimizeGlbFile — reads a GLB from disk', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vm-opt-test-'));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  it('produces the same package as the buffer path', async () => {
+    const doc = makeUnitTriangleDoc();
+    const glb = await new NodeIO().writeBinary(doc);
+    const path = join(dir, 'tri.glb');
+    writeFileSync(path, glb);
+
+    const r = await optimizeGlbFile(path);
+    expect(r.manifest.chunks).toHaveLength(1);
+    expect(r.objects).toHaveLength(1);
     expect(r.manifest.stats.triangleCount).toBe(1);
   });
 });

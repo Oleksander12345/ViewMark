@@ -13,6 +13,29 @@ export type StorageObject = {
 };
 
 /**
+ * A short-lived instruction the browser uses to upload a file directly to
+ * the object store, bypassing the API process.
+ *
+ *  - S3/MinIO: `url` is a presigned PUT URL pointing at the bucket.
+ *  - Local dev: `url` points at the API's `/local-upload/<key>` route, which
+ *    streams the body into the filesystem adapter.
+ *
+ * The browser must PUT the raw file bytes to `url` and echo every header in
+ * `headers` (notably `content-type`, which is part of the S3 signature).
+ */
+export type SignedUpload = {
+  url: string;
+  method: 'PUT';
+  headers?: Record<string, string>;
+};
+
+export type SignedUploadInput = {
+  key: string;
+  contentType?: string;
+  expiresInSeconds?: number;
+};
+
+/**
  * Abstraction over the object store. Implementations: local filesystem
  * (dev) and S3-compatible (MinIO/S3/R2/etc).
  */
@@ -23,6 +46,11 @@ export interface StorageAdapter {
   exists(key: string): Promise<boolean>;
   /** Returns a URL the browser can fetch. May be signed; may be public. */
   getPublicUrl(key: string, opts?: { expiresInSeconds?: number }): Promise<string>;
+  /**
+   * Returns an instruction the browser uses to upload bytes directly to the
+   * store (presigned PUT for S3/MinIO, or an API-proxied PUT for local dev).
+   */
+  getSignedUploadUrl(input: SignedUploadInput): Promise<SignedUpload>;
 }
 
 export type StorageProvider = 'local' | 's3';

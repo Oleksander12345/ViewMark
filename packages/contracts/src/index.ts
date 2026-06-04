@@ -20,6 +20,18 @@ export type ProjectDto = {
   updatedAt: string;
 };
 
+/**
+ * Queue-capacity snapshot for upload backpressure. When `accepting` is false
+ * the client should pause submitting new uploads until it flips back true.
+ */
+export type ProcessingCapacityDto = {
+  accepting: boolean;
+  /** Combined pending+active jobs across the conversion + processing queues. */
+  depth: number;
+  highWater: number;
+  lowWater: number;
+};
+
 export type ModelVersionDto = {
   id: string;
   projectId: string;
@@ -34,6 +46,32 @@ export type ModelVersionDto = {
   conversionFinishedAt: string | null;
   createdAt: string;
   updatedAt: string;
+};
+
+/**
+ * Instruction returned by `POST /projects/:id/model-versions/init`. The
+ * browser PUTs the raw file bytes to `url`, echoing every header in `headers`
+ * (notably `content-type`, which is part of the S3 signature), then calls the
+ * `complete` endpoint.
+ *
+ *  - S3/MinIO: `url` is a presigned PUT URL pointing straight at the bucket,
+ *    so bytes never traverse the API process.
+ *  - Local dev: `url` points at the API's `/local-upload/<key>` proxy route.
+ */
+export type SignedUploadDto = {
+  url: string;
+  method: 'PUT';
+  headers?: Record<string, string>;
+};
+
+/**
+ * Response from `POST /projects/:id/model-versions/init`. The `ModelVersion`
+ * row already exists (status `UPLOADING`); it transitions to `QUEUED` only
+ * after the matching `complete` call confirms the bytes landed in storage.
+ */
+export type InitUploadResponseDto = {
+  modelVersion: ModelVersionDto;
+  upload: SignedUploadDto;
 };
 
 export type ShareLinkDto = {
@@ -346,6 +384,21 @@ export type ViewerSceneIssueDto = {
 };
 
 /**
+ * Paged response from `GET /share-links/:shareId/issues`.
+ * The full issues list is fetched lazily when the viewer side panel opens,
+ * rather than up-front in the share-link payload (which used to carry all
+ * 12 000+ issues for large scenes).
+ */
+export type ViewerIssuesPageDto = {
+  shareId: string;
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  issues: ViewerSceneIssueDto[];
+};
+
+/**
  * Public pointer to the WebGPU-native scene package the viewer should
  * load first. `modelUrl` (legacy processed GLB) is kept as a fallback
  * so the Babylon dev-only path still works behind `?engine=babylon`.
@@ -370,5 +423,13 @@ export type ViewerPayloadDto = {
     viewerAsset: ViewerAssetDto | null;
   };
   comments: CommentDto[];
+  /**
+   * Top-severity issues for the pin overlay only (capped at 50). The full
+   * list is fetched lazily via `GET /share-links/:shareId/issues` when the
+   * side panel opens. Use `issueCount` to know the total.
+   */
   issues: ViewerSceneIssueDto[];
+  /** Total OPEN issue count (excludes ai.summary). Used to render the HUD
+   * badge without loading the full list. */
+  issueCount: number;
 };

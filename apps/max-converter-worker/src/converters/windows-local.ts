@@ -4,12 +4,16 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 
+import { enqueueModelProcessing } from '../queue';
 import { logJob } from '../log';
-import { sanitizeMaxReport, type SanitizedReport } from './report-parser';
-import { markConverting, markFailed, markReady } from './state';
+import { BoundedCapture } from './bounded-output';
+import { parseMaxReportJson, sanitizeMaxReport, type SanitizedReport } from './report-parser';
+import { markConverted, markConverting, markFailed } from './state';
 import type { ConversionResult, ConverterDeps } from './types';
 
 const DEFAULT_TIMEOUT_MS = 15 * 60 * 1000; // 15 min
+/** Default cap on captured stdout/stderr (chars). Keeps head+tail, drops middle. */
+const DEFAULT_LOG_CAP_CHARS = 1_000_000; // ~1 MB per stream
 const MODE = 'windows-local' as const;
 
 type WindowsConfig = {
@@ -19,9 +23,15 @@ type WindowsConfig = {
   tempBaseDir: string;
   timeoutMs: number;
   keepFailedTemp: boolean;
+  logCapChars: number;
+  /** 'off' (single export) | 'selected' | 'merge'. Bounds 3ds Max peak RAM. */
+  splitStrategy: string;
+  /** Nodes per exported part when splitting. */
+  splitBatchNodes: number;
 };
 
 function readConfig(env: NodeJS.ProcessEnv): WindowsConfig {
+  const splitStrategy = (env.MAX_SPLIT_STRATEGY ?? 'off').toLowerCase();
   return {
     batchExe: env.MAX_3DSMAX_BATCH_PATH,
     maxExe: env.MAX_3DSMAX_EXE_PATH,
@@ -29,6 +39,9 @@ function readConfig(env: NodeJS.ProcessEnv): WindowsConfig {
     tempBaseDir: env.MAX_CONVERTER_TEMP_DIR ?? 'C:\\viewmark\\tmp',
     timeoutMs: Number(env.MAX_CONVERTER_TIMEOUT_MS ?? DEFAULT_TIMEOUT_MS),
     keepFailedTemp: env.MAX_CONVERTER_KEEP_FAILED_TEMP === 'true',
+    logCapChars: Number(env.MAX_CONVERTER_LOG_CAP_BYTES ?? DEFAULT_LOG_CAP_CHARS),
+    splitStrategy: ['off', 'selected', 'merge'].includes(splitStrategy) ? splitStrategy : 'off',
+    splitBatchNodes: Math.max(1, Number(env.MAX_SPLIT_BATCH_NODES ?? 2000) || 2000),
   };
 }
 
@@ -176,6 +189,10 @@ export async function convertWindowsLocalJob({
           `input:${toMaxCliPath(inputPath)}`,
           '-mxsString',
           `output:${toMaxCliPath(outputPath)}`,
+          '-mxsString',
+          `splitStrategy:${cfg.splitStrategy}`,
+          '-mxsString',
+          `splitBatchNodes:${cfg.splitBatchNodes}`,
         ]
       : ['-U', 'MAXScript', cfg.scriptPath, '-q', '-silent', '-mip'];
     provider = useBatch ? 'MAXSCRIPT_3DSMAXBATCH' : 'MAXSCRIPT_3DSMAX';
@@ -183,40 +200,79 @@ export async function convertWindowsLocalJob({
     // contain credentials.
     commandStr = `${exe} ${args.map((a) => `"${a}"`).join(' ')}`;
 
-    const { exitCode, stdout, stderr } = await runWithTimeout(exe, args, cfg.timeoutMs);
+    const { exitCode, stdout, stderr } = await runWithTimeout(
+      exe,
+      args,
+      cfg.timeoutMs,
+      cfg.logCapChars,
+    );
     await writeFile(stdoutPath, stdout);
     await writeFile(stderrPath, stderr);
 
     if (exitCode !== 0) {
       throw new Error(`3ds Max exited with code ${exitCode}. See logs at ${stderrPath}`);
     }
-    if (!existsSync(outputPath) || statSync(outputPath).size === 0) {
-      throw new Error(
-        'MAXScript finished but no .glb was produced. ' +
-          'Check for missing plugins or unsupported renderer-specific materials.',
-      );
-    }
 
+    // Parse the report first — it tells us whether the export was split into
+    // parts (part.000.glb, …) instead of a single out.glb.
     let sanitizedReport: SanitizedReport | null = null;
     if (existsSync(reportPath)) {
       try {
-        const raw = JSON.parse(await readFile(reportPath, 'utf8'));
+        const raw = parseMaxReportJson(await readFile(reportPath, 'utf8'));
         sanitizedReport = sanitizeMaxReport(raw);
       } catch {
         sanitizedReport = null;
       }
     }
 
-    const processedKey = `projects/${mv.projectId}/versions/${mv.id}/processed.glb`;
-    const size = statSync(outputPath).size;
-    await storage.put({
-      key: processedKey,
-      body: createReadStream(outputPath),
-      contentType: 'model/gltf-binary',
-      size,
-    });
-    const ok = await storage.exists(processedKey);
-    if (!ok) throw new Error(`Failed to store processed asset at "${processedKey}"`);
+    const baseKey = `projects/${mv.projectId}/versions/${mv.id}`;
+    const useSplit = cfg.splitStrategy !== 'off' && (sanitizedReport?.parts.length ?? 0) > 0;
+
+    // `processedKey` is the PRIMARY GLB (compat: exists/size checks, viewer
+    // Babylon fallback). For a split export it's part 0; `conversionParts`
+    // carries every part for the optimizer to merge.
+    let processedKey: string;
+    let primarySize: number;
+    let conversionParts: string[] | undefined;
+
+    if (useSplit) {
+      const partKeys: string[] = [];
+      for (const baseName of sanitizedReport!.parts) {
+        const partPath = join(tempDir, baseName);
+        if (!existsSync(partPath) || statSync(partPath).size === 0) {
+          throw new Error(`Split export listed "${baseName}" but the file is missing or empty.`);
+        }
+        const partKey = `${baseKey}/parts/${baseName}`;
+        await storage.put({
+          key: partKey,
+          body: createReadStream(partPath),
+          contentType: 'model/gltf-binary',
+          size: statSync(partPath).size,
+        });
+        partKeys.push(partKey);
+      }
+      conversionParts = partKeys;
+      processedKey = partKeys[0]!;
+      primarySize = statSync(join(tempDir, sanitizedReport!.parts[0]!)).size;
+    } else {
+      if (!existsSync(outputPath) || statSync(outputPath).size === 0) {
+        throw new Error(
+          'MAXScript finished but no .glb was produced. ' +
+            'Check for missing plugins or unsupported renderer-specific materials.',
+        );
+      }
+      processedKey = `${baseKey}/processed.glb`;
+      primarySize = statSync(outputPath).size;
+      await storage.put({
+        key: processedKey,
+        body: createReadStream(outputPath),
+        contentType: 'model/gltf-binary',
+        size: primarySize,
+      });
+      const ok = await storage.exists(processedKey);
+      if (!ok) throw new Error(`Failed to store processed asset at "${processedKey}"`);
+    }
+    const size = primarySize;
 
     const logsKeyCandidate = `projects/${mv.projectId}/versions/${mv.id}/conversion-logs.txt`;
     await storage.put({
@@ -246,14 +302,16 @@ export async function convertWindowsLocalJob({
         : null,
       processedSize: size,
       tempDir,
+      // When the scene was split, the optimizer must consume + merge every part;
+      // process-model reads this off ModelVersion.metadata. Absent for single export.
+      ...(conversionParts ? { conversionParts } : {}),
     };
 
-    await markReady(prisma, {
+    await markConverted(prisma, {
       modelVersionId,
       processingJobId,
       processedKey,
       provider,
-      projectId: mv.projectId,
       runResult,
       contextPatch: {
         outputFileSize: size,
@@ -264,6 +322,18 @@ export async function convertWindowsLocalJob({
       },
       logsKey,
     });
+    // Hand off to the model-processing pipeline (optimize → scene package →
+    // analyze → READY) — the same path native GLB uploads take. Without this,
+    // converted MAX versions reached READY with no viewable scene package.
+    await enqueueModelProcessing(
+      prisma,
+      {
+        host: env.REDIS_HOST ?? 'localhost',
+        port: Number(env.REDIS_PORT ?? 6379),
+        password: env.REDIS_PASSWORD || undefined,
+      },
+      modelVersionId,
+    );
 
     const finishedAt = new Date();
     logJob({
@@ -321,21 +391,25 @@ function runWithTimeout(
   exe: string,
   args: string[],
   timeoutMs: number,
+  logCapChars: number,
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
   return new Promise((resolveProm, rejectProm) => {
     const child = spawn(exe, args, { windowsHide: true });
-    let stdout = '';
-    let stderr = '';
+    // Bound the captured logs so a chatty 3ds Max run can't grow stdout/stderr
+    // unbounded in RAM right next to a 3ds Max process that's already near its
+    // memory ceiling. Keeps the head + tail (where errors live), drops the middle.
+    const stdout = new BoundedCapture(logCapChars);
+    const stderr = new BoundedCapture(logCapChars);
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
       rejectProm(new Error(`3ds Max exceeded ${timeoutMs}ms timeout`));
     }, timeoutMs);
 
     child.stdout.on('data', (d: Buffer) => {
-      stdout += d.toString();
+      stdout.push(d.toString());
     });
     child.stderr.on('data', (d: Buffer) => {
-      stderr += d.toString();
+      stderr.push(d.toString());
     });
     child.on('error', (err) => {
       clearTimeout(timer);
@@ -343,7 +417,7 @@ function runWithTimeout(
     });
     child.on('close', (code) => {
       clearTimeout(timer);
-      resolveProm({ exitCode: code ?? -1, stdout, stderr });
+      resolveProm({ exitCode: code ?? -1, stdout: stdout.toString(), stderr: stderr.toString() });
     });
   });
 }

@@ -4,13 +4,25 @@ import { dirname, join, resolve } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { Readable } from 'node:stream';
 
-import type { PutObjectInput, StorageAdapter, StorageObject } from './types';
+import type {
+  PutObjectInput,
+  SignedUpload,
+  SignedUploadInput,
+  StorageAdapter,
+  StorageObject,
+} from './types';
 
 export type LocalStorageOptions = {
   /** Absolute path where files are stored. */
   baseDir: string;
   /** Base URL the web app can use to fetch files (must serve baseDir). */
   publicBaseUrl: string;
+  /**
+   * Base URL of the API's `PUT /local-upload` proxy route. The browser PUTs
+   * bytes to `${uploadBaseUrl}/<key>` and the API streams them into baseDir.
+   * Defaults to `<origin of publicBaseUrl>/local-upload`.
+   */
+  uploadBaseUrl?: string;
 };
 
 /**
@@ -20,10 +32,14 @@ export type LocalStorageOptions = {
 export class LocalStorageAdapter implements StorageAdapter {
   private readonly baseDir: string;
   private readonly publicBaseUrl: string;
+  private readonly uploadBaseUrl: string;
 
   constructor(opts: LocalStorageOptions) {
     this.baseDir = resolve(opts.baseDir);
     this.publicBaseUrl = opts.publicBaseUrl.replace(/\/$/, '');
+    this.uploadBaseUrl = (
+      opts.uploadBaseUrl ?? `${originOf(this.publicBaseUrl)}/local-upload`
+    ).replace(/\/$/, '');
   }
 
   private resolvePath(key: string): string {
@@ -65,5 +81,30 @@ export class LocalStorageAdapter implements StorageAdapter {
 
   async getPublicUrl(key: string): Promise<string> {
     return `${this.publicBaseUrl}/${key.replace(/^\/+/, '')}`;
+  }
+
+  async getSignedUploadUrl(input: SignedUploadInput): Promise<SignedUpload> {
+    // Local dev has no real presigning: point the browser at the API's
+    // `/local-upload/<key>` proxy. Each path segment is encoded so keys with
+    // unusual characters survive the round-trip; the proxy re-decodes them.
+    const encodedKey = input.key
+      .replace(/^\/+/, '')
+      .split('/')
+      .map((seg) => encodeURIComponent(seg))
+      .join('/');
+    return {
+      url: `${this.uploadBaseUrl}/${encodedKey}`,
+      method: 'PUT',
+      headers: input.contentType ? { 'content-type': input.contentType } : undefined,
+    };
+  }
+}
+
+/** Best-effort origin extraction; falls back to the input on parse failure. */
+function originOf(url: string): string {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return url;
   }
 }

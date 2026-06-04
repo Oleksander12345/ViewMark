@@ -8,7 +8,13 @@ import {
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import type { Readable } from 'node:stream';
 
-import type { PutObjectInput, StorageAdapter, StorageObject } from './types';
+import type {
+  PutObjectInput,
+  SignedUpload,
+  SignedUploadInput,
+  StorageAdapter,
+  StorageObject,
+} from './types';
 
 export type S3StorageOptions = {
   endpoint?: string;
@@ -100,5 +106,25 @@ export class S3StorageAdapter implements StorageAdapter {
       new GetObjectCommand({ Bucket: this.bucket, Key: key }),
       { expiresIn },
     );
+  }
+
+  async getSignedUploadUrl(input: SignedUploadInput): Promise<SignedUpload> {
+    const expiresIn = input.expiresInSeconds ?? 60 * 30; // 30 min default
+    // ContentType is bound into the signature: the browser MUST send the same
+    // header on its PUT, so we echo it back via `headers`.
+    const url = await getSignedUrl(
+      this.client,
+      new PutObjectCommand({
+        Bucket: this.bucket,
+        Key: input.key,
+        ContentType: input.contentType,
+      }),
+      { expiresIn },
+    );
+    return {
+      url,
+      method: 'PUT',
+      headers: input.contentType ? { 'content-type': input.contentType } : undefined,
+    };
   }
 }

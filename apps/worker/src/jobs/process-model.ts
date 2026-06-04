@@ -55,10 +55,14 @@ export async function processModelJob({
     throw new Error(error);
   }
 
-  // Wrong worker: this queue is for native GLB/GLTF. If a MAX version landed
-  // here, fail cleanly so an operator can investigate.
-  if (mv.sourceFormat !== 'GLB' && mv.sourceFormat !== 'GLTF') {
-    const error = `Wrong worker for ${mv.sourceFormat}: route to max-converter-worker`;
+  // Locate the GLB to optimize. Native GLB/GLTF uploads ARE the GLB
+  // (`originalKey`); converted formats (MAX) carry their GLB at `processedKey`,
+  // written by the max-converter before it hands the version off to this queue.
+  // A MAX version with no `processedKey` reached us before conversion — fail.
+  const isNative = mv.sourceFormat === 'GLB' || mv.sourceFormat === 'GLTF';
+  const glbKey = isNative ? mv.originalKey : mv.processedKey;
+  if (!glbKey) {
+    const error = `No GLB to optimize for ${mv.sourceFormat} (processedKey missing — not converted yet?)`;
     await prisma.$transaction([
       prisma.modelVersion.update({
         where: { id: modelVersionId },
@@ -105,29 +109,23 @@ export async function processModelJob({
   ]);
 
   try {
-    if (!mv.originalKey) {
-      throw new Error('ModelVersion has no originalKey — upload likely failed');
+    const glbExists = await storage.exists(glbKey);
+    if (!glbExists) {
+      throw new Error(`GLB missing in storage: ${glbKey}`);
     }
-    const originalExists = await storage.exists(mv.originalKey);
-    if (!originalExists) {
-      throw new Error(`Original file missing in storage: ${mv.originalKey}`);
+    const glbObject = await storage.get(glbKey);
+    if (!glbObject.size) {
+      throw new Error(`GLB is empty: ${glbKey}`);
     }
-    const originalObject = await storage.get(mv.originalKey);
-    if (!originalObject.size) {
-      throw new Error(`Original file is empty: ${mv.originalKey}`);
-    }
-    originalObject.body.destroy();
+    glbObject.body.destroy();
 
-    // TODO: real optimization pipeline goes here. Today this is a passthrough.
-    const processedKey = mv.originalKey;
-    const processedExists = await storage.exists(processedKey);
-    if (!processedExists) {
-      throw new Error(`Processed file missing in storage: ${processedKey}`);
-    }
+    // The GLB is the processed asset (native upload) or the converter's output
+    // (MAX). The scene package is built from it below.
+    const processedKey = glbKey;
 
     const result = {
       bytesIn: mv.originalSize,
-      bytesOut: mv.originalSize,
+      bytesOut: glbObject.size,
       optimizationsApplied: [] as string[],
     };
 
@@ -139,7 +137,9 @@ export async function processModelJob({
           processedKey,
           metadata: result,
           errorMessage: null,
-          conversionProvider: 'NATIVE_GLB_PASSTHROUGH',
+          // Native GLB/GLTF is a passthrough; for converted formats keep the
+          // provider the converter already recorded (e.g. MAXSCRIPT_3DSMAXBATCH).
+          ...(isNative ? { conversionProvider: 'NATIVE_GLB_PASSTHROUGH' as const } : {}),
         },
       }),
       prisma.processingJob.update({
@@ -166,30 +166,40 @@ export async function processModelJob({
       },
     });
 
-    if (sceneResult.ok) {
-      // Build the WebGPU-native scene package (manifest + chunks) before
-      // the AI step so the viewerAsset is in place by the time the
-      // dashboard polls. Best-effort: failures leave `viewerAssetError`
-      // on the version and don't block READY.
-      await runScenePackageBuild({
-        prisma,
-        storage,
-        modelVersionId,
-        processedKey,
-        onEvent: (event, payload) => {
-          // eslint-disable-next-line no-console
-          console.log(
-            JSON.stringify({
-              ts: new Date().toISOString(),
-              tag: 'glb-worker',
-              event: `scene-package.${event}`,
-              ...payload,
-            }),
-          );
-        },
-      });
+    // Build the WebGPU-native scene package (manifest + chunks). This is the
+    // VIEWABLE asset and is INDEPENDENT of QA analysis — a scene-analysis
+    // failure (e.g. an unsupported extension) must not leave the model without
+    // a viewable package. Best-effort: failures set `viewerAssetError` and
+    // don't block READY.
+    // Split-export MAX: the converter wrote each part's key onto metadata.
+    // Optimize every part and merge their packages. Absent → single processedKey.
+    const conversionParts = readConversionParts(mv.metadata);
 
-      // AI step is best-effort: never throws. Skipped cleanly when disabled.
+    await runScenePackageBuild({
+      prisma,
+      storage,
+      modelVersionId,
+      processedKey,
+      ...(conversionParts.length > 0 ? { processedKeys: conversionParts } : {}),
+      // Opt-in (env) until the streaming collector is the proven default. Falls
+      // back to the buffered path for geometry it can't stream.
+      streaming: process.env.VIEWMARK_STREAMING === '1',
+      onEvent: (event, payload) => {
+        // eslint-disable-next-line no-console
+        console.log(
+          JSON.stringify({
+            ts: new Date().toISOString(),
+            tag: 'glb-worker',
+            event: `scene-package.${event}`,
+            ...payload,
+          }),
+        );
+      },
+    });
+
+    // AI summary needs the analysis output, so it only runs when analysis
+    // succeeded. Best-effort: never throws; skipped cleanly when disabled.
+    if (sceneResult.ok) {
       await runAiSummary({
         prisma,
         provider: aiSummary,
@@ -231,4 +241,16 @@ export async function processModelJob({
     ]);
     throw err;
   }
+}
+
+/**
+ * Read split-export part keys off ModelVersion.metadata (written by the
+ * max-converter as `conversionParts`). Returns [] when absent/invalid so the
+ * caller falls back to the single `processedKey`.
+ */
+function readConversionParts(metadata: unknown): string[] {
+  if (!metadata || typeof metadata !== 'object') return [];
+  const raw = (metadata as Record<string, unknown>).conversionParts;
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((k): k is string => typeof k === 'string' && k.length > 0);
 }

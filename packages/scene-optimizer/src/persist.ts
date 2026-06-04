@@ -1,5 +1,8 @@
+import { gzipSync } from 'node:zlib';
+
+import { OBJECTS_SIDECAR_FILENAME, encodeObjectsTable, type SceneManifest } from '@viewmark/scene';
+
 import type { OptimizeResult, OptimizerWarning } from './optimize';
-import type { SceneManifest } from '@viewmark/scene';
 
 /**
  * Storage adapter shape used by `uploadScenePackage`. Declared locally
@@ -19,17 +22,19 @@ export interface ScenePackageStorage {
 export type UploadScenePackageInput = {
   /** Storage prefix under which `manifest.json` + `chunks/*` + `textures/*` will live. */
   basePath: string;
-  result: Pick<OptimizeResult, 'manifest' | 'chunks' | 'textures'>;
+  result: Pick<OptimizeResult, 'manifest' | 'chunks' | 'textures' | 'objects'>;
 };
 
 export type UploadScenePackageResult = {
   /** Object-storage key of the uploaded manifest. */
   manifestKey: string;
+  /** Object-storage key of the objects sidecar, or null for inline/legacy. */
+  objectsKey: string | null;
   /** Per-chunk keys, indexed by chunk id. */
   chunkKeys: Record<string, string>;
   /** Per-texture keys, indexed by texture id. */
   textureKeys: Record<string, string>;
-  /** Total bytes written across chunks + textures + manifest. */
+  /** Total bytes written across chunks + textures + objects + manifest. */
   bytesWritten: number;
 };
 
@@ -51,12 +56,18 @@ export async function uploadScenePackage(
   const manifestKey = `${base}/manifest.json`;
   const chunkKeys: Record<string, string> = {};
   const textureKeys: Record<string, string> = {};
+  let objectsKey: string | null = null;
 
   let bytesWritten = 0;
 
   for (const [id, bin] of input.result.chunks) {
     const key = `${base}/chunks/${id}.bin`;
-    const buf = Buffer.from(bin.buffer, bin.byteOffset, bin.byteLength);
+    // gzip the chunk for transport: quantised positions + indices compress
+    // well (~40–60%). The loader auto-detects the gzip magic (0x1f 0x8b) and
+    // inflates before decode, so uncompressed legacy chunks (which start with
+    // the "VMCHUNK1" magic) still load. Level 9 — conversion is one-shot.
+    const raw = Buffer.from(bin.buffer, bin.byteOffset, bin.byteLength);
+    const buf = gzipSync(raw, { level: 9 });
     await storage.put({
       key,
       body: buf,
@@ -65,6 +76,10 @@ export async function uploadScenePackage(
     });
     chunkKeys[id] = key;
     bytesWritten += buf.byteLength;
+    // Release this chunk's buffer as soon as it's uploaded so we never hold the
+    // whole chunk set in memory at once — critical headroom for large scenes.
+    // (The caller reads counts off the manifest, not this Map, after upload.)
+    input.result.chunks.delete(id);
   }
 
   for (const [id, tex] of input.result.textures) {
@@ -80,6 +95,27 @@ export async function uploadScenePackage(
     bytesWritten += buf.byteLength;
   }
 
+  // Objects sidecar — written BEFORE the manifest so the viewer can never
+  // observe a manifest whose `objectsUri` points at a not-yet-readable file.
+  // Phase 4: binary format (objects.bin) instead of JSON — 75% smaller,
+  // no JSON.parse / Zod cost on the read side.
+  if (input.result.manifest.objectsUri) {
+    objectsKey = `${base}/${OBJECTS_SIDECAR_FILENAME}`;
+    const encoded    = encodeObjectsTable(input.result.objects);
+    // gzip the sidecar for transport (the loader inflates via maybeGunzip).
+    const objectsBody = gzipSync(
+      Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength),
+      { level: 9 },
+    );
+    await storage.put({
+      key: objectsKey,
+      body: objectsBody,
+      contentType: 'application/octet-stream',
+      size: objectsBody.byteLength,
+    });
+    bytesWritten += objectsBody.byteLength;
+  }
+
   const manifestBody = Buffer.from(JSON.stringify(input.result.manifest), 'utf8');
   await storage.put({
     key: manifestKey,
@@ -89,7 +125,7 @@ export async function uploadScenePackage(
   });
   bytesWritten += manifestBody.byteLength;
 
-  return { manifestKey, chunkKeys, textureKeys, bytesWritten };
+  return { manifestKey, objectsKey, chunkKeys, textureKeys, bytesWritten };
 }
 
 /**

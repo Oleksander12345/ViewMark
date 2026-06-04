@@ -8,6 +8,7 @@ export type StorageEnv = {
   // local
   LOCAL_STORAGE_DIR?: string;
   LOCAL_STORAGE_PUBLIC_URL?: string;
+  LOCAL_STORAGE_UPLOAD_URL?: string;
 
   // s3
   S3_ENDPOINT?: string;
@@ -43,5 +44,6 @@ export function createStorageFromEnv(env: StorageEnv): StorageAdapter {
   return new LocalStorageAdapter({
     baseDir: env.LOCAL_STORAGE_DIR ?? './.storage',
     publicBaseUrl: env.LOCAL_STORAGE_PUBLIC_URL ?? 'http://localhost:4000/storage',
+    uploadBaseUrl: env.LOCAL_STORAGE_UPLOAD_URL,
   });
 }

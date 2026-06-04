@@ -147,6 +147,12 @@ async function main(): Promise<void> {
         password: process.env.REDIS_PASSWORD || undefined,
       },
       concurrency: Number(process.env.MAX_CONVERTER_CONCURRENCY ?? 1),
+      // A 3ds Max conversion of a large .max can take many minutes (the 1GB
+      // stress file took ~11 min) and, under memory pressure, the BullMQ
+      // lock-renewal timer can be starved. The default 30s lock then flags the
+      // job "stalled" and re-runs it — an infinite re-conversion loop on big
+      // files. Hold the lock past the conversion timeout + headroom.
+      lockDuration: Number(process.env.MAX_CONVERTER_TIMEOUT_MS ?? 900000) + 5 * 60 * 1000,
     },
   );
 

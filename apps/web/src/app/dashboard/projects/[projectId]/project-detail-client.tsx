@@ -60,6 +60,7 @@ export function ProjectDetailClient({
   const [intelligenceLoading, setIntelligenceLoading] = useState(false);
 
   const [uploading, setUploading] = useState(false);
+  const [uploadPct, setUploadPct] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [shareUrl, setShareUrl] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -130,14 +131,18 @@ export function ProjectDetailClient({
     const file = e.target.files?.[0];
     if (!file) return;
     setUploading(true);
+    setUploadPct(0);
     setError(null);
     try {
-      const created = await api.uploadModelVersion(project.id, file);
+      const created = await api.uploadModelVersionDirect(project.id, file, ({ loaded, total }) => {
+        setUploadPct(total > 0 ? Math.round((loaded / total) * 100) : null);
+      });
       setModelVersions((prev) => [created, ...prev]);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Upload failed');
     } finally {
       setUploading(false);
+      setUploadPct(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
   }
@@ -220,7 +225,11 @@ export function ProjectDetailClient({
             </p>
           </div>
           <label className="vm-btn-primary cursor-pointer">
-            {uploading ? 'Uploading…' : 'Upload model'}
+            {uploading
+              ? uploadPct === null
+                ? 'Uploading…'
+                : `Uploading… ${uploadPct}%`
+              : 'Upload model'}
             <input
               ref={fileInputRef}
               type="file"

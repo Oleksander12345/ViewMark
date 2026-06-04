@@ -6,3 +6,4 @@ export * from './types';
 export * from './constants';
 export * from './enums';
 export * from './scene-issues';
+export * from './backpressure';

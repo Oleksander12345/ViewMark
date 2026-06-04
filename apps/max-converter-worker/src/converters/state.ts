@@ -148,6 +148,64 @@ export async function markReady(
   ]);
 }
 
+/**
+ * Conversion succeeded, but the version is NOT ready yet: the converter hands
+ * off to the model-processing queue (optimize → scene package → READY). Records
+ * the processed GLB + provider, completes THIS (conversion) job, and re-queues
+ * the version for the optimize stage. Does NOT promote the active version — the
+ * model-processing worker does that once the scene package is built.
+ */
+export async function markConverted(
+  prisma: PrismaClient,
+  args: {
+    modelVersionId: string;
+    processingJobId: string;
+    processedKey: string;
+    provider: ConversionProvider;
+    runResult?: unknown;
+    contextPatch?: Partial<AttemptContext>;
+    logsKey?: string | null;
+  },
+): Promise<void> {
+  const now = new Date();
+  const existing = await prisma.processingJob.findUnique({
+    where: { id: args.processingJobId },
+    select: { metadata: true, startedAt: true },
+  });
+  const durationMs = existing?.startedAt ? now.getTime() - existing.startedAt.getTime() : undefined;
+  const metadata = mergeMetadata(existing?.metadata, {
+    ...args.contextPatch,
+    finishedAt: now.toISOString(),
+    durationMs,
+  });
+
+  await prisma.$transaction([
+    prisma.modelVersion.update({
+      where: { id: args.modelVersionId },
+      data: {
+        // Re-queued for the optimize stage (worker flips to OPTIMIZING → READY).
+        status: 'QUEUED',
+        processedKey: args.processedKey,
+        conversionProvider: args.provider,
+        conversionFinishedAt: now,
+        errorMessage: null,
+        metadata: (args.runResult ?? undefined) as never,
+      },
+    }),
+    prisma.processingJob.update({
+      where: { id: args.processingJobId },
+      data: {
+        status: 'COMPLETED',
+        finishedAt: now,
+        result: (args.runResult ?? undefined) as never,
+        metadata: metadata as never,
+        logsKey: args.logsKey ?? null,
+        errorMessage: null,
+      },
+    }),
+  ]);
+}
+
 export async function markFailed(
   prisma: PrismaClient,
   args: {

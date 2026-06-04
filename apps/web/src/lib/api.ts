@@ -3,12 +3,16 @@ import type {
   CommentDto,
   CommentReplyDto,
   ConversionReportDto,
+  InitUploadResponseDto,
   ModelVersionDto,
+  ProcessingCapacityDto,
   ProjectDto,
   SceneAnalysisResponseDto,
   SceneIssueDto,
   SceneIssueSummaryDto,
   ShareLinkDto,
+  SignedUploadDto,
+  ViewerIssuesPageDto,
   ViewerPayloadDto,
 } from '@viewmark/contracts';
 import type {
@@ -22,6 +26,17 @@ import type {
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 
+/** Error carrying the HTTP status so callers can branch (e.g. 429 backpressure). */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_URL}${path}`, {
     ...init,
@@ -33,7 +48,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     const text = await res.text().catch(() => '');
-    throw new Error(`API ${res.status} ${path}: ${text || res.statusText}`);
+    throw new ApiError(res.status, `API ${res.status} ${path}: ${text || res.statusText}`);
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
@@ -70,6 +85,40 @@ async function requestWithStatus<T>(
   return { status: res.status, body, raw };
 }
 
+export type UploadProgress = { loaded: number; total: number };
+
+/**
+ * PUT a file straight to a signed storage URL (S3/MinIO presigned, or the
+ * local-dev proxy) using XHR so we can report byte-level progress — fetch()
+ * has no upload progress event.
+ */
+function putFileToSignedUrl(
+  upload: SignedUploadDto,
+  file: File,
+  onProgress?: (p: UploadProgress) => void,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open(upload.method, upload.url);
+    for (const [key, value] of Object.entries(upload.headers ?? {})) {
+      xhr.setRequestHeader(key, value);
+    }
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) onProgress?.({ loaded: e.loaded, total: e.total });
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve();
+      } else {
+        reject(new Error(`Upload failed: ${xhr.status} ${xhr.responseText || xhr.statusText}`));
+      }
+    };
+    xhr.onerror = () => reject(new Error('Upload failed: network error'));
+    xhr.onabort = () => reject(new Error('Upload aborted'));
+    xhr.send(file);
+  });
+}
+
 export const api = {
   // Projects
   listProjects: () => request<ProjectDto[]>('/projects'),
@@ -83,6 +132,10 @@ export const api = {
   // Model versions
   listModelVersions: (projectId: string) =>
     request<ModelVersionDto[]>(`/projects/${projectId}/model-versions`),
+  /**
+   * Legacy multipart upload: the file streams through the API process.
+   * Kept for compatibility; prefer `uploadModelVersionDirect`.
+   */
   uploadModelVersion: async (projectId: string, file: File): Promise<ModelVersionDto> => {
     const form = new FormData();
     form.append('file', file);
@@ -91,6 +144,53 @@ export const api = {
       body: form,
     });
   },
+
+  /**
+   * Direct-to-storage upload. Bytes go straight to S3/MinIO (or the local
+   * proxy in dev), never through the API process — so large files no longer
+   * pressure API memory. Three steps: init → PUT (with progress) → complete.
+   */
+  uploadModelVersionDirect: async (
+    projectId: string,
+    file: File,
+    onProgress?: (p: UploadProgress) => void,
+    /** Called while the upload is paused by queue backpressure (429 on init). */
+    onQueueWait?: (waitedSeconds: number) => void,
+  ): Promise<ModelVersionDto> => {
+    const initBody = JSON.stringify({
+      fileName: file.name,
+      size: file.size,
+      contentType: file.type || undefined,
+    });
+    // Backpressure: the API returns 429 from `init` when the processing queues
+    // are saturated. Pause and retry (polling every 5s) until the gate reopens,
+    // rather than uploading a file that would just pile up unprocessed.
+    let init: InitUploadResponseDto | undefined;
+    const POLL_MS = 5000;
+    const MAX_WAITS = 240; // ~20 min ceiling, then surface the error
+    for (let attempt = 0; ; attempt++) {
+      try {
+        init = await request<InitUploadResponseDto>(
+          `/projects/${projectId}/model-versions/init`,
+          { method: 'POST', body: initBody },
+        );
+        break;
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 429 && attempt < MAX_WAITS) {
+          onQueueWait?.((attempt + 1) * (POLL_MS / 1000));
+          await new Promise((r) => setTimeout(r, POLL_MS));
+          continue;
+        }
+        throw e;
+      }
+    }
+    await putFileToSignedUrl(init.upload, file, onProgress);
+    return request<ModelVersionDto>(
+      `/projects/${projectId}/model-versions/${init.modelVersion.id}/complete`,
+      { method: 'POST' },
+    );
+  },
+  getProcessingCapacity: () => request<ProcessingCapacityDto>('/processing/capacity'),
   getModelVersion: (id: string) => request<ModelVersionDto>(`/model-versions/${id}`),
   getModelVersionStatus: (id: string) =>
     request<{ status: ModelVersionDto['status']; errorMessage: string | null }>(
@@ -139,6 +239,8 @@ export const api = {
       body: JSON.stringify(input),
     }),
   resolveShare: (shareId: string) => request<ViewerPayloadDto>(`/share-links/${shareId}`),
+  getShareIssuesPage: (shareId: string, page = 1, pageSize = 100) =>
+    request<ViewerIssuesPageDto>(`/share-links/${shareId}/issues?page=${page}&pageSize=${pageSize}`),
 
   // Comments
   listComments: (modelVersionId: string) =>

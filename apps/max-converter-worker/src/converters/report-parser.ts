@@ -67,17 +67,41 @@ export type SanitizedReport = {
   materialCount: number | null;
   warnings: string[];
   textureDiagnostics: TextureDiagnostics;
+  /** Split strategy the MAXScript ran: 'off' | 'selected' | 'merge'. */
+  splitStrategy: string;
+  /**
+   * Basenames of the .glb parts produced (sanitized to basenames). Empty or a
+   * single entry means a non-split export; >1 means the scene was split and the
+   * worker uploads each part for the optimizer to merge.
+   */
+  parts: string[];
   /** Original payload, with paths still present. Kept in-memory only —
    * never persisted into a Prisma column nor sent to the API. */
   rawReport: Record<string, unknown>;
 };
 
+export const MAX_PARTS = 10_000;
 export const MAX_MISSING_BASENAMES = 50;
 export const MAX_UNSUPPORTED_CLASSES = 20;
 export const MAX_WARNINGS = 20;
 export const MAX_EMBEDDING_ATTEMPTS = 20;
 export const MAX_EMBEDDING_DETAIL = 300;
 export const MAX_WARNING_LENGTH = 500;
+
+/**
+ * Parse MAXScript JSON reports while accepting its long-integer suffix.
+ *
+ * MAXScript formats some integer values as `3128L`, which is not valid
+ * JSON. Keep strict parsing as the normal path, then strip `L` only from
+ * integer tokens immediately followed by JSON punctuation.
+ */
+export function parseMaxReportJson(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return JSON.parse(text.replace(/(-?\d+)L(?=\s*[,}\]])/g, '$1')) as unknown;
+  }
+}
 
 /** Strict-ish: accepts whatever the MAXScript produced, never throws. */
 export function sanitizeMaxReport(raw: unknown): SanitizedReport {
@@ -116,12 +140,22 @@ export function sanitizeMaxReport(raw: unknown): SanitizedReport {
 
   const embeddingAttempts = pickEmbeddingAttempts(obj.embeddingAttempts);
 
+  const splitStrategy =
+    typeof obj.splitStrategy === 'string' && obj.splitStrategy.length > 0
+      ? obj.splitStrategy.slice(0, 16)
+      : 'off';
+  // Parts come from the MAXScript as basenames; re-run through toBasename as a
+  // defensive measure so a path can never reach the worker's upload key.
+  const parts = uniqueBasenames(obj.parts, MAX_PARTS).filter((p) => /\.glb$/i.test(p));
+
   return {
     success,
     outputFileSize,
     objectCount,
     materialCount,
     warnings,
+    splitStrategy,
+    parts,
     textureDiagnostics: {
       bitmapTextureCount,
       existingBitmapCount,

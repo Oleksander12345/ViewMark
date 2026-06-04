@@ -2,8 +2,10 @@ import {
   BoundsSchema,
   SCENE_PACKAGE_VERSION,
   SceneManifestSchema,
+  SceneObjectsTableSchema,
   type Bounds,
   type SceneManifest,
+  type SceneObjectsTable,
 } from './types';
 
 /**
@@ -23,6 +25,29 @@ export function parseManifest(input: unknown): SceneManifest {
 export function tryParseManifest(input: unknown): SceneManifest | null {
   const r = SceneManifestSchema.safeParse(input);
   return r.success ? r.data : null;
+}
+
+/**
+ * Strict parse of the objects sidecar (`objects.json`). Mirrors
+ * {@link parseManifest} for the split-out object table.
+ */
+export function parseObjectsTable(input: unknown): SceneObjectsTable {
+  return SceneObjectsTableSchema.parse(input);
+}
+
+/**
+ * Resolve the effective object table for a manifest, regardless of layout:
+ *   - legacy package → inline `manifest.objects`.
+ *   - split package  → caller must have fetched the sidecar; pass it as
+ *     `sidecar`. When `objectsUri` is set but no sidecar is supplied yet,
+ *     returns `[]` (objects not loaded — picking stays disabled until then).
+ */
+export function resolveObjects(
+  manifest: SceneManifest,
+  sidecar?: SceneObjectsTable | null,
+): SceneObjectsTable {
+  if (manifest.objectsUri) return sidecar ?? [];
+  return manifest.objects;
 }
 
 /**

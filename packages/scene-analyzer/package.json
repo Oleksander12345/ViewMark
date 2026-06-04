@@ -13,9 +13,11 @@
   },
   "dependencies": {
     "@gltf-transform/core": "^4.1.0",
+    "@gltf-transform/extensions": "^4.0.0",
     "@viewmark/db": "workspace:*",
     "@viewmark/shared": "workspace:*",
-    "@viewmark/storage": "workspace:*"
+    "@viewmark/storage": "workspace:*",
+    "meshoptimizer": "^1.1.1"
   },
   "devDependencies": {
     "@types/node": "^20.11.0",
