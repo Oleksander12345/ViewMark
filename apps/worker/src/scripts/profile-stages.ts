@@ -86,10 +86,11 @@ async function main(): Promise<void> {
   const glbPath = process.argv[2];
   const mode = process.argv[3] === 'plain' ? 'plain' : 'instance';
   // 'buffer' (default): decompose the buffered path (holds the GLB in RAM).
-  // 'file': run optimizeGlbFile (temp-file ingest) under one sampler to A/B the
-  //         base-buffer term that temp-file ingest removes.
-  const ingest = process.argv[4] === 'file' ? 'file' : 'buffer';
-  if (!glbPath) throw new Error('usage: profile-stages <glbPath> [instance|plain] [buffer|file]');
+  // 'file':   optimizeGlbFile (temp-file ingest) — A/B the base-buffer term.
+  // 'stream': optimizeGlbFile streaming path — caps RAM at ~one merge bucket.
+  const ingest =
+    process.argv[4] === 'file' ? 'file' : process.argv[4] === 'stream' ? 'stream' : 'buffer';
+  if (!glbPath) throw new Error('usage: profile-stages <glbPath> [instance|plain] [buffer|file|stream]');
   console.log(`[stages] ${glbPath} · mode=${mode} · ingest=${ingest} · heapLimit=${mb(v8.getHeapStatistics().heap_size_limit)}`);
   if (!global.gc) console.log('[stages] (run with --expose-gc for cleaner per-stage deltas)');
 
@@ -97,9 +98,12 @@ async function main(): Promise<void> {
   let result: OptimizeResult;
   let inputMb: number;
 
-  if (ingest === 'file') {
+  if (ingest === 'file' || ingest === 'stream') {
     inputMb = readFileSync(glbPath).byteLength / 1_048_576;
-    result = await stage('optimizeGlbFile (temp-file ingest)', () => optimizeGlbFile(glbPath, opts));
+    const label = ingest === 'stream' ? 'optimizeGlbFile (streaming)' : 'optimizeGlbFile (temp-file ingest)';
+    result = await stage(label, () =>
+      optimizeGlbFile(glbPath, ingest === 'stream' ? { ...opts, streaming: true } : opts),
+    );
   } else {
     // Stage 1 — read the whole GLB into a buffer (what the old runner did).
     const glb = await stage('1. read file → Uint8Array', () => new Uint8Array(readFileSync(glbPath)));

@@ -142,6 +142,15 @@ export type OptimizeOptions = {
         /** Skip LOD generation below this base triangle count. Default 64. */
         minTriangles?: number;
       };
+  /**
+   * Use the streaming (mesh-by-mesh, read-from-disk) collector instead of
+   * expanding the whole GLB into a gltf-transform Document. Caps peak RAM at
+   * roughly one merge bucket regardless of scene size — the lever for 2–5 GB
+   * scenes. Only affects {@link optimizeGlbFile} (it needs a file path). Falls
+   * back to the buffered path for geometry the streaming reader can't handle
+   * (compressed / sparse / interleaved / instancing). Default off.
+   */
+  streaming?: boolean;
 };
 
 /** Minimum identical-geometry copies before a group is worth instancing. */
@@ -151,9 +160,9 @@ export const INSTANCE_GROUP_MIN = 8;
 const EMPTY_F32 = new Float32Array(0);
 
 /** Resolved LOD generation config. */
-type LodConfig = { ratios: number[]; error: number; minIndexCount: number };
+export type LodConfig = { ratios: number[]; error: number; minIndexCount: number };
 
-function resolveLodConfig(opt: OptimizeOptions['lod']): LodConfig | null {
+export function resolveLodConfig(opt: OptimizeOptions['lod']): LodConfig | null {
   if (!opt) return null;
   const o = opt === true ? {} : opt;
   return {
@@ -169,7 +178,7 @@ function resolveLodConfig(opt: OptimizeOptions['lod']): LodConfig | null {
  * `MeshoptSimplifier.ready` to have resolved. Returns [] when the geometry is
  * too small or cannot be simplified further.
  */
-function buildLodIndices(
+export function buildLodIndices(
   positions: Float32Array,
   indices: Uint32Array,
   cfg: LodConfig,
@@ -242,6 +251,17 @@ export async function optimizeGlbFile(
   filePath: string,
   options: OptimizeOptions = {},
 ): Promise<OptimizeResult> {
+  if (options.streaming) {
+    // Dynamic import breaks the optimize ↔ optimize-streaming cycle (the
+    // streaming module reuses merge/morton/lod helpers from here).
+    const streaming = await import('./optimize-streaming');
+    try {
+      return await streaming.optimizeGlbFileStreaming(filePath, options);
+    } catch (err) {
+      if (!(err instanceof streaming.StreamingUnsupportedError)) throw err;
+      // Geometry the streaming reader can't handle → buffered path below.
+    }
+  }
   const io = await createGlbReadIO();
   const doc = await io.read(filePath);
   return optimizeDocument(doc, options);
@@ -566,7 +586,7 @@ function hashGeometry(
   return h.digest('hex');
 }
 
-function transformPositions(positions: Float32Array, m: number[]): Float32Array {
+export function transformPositions(positions: Float32Array, m: number[]): Float32Array {
   const out = positions;
   for (let i = 0; i < out.length; i += 3) {
     const x = out[i]!;
@@ -772,8 +792,16 @@ function buildMergedChunks(
   return { chunks, chunkRefs, objects, stats };
 }
 
+/** Minimal geometry shape a merge bucket needs — shared with the streaming path. */
+export type MergeablePrim = {
+  positions: Float32Array;
+  uvs: Float32Array | null;
+  indices: Uint32Array;
+  vertexCount: number;
+};
+
 /** Concatenate a bucket's geometry into one chunk, rebasing indices. */
-function mergeBucket(bucket: CollectedPrim[]): {
+export function mergeBucket(bucket: readonly MergeablePrim[]): {
   positions: Float32Array;
   uvs: Float32Array | null;
   indices: Uint32Array;
@@ -825,7 +853,10 @@ function mergeBucket(bucket: CollectedPrim[]): {
  * This clusters spatially-near primitives so vertex-cap buckets stay
  * compact and frustum culling can reject whole chunks.
  */
-function mortonSortByCenter(prims: CollectedPrim[], sceneBounds: Bounds): void {
+export function mortonSortByCenter<T extends { bounds: Bounds }>(
+  prims: T[],
+  sceneBounds: Bounds,
+): void {
   if (prims.length < 2) return;
   const { min, size } = sceneBounds;
   const sx = size.x || 1;

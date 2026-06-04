@@ -30,6 +30,8 @@ export type { RunScenePackageInput, RunScenePackageResult } from './runner';
 
 export { createGlbReadIO } from './glb-io';
 
+export { optimizeGlbFileStreaming, StreamingUnsupportedError } from './optimize-streaming';
+
 export { probeInstancing, measureInstancing } from './probe';
 export type {
   InstancingProbeResult,

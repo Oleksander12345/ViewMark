@@ -176,6 +176,9 @@ export async function processModelJob({
       storage,
       modelVersionId,
       processedKey,
+      // Opt-in (env) until the streaming collector is the proven default. Falls
+      // back to the buffered path for geometry it can't stream.
+      streaming: process.env.VIEWMARK_STREAMING === '1',
       onEvent: (event, payload) => {
         // eslint-disable-next-line no-console
         console.log(

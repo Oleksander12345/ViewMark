@@ -42,6 +42,12 @@ export type RunScenePackageInput = {
   instance?: boolean;
   /** Opt into per-chunk LOD index buffers (coarser levels for distant geometry). */
   lod?: boolean;
+  /**
+   * Opt into the streaming (mesh-by-mesh, read-from-disk) collector — caps peak
+   * RAM at ~one merge bucket so 2–5 GB scenes don't blow the box. Falls back to
+   * the buffered path for geometry the streaming reader can't handle.
+   */
+  streaming?: boolean;
   onEvent?: (event: 'success' | 'failure', payload: Record<string, unknown>) => void;
 };
 
@@ -71,6 +77,7 @@ export async function runScenePackageBuild(
       const optimized = await optimizeGlbFile(tmpGlb, {
         instance: input.instance === true,
         lod: input.lod === true,
+        streaming: input.streaming === true,
       });
       const basePath = input.scenePackageBaseKey ?? defaultScenePackageBase(input.processedKey);
       const upload = await uploadScenePackage(input.storage, {
