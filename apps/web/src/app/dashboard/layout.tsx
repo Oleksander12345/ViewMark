@@ -1,13 +1,26 @@
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
 import type { ReactNode } from 'react';
+
+import { apiServer } from '@/lib/api-server';
+
+import { DashboardHeaderMenu } from './header-menu';
 
 /**
  * Sticky dashboard chrome. A subtle blur + bottom border separates the
  * header from the page body without adding visual weight. The brand
  * wordmark uses a small monospace "3D" mark — reads as a 3D-review tool
  * rather than a generic SaaS app.
+ *
+ * Auth gate: the layout fetches `/auth/me` once per render — if the
+ * cookie is missing or invalid we redirect to /login here so every
+ * descendant page can assume an authenticated user without re-fetching.
  */
-export default function DashboardLayout({ children }: { children: ReactNode }) {
+export default async function DashboardLayout({ children }: { children: ReactNode }) {
+  const session = await apiServer.meOrNull();
+  if (!session) redirect('/login');
+  const activeWorkspace = session.workspaces.find((w) => w.id === session.activeWorkspaceId);
+  const workspaceLabel = activeWorkspace?.name ?? 'Workspace';
   return (
     <div className="min-h-screen">
       <header className="sticky top-0 z-20 border-b border-ink-700/60 bg-ink-950/75 backdrop-blur">
@@ -30,12 +43,11 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
               3D Review &amp; Intelligence
             </span>
           </Link>
-          <nav className="flex items-center gap-3 text-xs text-ink-200/70">
-            <span className="inline-flex items-center gap-1.5 rounded-md border border-ink-700/80 bg-ink-900/60 px-2 py-1">
-              <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-status-ready-400" />
-              Dev workspace
-            </span>
-          </nav>
+          <DashboardHeaderMenu
+            user={session.user}
+            workspaceLabel={workspaceLabel}
+            workspaceRole={activeWorkspace?.role ?? null}
+          />
         </div>
       </header>
       <main className="mx-auto max-w-6xl px-6 py-8">{children}</main>

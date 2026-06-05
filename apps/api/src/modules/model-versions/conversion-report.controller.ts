@@ -1,4 +1,4 @@
-import { Controller, Get, NotFoundException, Param } from '@nestjs/common';
+import { Controller, Get, NotFoundException, Param, UseGuards } from '@nestjs/common';
 import type {
   ConversionAttemptMetadataDto,
   ConversionReportDto,
@@ -13,6 +13,9 @@ import type {
   ProcessingJobType,
 } from '@viewmark/shared';
 
+import { AuthGuard } from '../auth/auth.guard';
+import { CurrentUserService } from '../auth/current-user.service';
+import { WorkspaceAccessService } from '../auth/workspace-access.service';
 import { PrismaService } from '../prisma/prisma.service';
 
 /**
@@ -22,11 +25,18 @@ import { PrismaService } from '../prisma/prisma.service';
  * (tempDir, command, scriptPath) must never leak into a viewer payload.
  */
 @Controller('model-versions')
+@UseGuards(AuthGuard)
 export class ConversionReportController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly auth: CurrentUserService,
+    private readonly access: WorkspaceAccessService,
+  ) {}
 
   @Get(':modelVersionId/conversion-report')
   async report(@Param('modelVersionId') modelVersionId: string): Promise<ConversionReportDto> {
+    const { userId } = await this.auth.resolve();
+    await this.access.assertModelVersion(userId, modelVersionId);
     const mv = await this.prisma.modelVersion.findUnique({
       where: { id: modelVersionId },
       include: {

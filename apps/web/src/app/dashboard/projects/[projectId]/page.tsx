@@ -1,6 +1,7 @@
-import { notFound } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 
-import { api } from '@/lib/api';
+import { apiServer } from '@/lib/api-server';
+import { ApiError } from '@/lib/api';
 
 import { ProjectDetailClient } from './project-detail-client';
 
@@ -13,15 +14,17 @@ export default async function ProjectDetailPage({
 }) {
   let project;
   try {
-    project = await api.getProject(params.projectId);
-  } catch {
+    project = await apiServer.getProject(params.projectId);
+  } catch (e) {
+    // 401 ⇒ not signed in; 403 ⇒ signed in but no workspace access; both end at /login.
+    if (e instanceof ApiError && e.status === 401) redirect('/login');
     notFound();
   }
 
-  const modelVersions = await api.listModelVersions(project.id).catch(() => []);
+  const modelVersions = await apiServer.listModelVersions(project.id).catch(() => []);
   const activeId = project.activeModelVersionId;
   const initialComments = activeId
-    ? await api.listComments(activeId).catch(() => [])
+    ? await apiServer.listComments(activeId).catch(() => [])
     : [];
 
   return (

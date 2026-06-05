@@ -1,6 +1,6 @@
 import { notFound } from 'next/navigation';
 
-import { api } from '@/lib/api';
+import { apiServer } from '@/lib/api-server';
 
 import { ViewerShell } from './viewer-shell';
 
@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic';
 
 export default async function ViewerPage({ params }: { params: { shareId: string } }) {
   try {
-    const payload = await api.resolveShare(params.shareId);
+    const payload = await apiServer.resolveShare(params.shareId);
     return <ViewerShell payload={payload} />;
   } catch {
     notFound();

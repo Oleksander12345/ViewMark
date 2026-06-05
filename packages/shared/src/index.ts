@@ -1,3 +1,4 @@
+export * from './schemas/auth';
 export * from './schemas/comments';
 export * from './schemas/projects';
 export * from './schemas/model-versions';
