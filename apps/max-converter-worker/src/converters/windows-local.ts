@@ -1,11 +1,17 @@
 import { spawn } from 'node:child_process';
 import { createReadStream, createWriteStream, existsSync, statSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { extname, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 
 import { enqueueModelProcessing } from '../queue';
 import { logJob } from '../log';
+import {
+  ArchiveError,
+  extractMaxArchive,
+  readArchiveLimits,
+  type ExtractedArchive,
+} from './archive-extract';
 import { BoundedCapture } from './bounded-output';
 import { parseMaxReportJson, sanitizeMaxReport, type SanitizedReport } from './report-parser';
 import { markConverted, markConverting, markFailed } from './state';
@@ -24,14 +30,26 @@ type WindowsConfig = {
   timeoutMs: number;
   keepFailedTemp: boolean;
   logCapChars: number;
-  /** 'off' (single export) | 'selected' | 'merge'. Bounds 3ds Max peak RAM. */
-  splitStrategy: string;
+  /**
+   * Requested split strategy from env: `off | selected | merge | auto`.
+   * `auto` resolves at runtime against the source size.
+   */
+  splitStrategyRequested: string;
   /** Nodes per exported part when splitting. */
   splitBatchNodes: number;
+  /**
+   * When `splitStrategyRequested === 'auto'`, sources larger than this many
+   * bytes flip to `selected`. 0 disables the threshold (always-off in auto mode).
+   */
+  splitAutoThresholdBytes: number;
+  /** Opt-in material proxy normalization (off by default). */
+  normalizeMaterials: boolean;
 };
 
+const VALID_SPLIT_STRATEGIES = ['off', 'selected', 'merge', 'auto'] as const;
+
 function readConfig(env: NodeJS.ProcessEnv): WindowsConfig {
-  const splitStrategy = (env.MAX_SPLIT_STRATEGY ?? 'off').toLowerCase();
+  const requested = (env.MAX_SPLIT_STRATEGY ?? 'off').toLowerCase();
   return {
     batchExe: env.MAX_3DSMAX_BATCH_PATH,
     maxExe: env.MAX_3DSMAX_EXE_PATH,
@@ -40,9 +58,26 @@ function readConfig(env: NodeJS.ProcessEnv): WindowsConfig {
     timeoutMs: Number(env.MAX_CONVERTER_TIMEOUT_MS ?? DEFAULT_TIMEOUT_MS),
     keepFailedTemp: env.MAX_CONVERTER_KEEP_FAILED_TEMP === 'true',
     logCapChars: Number(env.MAX_CONVERTER_LOG_CAP_BYTES ?? DEFAULT_LOG_CAP_CHARS),
-    splitStrategy: ['off', 'selected', 'merge'].includes(splitStrategy) ? splitStrategy : 'off',
+    splitStrategyRequested: (VALID_SPLIT_STRATEGIES as readonly string[]).includes(requested)
+      ? requested
+      : 'off',
     splitBatchNodes: Math.max(1, Number(env.MAX_SPLIT_BATCH_NODES ?? 2000) || 2000),
+    splitAutoThresholdBytes: Math.max(0, Number(env.MAX_SPLIT_AUTO_THRESHOLD_BYTES ?? 0) || 0),
+    normalizeMaterials: env.MAX_NORMALIZE_MATERIALS === 'true',
   };
+}
+
+/**
+ * Resolve `auto` against the source size. `merge` is intentionally NOT
+ * picked automatically — it can shift parent/child world transforms.
+ * Operators who want it must spell it out via env.
+ */
+function resolveSplitStrategy(cfg: WindowsConfig, inputBytes: number): string {
+  if (cfg.splitStrategyRequested !== 'auto') return cfg.splitStrategyRequested;
+  if (cfg.splitAutoThresholdBytes > 0 && inputBytes >= cfg.splitAutoThresholdBytes) {
+    return 'selected';
+  }
+  return 'off';
 }
 
 /**
@@ -140,11 +175,18 @@ export async function convertWindowsLocalJob({
   }
 
   const tempDir = join(cfg.tempBaseDir, `${mv.id}-${Date.now()}`);
-  const inputPath = join(tempDir, 'in.max');
+  // For plain MAX uploads the downloaded original lives at `in.max`. For
+  // MAX_ARCHIVE uploads we drop the .zip into `archive.zip`, extract it,
+  // and rebind `inputPath` to the discovered .max inside.
+  const archivePath = join(tempDir, 'archive.zip');
+  let inputPath = join(tempDir, 'in.max');
   const outputPath = join(tempDir, 'out.glb');
   const reportPath = join(tempDir, 'report.json');
   const stdoutPath = join(tempDir, 'stdout.log');
   const stderrPath = join(tempDir, 'stderr.log');
+
+  const isArchive = mv.sourceFormat === 'MAX_ARCHIVE';
+  let archive: ExtractedArchive | null = null;
 
   await markConverting(prisma, modelVersionId, processingJobId, {
     mode: MODE,
@@ -152,6 +194,7 @@ export async function convertWindowsLocalJob({
     inputFileSize: mv.originalSize,
     tempDir,
     scriptPath: cfg.scriptPath,
+    sourceFormat: mv.sourceFormat,
   });
 
   const startedAt = new Date();
@@ -173,15 +216,45 @@ export async function convertWindowsLocalJob({
   try {
     await mkdir(tempDir, { recursive: true });
 
+    // Stream the upload to disk — we never want a 2-5 GB .max or .zip
+    // sitting in a Buffer.concat next to a 3ds Max process that's already
+    // close to its memory ceiling.
+    const downloadTarget = isArchive ? archivePath : inputPath;
     const original = await storage.get(mv.originalKey);
-    await pipeline(original.body, createWriteStream(inputPath));
-    if (!statSync(inputPath).size) {
-      throw new Error(`Downloaded .max is empty: ${mv.originalKey}`);
+    await pipeline(original.body, createWriteStream(downloadTarget));
+    if (!statSync(downloadTarget).size) {
+      throw new Error(
+        `Downloaded ${isArchive ? '.zip archive' : '.max'} is empty: ${mv.originalKey}`,
+      );
     }
+
+    // For archive uploads, expand to a per-job extract dir under tempDir.
+    // The MAXScript will recursively scan `assetSearchRoots` to relink
+    // BitmapTextures by basename. On any extraction failure we abort
+    // BEFORE spawning 3ds Max so the operator sees a clean message.
+    let assetSearchRoots: string[] = [];
+    if (isArchive) {
+      try {
+        archive = await extractMaxArchive(archivePath, tempDir, readArchiveLimits(env));
+      } catch (e) {
+        if (e instanceof ArchiveError) {
+          throw new Error(`Archive rejected: ${e.message}`);
+        }
+        throw e;
+      }
+      inputPath = archive.maxFilePath;
+      assetSearchRoots = archive.assetSearchRoots;
+    }
+
+    const splitStrategyResolved = resolveSplitStrategy(cfg, mv.originalSize);
 
     // 3dsmaxbatch.exe is preferred because it doesn't open the UI.
     const useBatch = Boolean(cfg.batchExe);
     const exe = useBatch ? cfg.batchExe! : cfg.maxExe!;
+    // The MAXScript accepts a `;`-joined list of directory paths under
+    // `assetSearchRoots`. Each path is normalized to forward slashes for
+    // the same `-mxsString` escape-safety reason `input:` is.
+    const rootsArg = assetSearchRoots.map(toMaxCliPath).join(';');
     const args = useBatch
       ? [
           cfg.scriptPath,
@@ -190,9 +263,13 @@ export async function convertWindowsLocalJob({
           '-mxsString',
           `output:${toMaxCliPath(outputPath)}`,
           '-mxsString',
-          `splitStrategy:${cfg.splitStrategy}`,
+          `splitStrategy:${splitStrategyResolved}`,
           '-mxsString',
           `splitBatchNodes:${cfg.splitBatchNodes}`,
+          '-mxsString',
+          `assetSearchRoots:${rootsArg}`,
+          '-mxsString',
+          `normalizeMaterials:${cfg.normalizeMaterials ? '1' : '0'}`,
         ]
       : ['-U', 'MAXScript', cfg.scriptPath, '-q', '-silent', '-mip'];
     provider = useBatch ? 'MAXSCRIPT_3DSMAXBATCH' : 'MAXSCRIPT_3DSMAX';
@@ -226,7 +303,7 @@ export async function convertWindowsLocalJob({
     }
 
     const baseKey = `projects/${mv.projectId}/versions/${mv.id}`;
-    const useSplit = cfg.splitStrategy !== 'off' && (sanitizedReport?.parts.length ?? 0) > 0;
+    const useSplit = splitStrategyResolved !== 'off' && (sanitizedReport?.parts.length ?? 0) > 0;
 
     // `processedKey` is the PRIMARY GLB (compat: exists/size checks, viewer
     // Babylon fallback). For a split export it's part 0; `conversionParts`
@@ -319,6 +396,21 @@ export async function convertWindowsLocalJob({
         ...(sanitizedReport
           ? { textureDiagnostics: sanitizedReport.textureDiagnostics }
           : {}),
+        ...(archive
+          ? {
+              archive: archive.archiveDiagnostics,
+              // Echo the resolved roots count so the operator can sanity-check
+              // the relink scan landed on the right places — basenames only.
+            }
+          : {}),
+        ...(sanitizedReport
+          ? {
+              splitExport: pickSplitExportContext(sanitizedReport, splitStrategyResolved, cfg),
+              ...(sanitizedReport.materialNormalization
+                ? { materialNormalization: sanitizedReport.materialNormalization }
+                : {}),
+            }
+          : {}),
       },
       logsKey,
     });
@@ -385,6 +477,46 @@ export async function convertWindowsLocalJob({
 
 function toMaxCliPath(path: string): string {
   return path.replace(/\\/g, '/');
+}
+
+/**
+ * Build the `splitExport` summary the dashboard renders. Pulls data from
+ * the sanitized report (parts + per-part stats) and falls back to env
+ * config for what the script didn't echo back.
+ */
+function pickSplitExportContext(
+  report: SanitizedReport,
+  resolvedStrategy: string,
+  cfg: WindowsConfig,
+): {
+  splitStrategy: string;
+  splitBatchNodes: number;
+  partsCount: number;
+  partBasenames: string[];
+  partOutputSizes: number[];
+  partDurations: number[];
+  totalOutputSize: number;
+  mergeStatus: 'not-applicable' | 'pending' | 'merged' | 'failed';
+} {
+  const partsCount = report.parts.length;
+  // If `auto` selected `off`, surface that explicitly so the operator sees
+  // why the report shows zero parts.
+  const strategyLabel =
+    cfg.splitStrategyRequested === 'auto'
+      ? `auto-${resolvedStrategy}`
+      : resolvedStrategy;
+  return {
+    splitStrategy: strategyLabel,
+    splitBatchNodes: cfg.splitBatchNodes,
+    partsCount,
+    partBasenames: report.parts,
+    partOutputSizes: report.partOutputSizes,
+    partDurations: report.partDurations,
+    totalOutputSize: report.partOutputSizes.reduce((a, b) => a + b, 0),
+    // The optimizer's `mergeScenePackages` handles the merge step, so at
+    // converter exit the merge is "pending" if we produced >1 part.
+    mergeStatus: partsCount > 1 ? 'pending' : 'not-applicable',
+  };
 }
 
 function runWithTimeout(

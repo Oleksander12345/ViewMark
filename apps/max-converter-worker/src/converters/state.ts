@@ -21,6 +21,8 @@ import type { TextureDiagnostics } from './report-parser';
 export type AttemptContext = {
   mode: string;
   platform: string;
+  /** ModelSourceFormat the worker received (MAX vs MAX_ARCHIVE). Useful for triage. */
+  sourceFormat?: string;
   inputFileSize?: number;
   outputFileSize?: number;
   // Windows-local only
@@ -34,6 +36,12 @@ export type AttemptContext = {
    * `textureDiagnostics` field on the attempt DTO.
    */
   textureDiagnostics?: TextureDiagnostics;
+  /** MAX_ARCHIVE extraction-stage diagnostics. Basenames + counts only. */
+  archive?: unknown;
+  /** Material proxy normalization results from the MAXScript. */
+  materialNormalization?: unknown;
+  /** Split-export per-part summary (basenames, sizes, durations, merge status). */
+  splitExport?: unknown;
   // Mock-only / free-form
   notes?: Record<string, unknown>;
   // Lifecycle timestamps (set by these helpers automatically)

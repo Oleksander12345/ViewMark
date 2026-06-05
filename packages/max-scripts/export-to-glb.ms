@@ -43,6 +43,10 @@
     local outputPath = readCliArg #output
     local splitStrategy = readCliArg #splitStrategy
     local splitBatchNodesArg = readCliArg #splitBatchNodes
+    -- New CLI args (Part 4/5/6 of the archive-relink milestone). The worker
+    -- joins multiple paths with ";" to dodge `-mxsString` quoting headaches.
+    local assetSearchRootsArg = readCliArg #assetSearchRoots
+    local normalizeMaterialsArg = readCliArg #normalizeMaterials
 
     if inputPath == undefined do (
         try (inputPath = input as string) catch ()
@@ -65,6 +69,26 @@
     try (if splitBatchNodesArg != undefined do splitBatchNodes = (splitBatchNodesArg as integer)) catch ()
     if splitBatchNodes < 1 do splitBatchNodes = 2000
 
+    -- Split a semicolon-joined path list into an array. The worker normalises
+    -- each entry to forward slashes; we leave that as-is so doesFileExist /
+    -- getFiles work on Windows native.
+    fn splitSemicolons s =
+    (
+        local out = #()
+        if s == undefined or s == "" then ( return out )
+        local start = 1
+        for i = 1 to s.count do (
+            if s[i] == ";" do (
+                if i > start do append out (substring s start (i - start))
+                start = i + 1
+            )
+        )
+        if start <= s.count do append out (substring s start (s.count - start + 1))
+        out
+    )
+    local assetSearchRoots = splitSemicolons assetSearchRootsArg
+    local normalizeMaterials = (normalizeMaterialsArg == "1" or normalizeMaterialsArg == "true")
+
     -- ----------------------------------------------------------------------
     -- State accumulated for report.json
     -- ----------------------------------------------------------------------
@@ -80,6 +104,21 @@
     local success = false
     local textureEmbeddingMode = "unknown"
     local parts = #()                         -- basenames of produced .glb parts
+    local partOutputSizes = #()               -- bytes, aligned with `parts`
+    local partDurations = #()                 -- ms, aligned with `parts`
+    -- Relink stage state (Part 4). `missingTextureCountBeforeRelink` is the
+    -- count after the first inventory pass; the worker uses these to render
+    -- the "before/after" delta on the dashboard. BASENAMES ONLY are echoed.
+    local missingTextureCountBeforeRelink = 0
+    local relinkedTextureCount = 0
+    local missingTextureCountAfterRelink = 0
+    local relinkedTextureBasenames = #()
+    local assetSearchRootCount = assetSearchRoots.count
+    -- Material proxy normalization state (Part 5). All zero when the
+    -- `normalizeMaterials` arg is off.
+    local normalizedMaterialCount = 0
+    local normalizedMaterialClasses = #()
+    local fallbackMaterialRisk = "unknown"
 
     local supportedMaterialClasses = #(
         "glTFMaterial", "PBRMetalRough", "PBRSpecGloss",
@@ -94,6 +133,127 @@
         local found = false
         for c in supportedMaterialClasses do ( if (toLower c) == lower do (found = true; exit) )
         found
+    )
+
+    -- ----------------------------------------------------------------------
+    -- Asset relink (Part 4 of the archive-relink milestone)
+    -- ----------------------------------------------------------------------
+    -- Lowercase the basename component of a path. Used as the index key so
+    -- "Oak.JPG" in the scene matches "oak.jpg" on disk.
+    fn toLowerBasename p =
+    (
+        local base = filenameFromPath p
+        toLower (base as string)
+    )
+
+    -- Walk one root recursively, append every supported texture file to `acc`.
+    -- 3ds Max's `getFiles` is non-recursive — we recurse manually via
+    -- `getDirectories`. Capped via `maxFiles` so a pathological tree can't
+    -- pin the script in a directory walk for minutes.
+    fn collectTextureFilesRec root acc maxFiles =
+    (
+        if acc.count >= maxFiles do return acc
+        local exts = #(".jpg",".jpeg",".png",".webp",".bmp",".tga",".tif",".tiff")
+        for ext in exts do (
+            try (
+                local hits = getFiles (root + "\\*" + ext)
+                for h in hits do (
+                    if acc.count >= maxFiles do exit
+                    append acc h
+                )
+            ) catch ()
+        )
+        try (
+            local subs = getDirectories (root + "\\*")
+            for sub in subs do (
+                if acc.count >= maxFiles do exit
+                collectTextureFilesRec sub acc maxFiles
+            )
+        ) catch ()
+        acc
+    )
+
+    -- Build a `basename(lower) → fullPath` map across every asset search
+    -- root. First-seen wins (we don't want a sibling-folder duplicate to
+    -- override a sibling that actually matched). Returns a Dictionary.
+    fn buildBasenameIndex roots =
+    (
+        local idx = dotNetObject "System.Collections.Generic.Dictionary`2[System.String,System.String]"
+        local acc = #()
+        for r in roots do collectTextureFilesRec r acc 20000
+        for path in acc do (
+            local key = toLowerBasename path
+            if not (idx.ContainsKey key) do idx.Add key path
+        )
+        idx
+    )
+
+    -- Relink every missing BitmapTexture by basename. Returns nothing;
+    -- mutates the module-level relink counters.
+    fn relinkMissingBitmaps idx =
+    (
+        if idx == undefined do return undefined
+        for p in (getClassInstances Bitmaptexture) do (
+            local current = undefined
+            try (current = p.filename) catch ()
+            if current == undefined or current == "" do continue
+            if doesFileExist current do continue
+            local key = toLowerBasename current
+            if idx.ContainsKey key then (
+                try (
+                    p.filename = idx.Item[key]
+                    relinkedTextureCount += 1
+                    local base = filenameFromPath idx.Item[key]
+                    if (findItem relinkedTextureBasenames base) == 0 do append relinkedTextureBasenames base
+                ) catch (
+                    append warnings ("relink: assign failed for " + key)
+                )
+            )
+        )
+    )
+
+    -- ----------------------------------------------------------------------
+    -- Material proxy normalization v1 (Part 5)
+    -- ----------------------------------------------------------------------
+    -- Walk every scene material; replace unsupported classes with a
+    -- StandardMaterial proxy carrying diffuse + diffuseMap. Conservative:
+    -- if reading either property fails we skip the swap. NEVER mutates
+    -- the saved .max file — the change lives only in the batch process.
+    fn normalizeUnsupportedMaterials =
+    (
+        local roots = getClassInstances Material asNode:false
+        -- We iterate `sceneMaterials` because it's the list the exporter
+        -- actually reads from.
+        local snapshot = sceneMaterials as array
+        for i = 1 to snapshot.count do (
+            local m = snapshot[i]
+            try (
+                local cls = classNameStringFor m
+                if (isSupportedMaterialClass cls) do continue
+                local proxy = Standard()
+                proxy.name = m.name + " (proxy)"
+                local copiedAny = false
+                try ( proxy.diffuse = m.diffuse; copiedAny = true ) catch ()
+                try (
+                    if (classOf m.diffuseMap == BitmapTexture) do (
+                        proxy.diffuseMap = m.diffuseMap
+                        copiedAny = true
+                    )
+                ) catch ()
+                try ( proxy.opacity = m.opacity ) catch ()
+                if copiedAny do (
+                    -- Replace in sceneMaterials slot — this rebinds nodes using
+                    -- this material to the proxy.
+                    replaceInstances m proxy
+                    normalizedMaterialCount += 1
+                    if (findItem normalizedMaterialClasses cls) == 0 do append normalizedMaterialClasses cls
+                )
+            ) catch ()
+        )
+        -- Tag risk based on how much we changed. Operator-readable hint.
+        if normalizedMaterialCount == 0 then ( fallbackMaterialRisk = "low" )
+        else if normalizedMaterialCount < 5 then ( fallbackMaterialRisk = "medium" )
+        else ( fallbackMaterialRisk = "high" )
     )
 
     -- Inventory the CURRENT scene's materials/bitmaps into the shared totals.
@@ -191,20 +351,60 @@
         out
     )
 
-    -- Run one export to `partPath`; record success + size; append to `parts`.
+    -- Run one export to `partPath`; record success + size + duration; append to `parts`.
+    -- We snapshot `timeStamp()` around exportFile so the dashboard can show
+    -- per-part durations independently of total job time.
     fn runExport partPath selectedFlag =
     (
         configureEmbedding()
         local ok = false
+        local t0 = timeStamp()
         try (
             exportFile partPath #noPrompt selectedOnly:selectedFlag using:GLTF_Export
             ok = (doesFileExist partPath)
         ) catch (
             append warnings ("export-exception: " + (getCurrentException() as string))
         )
-        if ok then ( append parts (filenameFromPath partPath); success = true )
+        local durationMs = (timeStamp() - t0)
+        if ok then (
+            append parts (filenameFromPath partPath)
+            local sz = 0
+            try ( sz = getFileSize partPath ) catch ()
+            append partOutputSizes sz
+            append partDurations durationMs
+            success = true
+        )
         else ( append warnings ("export produced no output: " + partPath) )
         ok
+    )
+
+    -- After a load + inventory pass, do relink + material normalization.
+    -- Helper so we call the same sequence whether the strategy is off,
+    -- selected, or merge.
+    fn afterLoadHook =
+    (
+        missingTextureCountBeforeRelink = missingTextures.count
+        if assetSearchRoots.count > 0 do (
+            local idx = undefined
+            try ( idx = buildBasenameIndex assetSearchRoots ) catch (
+                append warnings ("buildBasenameIndex failed: " + (getCurrentException() as string))
+            )
+            if idx != undefined do (
+                relinkMissingBitmaps idx
+                -- Re-inventory bitmaps after relink so missingTextureCount
+                -- reflects the post-relink state.
+                missingTextures = #()
+                bitmapTextureCount = 0
+                existingBitmapCount = 0
+                inventoryCurrentScene()
+            )
+        )
+        missingTextureCountAfterRelink = missingTextures.count
+        if normalizeMaterials do (
+            try ( normalizeUnsupportedMaterials() ) catch (
+                append warnings ("normalize: " + (getCurrentException() as string))
+            )
+        )
     )
 
     local outDir = getFilenamePath outputPath
@@ -226,6 +426,7 @@
                 quitMax #noPrompt exitCode:3
             )
             inventoryCurrentScene()
+            afterLoadHook()
             runExport outputPath false
         ) else (
             local batches = batchArray names splitBatchNodes
@@ -240,6 +441,7 @@
                 )
                 if merged do (
                     inventoryCurrentScene()
+                    afterLoadHook()
                     local partPath = outDir + "part." + (padNum (bi - 1)) + ".glb"
                     runExport partPath false
                 )
@@ -253,6 +455,7 @@
             quitMax #noPrompt exitCode:3
         )
         inventoryCurrentScene()
+        afterLoadHook()
 
         if splitStrategy == "selected" then (
             local all = (objects as array)
@@ -300,6 +503,18 @@
         format "]" to:f
     )
 
+    fn writeJsonIntegerArray f arr cap =
+    (
+        format "[" to:f
+        local n = arr.count
+        if n > cap do n = cap
+        for i = 1 to n do (
+            if i > 1 then format ", " to:f
+            format "%" arr[i] to:f
+        )
+        format "]" to:f
+    )
+
     fn jsonIntegerString value =
     (
         local text = value as string
@@ -319,6 +534,12 @@
     format "  \"parts\": " to:f
     writeJsonStringArray f parts 5000
     format ",\n" to:f
+    format "  \"partOutputSizes\": " to:f
+    writeJsonIntegerArray f partOutputSizes 5000
+    format ",\n" to:f
+    format "  \"partDurations\": " to:f
+    writeJsonIntegerArray f partDurations 5000
+    format ",\n" to:f
 
     format "  \"objectCount\": %,\n" objectCount to:f
     format "  \"materialCount\": %,\n" materialCount to:f
@@ -333,6 +554,23 @@
     format "  \"unsupportedMaterialClasses\": " to:f
     writeJsonStringArray f unsupportedMaterialClasses 50
     format ",\n" to:f
+
+    -- Relink stage (Part 4). Always written so the worker can detect
+    -- "stage ran but found nothing" vs "stage didn't run at all" (legacy).
+    format "  \"missingTextureCountBeforeRelink\": %,\n" missingTextureCountBeforeRelink to:f
+    format "  \"relinkedTextureCount\": %,\n" relinkedTextureCount to:f
+    format "  \"missingTextureCountAfterRelink\": %,\n" missingTextureCountAfterRelink to:f
+    format "  \"relinkedTextureBasenames\": " to:f
+    writeJsonStringArray f relinkedTextureBasenames 200
+    format ",\n" to:f
+    format "  \"assetSearchRootCount\": %,\n" assetSearchRootCount to:f
+
+    -- Material proxy normalization (Part 5). Zero when normalizeMaterials is off.
+    format "  \"normalizedMaterialCount\": %,\n" normalizedMaterialCount to:f
+    format "  \"normalizedMaterialClasses\": " to:f
+    writeJsonStringArray f normalizedMaterialClasses 50
+    format ",\n" to:f
+    format "  \"fallbackMaterialRisk\": \"%\",\n" fallbackMaterialRisk to:f
 
     format "  \"textureEmbeddingAttempted\": true,\n" to:f
     format "  \"textureEmbeddingMode\": \"%\",\n" textureEmbeddingMode to:f

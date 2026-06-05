@@ -31,3 +31,13 @@ export {
 export { loadScenePackage, type LoadedScene, type LoadedChunk } from './package-loader';
 
 export { VIEWER_SHADER_WGSL } from './shaders';
+
+export {
+  prioritizeChunks,
+  scoreChunk,
+  StreamingProgressTracker,
+  type ChunkPriorityInput,
+  type ChunkPriorityResult,
+  type ChunkLoadState,
+  type ViewerCameraState,
+} from './chunk-priority';

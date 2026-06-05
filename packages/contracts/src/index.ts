@@ -204,6 +204,79 @@ export type TextureDiagnosticsDto = {
   /** 'attempted-embed' | 'exporter-default' | 'unknown' — best-effort label. */
   textureEmbeddingMode: string;
   embeddingAttempts: EmbeddingAttemptDto[];
+  /**
+   * Asset-relink stage results — MAXScript scanned the converter worker's
+   * asset roots for textures referenced by basename in the .max file.
+   * Only populated for MAX_ARCHIVE conversions and any plain .max conversion
+   * where the worker supplied search roots. `null` means "relink stage
+   * did not run" (legacy reports), not "found nothing".
+   */
+  relink: TextureRelinkDto | null;
+};
+
+/**
+ * Asset-relink diagnostics. The MAXScript walks `assetSearchRoots`,
+ * indexes textures by basename, and rewrites any `BitmapTexture.filename`
+ * that didn't resolve on the host. We never expose the full re-linked
+ * path — basenames only — because the search roots contain temp-dir
+ * paths that must not leak to the dashboard.
+ */
+export type TextureRelinkDto = {
+  missingTextureCountBeforeRelink: number;
+  relinkedTextureCount: number;
+  missingTextureCountAfterRelink: number;
+  /** Basenames the relink scan resolved. Capped at the worker. */
+  relinkedTextureBasenames: string[];
+  /** How many roots MAXScript walked. Useful as a sanity hint. */
+  assetSearchRootCount: number;
+};
+
+/**
+ * Sanitized archive-stage metadata. Only present on MAX_ARCHIVE
+ * conversions. Counts and sizes are derived BEFORE extraction (from
+ * the central directory) so they're trustworthy without a second pass.
+ */
+export type ArchiveDiagnosticsDto = {
+  archiveFileCount: number;
+  archiveCompressedBytes: number;
+  archiveUncompressedBytes: number;
+  maxFileBasename: string;
+  textureCandidateCount: number;
+  assetSearchRootCount: number;
+  /** Entries rejected for unsafe paths, traversal, symlinks, etc. */
+  rejectedEntries: number;
+};
+
+/**
+ * Material normalization v1 (opt-in, off by default). Reports what the
+ * MAXScript proxy step touched. Off → all zero. The intent is to make
+ * the most common V-Ray/Corona diffuse-only failure cases survive a
+ * glTF roundtrip without changing the original .max file.
+ */
+export type MaterialNormalizationDto = {
+  normalizedMaterialCount: number;
+  normalizedMaterialClasses: string[];
+  /** Rough qualitative tag: 'low' | 'medium' | 'high' | 'unknown'. */
+  fallbackMaterialRisk: string;
+};
+
+/**
+ * Split-export diagnostics. Reports the strategy actually used (after
+ * auto-selection) and per-part stats. Empty `parts` means the export
+ * ran whole-scene (`off` strategy).
+ */
+export type SplitExportDto = {
+  /** 'off' | 'selected' | 'merge' | 'auto-selected'. */
+  splitStrategy: string;
+  splitBatchNodes: number;
+  partsCount: number;
+  /** Basenames of part GLBs (e.g. `part.000.glb`). Never full paths. */
+  partBasenames: string[];
+  partOutputSizes: number[];
+  /** Per-part `exportFile` durations in ms. */
+  partDurations: number[];
+  totalOutputSize: number;
+  mergeStatus: 'not-applicable' | 'pending' | 'merged' | 'failed';
 };
 
 export type ConversionAttemptMetadataDto = {
@@ -223,6 +296,12 @@ export type ConversionAttemptMetadataDto = {
    * provider doesn't produce one (mock, native GLB).
    */
   textureDiagnostics: TextureDiagnosticsDto | null;
+  /** Archive-stage diagnostics. Only set for `MAX_ARCHIVE` conversions. */
+  archive: ArchiveDiagnosticsDto | null;
+  /** Material proxy normalization. `null` when the stage didn't run. */
+  materialNormalization: MaterialNormalizationDto | null;
+  /** Split-export results. `null` when the strategy was `off`. */
+  splitExport: SplitExportDto | null;
   notes: Record<string, unknown> | null;
   startedAt: string | null;
   finishedAt: string | null;

@@ -1,15 +1,21 @@
 // Single source of truth for cross-app enums. Mirrors the Prisma enums so a
 // rename here is enforced by typescript across api, worker and web.
 
-export const MODEL_SOURCE_FORMATS = ['GLB', 'GLTF', 'MAX', 'FBX', 'OBJ'] as const;
+export const MODEL_SOURCE_FORMATS = ['GLB', 'GLTF', 'MAX', 'MAX_ARCHIVE', 'FBX', 'OBJ'] as const;
 export type ModelSourceFormat = (typeof MODEL_SOURCE_FORMATS)[number];
 
-// Formats we currently accept at upload time. .fbx/.obj are accepted by Zod
-// but FilesService returns a "coming soon" error.
+/**
+ * Formats we currently accept at upload time. `MAX_ARCHIVE` is gated by
+ * `ENABLE_MAX_ARCHIVE_UPLOAD=true` at the API boundary — `FilesService`
+ * filters it out at runtime when the flag is off, so the client gets a
+ * clean "coming soon" 400 instead of a server 5xx. `.fbx`/`.obj` are
+ * still recognized for future support but rejected the same way.
+ */
 export const SUPPORTED_UPLOAD_FORMATS: readonly ModelSourceFormat[] = [
   'GLB',
   'GLTF',
   'MAX',
+  'MAX_ARCHIVE',
 ];
 
 /**

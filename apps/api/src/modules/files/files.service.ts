@@ -1,6 +1,7 @@
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import {
   ALLOWED_MODEL_EXTENSIONS,
+  MAX_ARCHIVE_UPLOAD_BYTES_DEFAULT,
   MAX_MODEL_UPLOAD_BYTES,
   MODEL_EXTENSION_TO_FORMAT,
   SUPPORTED_UPLOAD_FORMATS,
@@ -10,6 +11,22 @@ import type { SignedUpload, StorageAdapter } from '@viewmark/storage';
 import { extname } from 'node:path';
 
 import { STORAGE } from '../storage/storage.module';
+
+/** Read the `MAX_ARCHIVE_UPLOAD_BYTES` env knob with a clamped default. */
+function archiveUploadLimit(): number {
+  const raw = process.env.MAX_ARCHIVE_UPLOAD_BYTES;
+  if (!raw) return MAX_ARCHIVE_UPLOAD_BYTES_DEFAULT;
+  const n = Number(raw);
+  // Guardrail: never silently drop below the single-file cap, never silently
+  // exceed 50 GB. Operators can still raise it by editing the constant.
+  if (!Number.isFinite(n) || n <= 0) return MAX_ARCHIVE_UPLOAD_BYTES_DEFAULT;
+  return Math.min(Math.max(n, MAX_MODEL_UPLOAD_BYTES), 50 * 1024 ** 3);
+}
+
+/** Cheap MB rounder for human-readable error messages. */
+function mb(n: number): number {
+  return Math.round(n / 1024 / 1024);
+}
 
 /**
  * Just the fields needed to validate an upload and pick a storage key.
@@ -41,13 +58,18 @@ export class FilesService {
     sourceFormat: ModelSourceFormat;
     extension: string;
   } {
-    if (file.size > MAX_MODEL_UPLOAD_BYTES) {
+    const ext = extname(file.originalName).toLowerCase();
+
+    // `.rar` and other archive formats get a clear "use ZIP" message instead
+    // of the generic "unsupported file type" so the user understands the
+    // workaround. RAR support is intentionally not on the roadmap (no safe
+    // pure-JS decoder we trust today).
+    if (ext === '.rar' || ext === '.7z') {
       throw new BadRequestException(
-        `File too large. Max ${Math.round(MAX_MODEL_UPLOAD_BYTES / 1024 / 1024)} MB.`,
+        `${ext} archives are not supported. Re-pack as .zip and re-upload.`,
       );
     }
 
-    const ext = extname(file.originalName).toLowerCase();
     if (!ALLOWED_MODEL_EXTENSIONS.includes(ext)) {
       throw new BadRequestException(
         `Unsupported file type "${ext}". Allowed: ${ALLOWED_MODEL_EXTENSIONS.join(', ')}.`,
@@ -58,9 +80,31 @@ export class FilesService {
     if (!sourceFormat) {
       throw new BadRequestException(`Unknown extension "${ext}".`);
     }
+
+    // MAX_ARCHIVE is gated by an env flag — when off, surface the same
+    // "coming soon" 400 used by .fbx/.obj instead of leaking the gate.
+    if (sourceFormat === 'MAX_ARCHIVE' && process.env.ENABLE_MAX_ARCHIVE_UPLOAD !== 'true') {
+      throw new BadRequestException(
+        '.zip MAX archive uploads are not enabled on this server.',
+      );
+    }
+
     if (!SUPPORTED_UPLOAD_FORMATS.includes(sourceFormat)) {
       throw new BadRequestException(
         `${sourceFormat} upload is coming soon. Use .glb, .gltf, or .max for now.`,
+      );
+    }
+
+    // Per-format size cap. Archives carry geometry + textures and can be
+    // several GB, so they get their own limit — the API doesn't buffer the
+    // bytes either way (presigned upload), but the cap protects downstream
+    // worker disks.
+    const limit = sourceFormat === 'MAX_ARCHIVE' ? archiveUploadLimit() : MAX_MODEL_UPLOAD_BYTES;
+    if (file.size > limit) {
+      throw new BadRequestException(
+        sourceFormat === 'MAX_ARCHIVE'
+          ? `Archive too large. Max ${mb(limit)} MB.`
+          : `File too large. Max ${mb(limit)} MB.`,
       );
     }
 
