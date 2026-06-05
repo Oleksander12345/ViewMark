@@ -1,10 +1,13 @@
 'use client';
 
 import type {
+  ArchiveDiagnosticsDto,
   ConversionReportDto,
+  MaterialNormalizationDto,
   SceneAnalysisResponseDto,
   SceneIssueSummaryDto,
   ScenePerformanceTier,
+  SplitExportDto,
   TextureDiagnosticsDto,
 } from '@viewmark/contracts';
 import { useEffect, useState } from 'react';
@@ -192,6 +195,10 @@ function ReportBody({
         </details>
       )}
 
+      {report.attempt?.archive ? (
+        <ArchiveBlock archive={report.attempt.archive} sourceFormat={report.sourceFormat} />
+      ) : null}
+
       {report.attempt?.textureDiagnostics ? (
         <TextureDiagnosticsBlock
           diagnostics={report.attempt.textureDiagnostics}
@@ -200,6 +207,15 @@ function ReportBody({
       ) : (
         <TextureDiagnosticsMissingBlock sourceFormat={report.sourceFormat} />
       )}
+
+      {report.attempt?.splitExport && report.attempt.splitExport.partsCount > 0 ? (
+        <SplitExportBlock splitExport={report.attempt.splitExport} />
+      ) : null}
+
+      {report.attempt?.materialNormalization &&
+      report.attempt.materialNormalization.normalizedMaterialCount > 0 ? (
+        <MaterialNormalizationBlock normalization={report.attempt.materialNormalization} />
+      ) : null}
 
       {issuesSummary ? (
         <div className="rounded border border-ink-700 bg-ink-900/40 px-3 py-2 text-xs">
@@ -315,6 +331,7 @@ function TextureDiagnosticsBlock({
     textureEmbeddingMode,
     textureEmbeddingAttempted,
     embeddingAttempts,
+    relink,
   } = diagnostics;
 
   const hasMissing = missingTextureCount > 0;
@@ -347,6 +364,15 @@ function TextureDiagnosticsBlock({
         />
         <Row k="Embedding attempted" v={textureEmbeddingAttempted ? 'yes' : 'no'} />
         <Row k="Embedding mode" v={textureEmbeddingMode} />
+        {relink ? (
+          <>
+            <Row
+              k="Relinked by basename"
+              v={`${relink.relinkedTextureCount} of ${relink.missingTextureCountBeforeRelink}`}
+            />
+            <Row k="Missing after relink" v={String(relink.missingTextureCountAfterRelink)} />
+          </>
+        ) : null}
         {scenePackage ? (
           <>
             <Row k="Packaged" v={String(scenePackage.extractedTextures)} />
@@ -357,6 +383,24 @@ function TextureDiagnosticsBlock({
           </>
         ) : null}
       </dl>
+
+      {relink && relink.relinkedTextureBasenames.length > 0 ? (
+        <details className="mt-2">
+          <summary className="cursor-pointer select-none text-emerald-200/85">
+            Relinked textures ({relink.relinkedTextureBasenames.length})
+            <span className="ml-2 text-[10px] uppercase tracking-wide text-ink-200/45">
+              from archive
+            </span>
+          </summary>
+          <ul className="mt-1 max-h-40 space-y-0.5 overflow-y-auto font-mono text-[10px] text-ink-200/75">
+            {relink.relinkedTextureBasenames.map((name) => (
+              <li key={name} className="truncate">
+                {name}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
 
       {interpretations.length > 0 ? (
         <ul className="mt-2 space-y-1">
@@ -472,6 +516,137 @@ function TextureDiagnosticsMissingBlock({
         <code className="font-mono">report.json</code> (e.g. the dev mock),
         or the MAXScript crashed before writing it. Re-run the conversion
         with the latest worker to populate this section.
+      </p>
+    </div>
+  );
+}
+
+/**
+ * MAX archive extraction summary. Surfaced only for `sourceFormat ===
+ * MAX_ARCHIVE` conversions — the `archive` field is null for plain
+ * `.max` uploads, in which case the parent component just doesn't render
+ * us. Basenames only — never the worker temp dir.
+ */
+function ArchiveBlock({
+  archive,
+  sourceFormat,
+}: {
+  archive: ArchiveDiagnosticsDto;
+  sourceFormat: ConversionReportDto['sourceFormat'];
+}) {
+  return (
+    <div className="rounded border border-ink-700 bg-ink-900/40 px-3 py-2 text-xs">
+      <div className="flex items-baseline justify-between">
+        <div className="font-medium text-ink-200/85">Archive</div>
+        <span className="text-[10px] uppercase tracking-wide text-ink-200/45">
+          {sourceFormat === 'MAX_ARCHIVE' ? 'ZIP → 3ds Max' : sourceFormat}
+        </span>
+      </div>
+      <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-3">
+        <Row k="Files" v={archive.archiveFileCount.toLocaleString('en-US')} />
+        <Row k="Compressed" v={formatBytes(archive.archiveCompressedBytes)} />
+        <Row k="Uncompressed" v={formatBytes(archive.archiveUncompressedBytes)} />
+        <Row k="Max file" v={archive.maxFileBasename || '—'} mono />
+        <Row k="Texture candidates" v={String(archive.textureCandidateCount)} />
+        <Row k="Asset roots" v={String(archive.assetSearchRootCount)} />
+      </dl>
+      {archive.rejectedEntries > 0 ? (
+        <p className="mt-2 rounded bg-amber-500/10 px-2 py-1.5 text-[11px] leading-snug text-amber-200/95">
+          {archive.rejectedEntries} entries were rejected by the safety
+          filter (path traversal, symlinks, or unsafe extensions). Conversion
+          continued; the archive may be hand-packed.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Split-export summary — strategy + per-part stats. Only rendered when
+ * the strategy actually produced parts (`splitExport.partsCount > 0`),
+ * so the report stays quiet for single-export runs.
+ */
+function SplitExportBlock({ splitExport }: { splitExport: SplitExportDto }) {
+  const total =
+    splitExport.totalOutputSize ||
+    splitExport.partOutputSizes.reduce((a, b) => a + b, 0);
+  return (
+    <div className="rounded border border-ink-700 bg-ink-900/40 px-3 py-2 text-xs">
+      <div className="flex items-baseline justify-between">
+        <div className="font-medium text-ink-200/85">Split export</div>
+        <span className="text-[10px] uppercase tracking-wide text-ink-200/45">
+          {splitExport.splitStrategy}
+        </span>
+      </div>
+      <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-3">
+        <Row k="Parts" v={String(splitExport.partsCount)} />
+        <Row k="Batch size" v={`${splitExport.splitBatchNodes} nodes`} />
+        <Row k="Total output" v={formatBytes(total)} />
+        <Row k="Merge" v={splitExport.mergeStatus} />
+      </dl>
+      {splitExport.partsCount > 0 ? (
+        <details className="mt-2">
+          <summary className="cursor-pointer select-none text-ink-200/85">
+            Per-part stats ({splitExport.partsCount})
+          </summary>
+          <ul className="mt-1 max-h-48 space-y-0.5 overflow-y-auto text-[10px]">
+            {splitExport.partBasenames.map((name, i) => (
+              <li
+                key={name}
+                className="flex items-baseline gap-3 rounded bg-ink-950/40 px-2 py-1"
+              >
+                <span className="min-w-0 flex-1 truncate font-mono text-ink-200/85">
+                  {name}
+                </span>
+                <span className="shrink-0 text-ink-200/55">
+                  {formatBytes(splitExport.partOutputSizes[i] ?? 0)}
+                </span>
+                <span className="shrink-0 text-ink-200/55">
+                  {(splitExport.partDurations[i] ?? 0).toLocaleString('en-US')} ms
+                </span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+    </div>
+  );
+}
+
+/** Material proxy normalization summary (opt-in stage). */
+function MaterialNormalizationBlock({
+  normalization,
+}: {
+  normalization: MaterialNormalizationDto;
+}) {
+  return (
+    <div className="rounded border border-ink-700 bg-ink-900/40 px-3 py-2 text-xs">
+      <div className="flex items-baseline justify-between">
+        <div className="font-medium text-ink-200/85">Material normalization</div>
+        <span className="text-[10px] uppercase tracking-wide text-ink-200/45">
+          risk: {normalization.fallbackMaterialRisk}
+        </span>
+      </div>
+      <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-3">
+        <Row
+          k="Normalized"
+          v={`${normalization.normalizedMaterialCount} material${
+            normalization.normalizedMaterialCount === 1 ? '' : 's'
+          }`}
+        />
+        <Row
+          k="Source classes"
+          v={
+            normalization.normalizedMaterialClasses.length > 0
+              ? normalization.normalizedMaterialClasses.join(', ')
+              : '—'
+          }
+        />
+      </dl>
+      <p className="mt-2 rounded bg-ink-950/40 px-2 py-1.5 text-[11px] leading-snug text-ink-200/75">
+        V-Ray/Corona-style materials were proxied with Standard/Physical
+        equivalents before export. Only diffuse + base color textures are
+        copied — surface quality may differ from the original render.
       </p>
     </div>
   );

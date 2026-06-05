@@ -310,3 +310,121 @@ describe('pickEmbeddingAttempts', () => {
     expect(out[1]?.label).not.toMatch(/[A-Z]:\\/);
   });
 });
+
+describe('sanitizeMaxReport — relink stage', () => {
+  it('returns null relink for legacy reports (pre-relink MAXScript)', () => {
+    const r = sanitizeMaxReport({
+      success: true,
+      bitmapTextureCount: 5,
+      existingBitmapCount: 5,
+    });
+    expect(r.textureDiagnostics.relink).toBeNull();
+  });
+
+  it('reads sibling-field shape (current MAXScript)', () => {
+    const r = sanitizeMaxReport({
+      success: true,
+      missingTextureCountBeforeRelink: 4,
+      relinkedTextureCount: 3,
+      missingTextureCountAfterRelink: 1,
+      relinkedTextureBasenames: ['oak.jpg', 'brick.png'],
+      assetSearchRootCount: 2,
+    });
+    expect(r.textureDiagnostics.relink).toEqual({
+      missingTextureCountBeforeRelink: 4,
+      relinkedTextureCount: 3,
+      missingTextureCountAfterRelink: 1,
+      relinkedTextureBasenames: ['oak.jpg', 'brick.png'],
+      assetSearchRootCount: 2,
+    });
+  });
+
+  it('also accepts a nested `relink: { … }` shape (forward-compat)', () => {
+    const r = sanitizeMaxReport({
+      success: true,
+      relink: {
+        missingTextureCountBeforeRelink: 2,
+        relinkedTextureCount: 2,
+        missingTextureCountAfterRelink: 0,
+        relinkedTextureBasenames: ['oak.jpg'],
+        assetSearchRootCount: 1,
+      },
+    });
+    expect(r.textureDiagnostics.relink?.relinkedTextureCount).toBe(2);
+  });
+
+  it('derives missingAfter when MAXScript only wrote `before` + `relinked`', () => {
+    const r = sanitizeMaxReport({
+      success: true,
+      missingTextureCountBeforeRelink: 5,
+      relinkedTextureCount: 3,
+      // No `missingTextureCountAfterRelink` — fall back to (before - relinked).
+      relinkedTextureBasenames: [],
+      assetSearchRootCount: 1,
+    });
+    expect(r.textureDiagnostics.relink?.missingTextureCountAfterRelink).toBe(2);
+  });
+
+  it('basenames in relink output are stripped to filename only', () => {
+    const r = sanitizeMaxReport({
+      success: true,
+      relinkedTextureBasenames: [
+        'C:\\temp\\extract\\textures\\oak.jpg',
+        '/srv/extract/brick.png',
+      ],
+      relinkedTextureCount: 2,
+      missingTextureCountBeforeRelink: 2,
+      assetSearchRootCount: 1,
+    });
+    expect(r.textureDiagnostics.relink?.relinkedTextureBasenames).toEqual([
+      'oak.jpg',
+      'brick.png',
+    ]);
+  });
+});
+
+describe('sanitizeMaxReport — material normalization', () => {
+  it('null when no normalization fields are present', () => {
+    const r = sanitizeMaxReport({ success: true });
+    expect(r.materialNormalization).toBeNull();
+  });
+
+  it('reads sibling-field shape', () => {
+    const r = sanitizeMaxReport({
+      success: true,
+      normalizedMaterialCount: 3,
+      normalizedMaterialClasses: ['VRayMtl', 'CoronaMtl'],
+      fallbackMaterialRisk: 'medium',
+    });
+    expect(r.materialNormalization).toEqual({
+      normalizedMaterialCount: 3,
+      normalizedMaterialClasses: ['VRayMtl', 'CoronaMtl'],
+      fallbackMaterialRisk: 'medium',
+    });
+  });
+});
+
+describe('sanitizeMaxReport — per-part stats', () => {
+  it('aligns per-part arrays with `parts.length`', () => {
+    const r = sanitizeMaxReport({
+      success: true,
+      parts: ['part.000.glb', 'part.001.glb', 'part.002.glb'],
+      partOutputSizes: [100, 200, 300, 999],
+      partDurations: [50, 75], // short — padded with 0
+    });
+    expect(r.parts).toHaveLength(3);
+    expect(r.partOutputSizes).toEqual([100, 200, 300]);
+    expect(r.partDurations).toEqual([50, 75, 0]);
+  });
+
+  it('drops non-numeric/negative slots to 0', () => {
+    const r = sanitizeMaxReport({
+      success: true,
+      parts: ['part.000.glb', 'part.001.glb'],
+      partOutputSizes: [100, 'nope'],
+      partDurations: [-1, 200],
+    });
+    expect(r.partOutputSizes).toEqual([100, 0]);
+    expect(r.partDurations).toEqual([0, 200]);
+  });
+});

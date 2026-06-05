@@ -270,6 +270,53 @@ learned from each run". Append, never edit older entries.
 
 ---
 
+## 4b. New ladder rungs for the archive-relink milestone (added 2026-06)
+
+After rungs 1-8 above, add these to validate the .zip + texture-relink
++ split-export pipeline:
+
+| # | Rung | Goal | Where the file comes from |
+| --- | --- | --- | --- |
+| 9 | **MAX archive (cube)** | Pipeline plumbing through `.zip` | Re-pack rung 1's `viewmark-cube.max` as `viewmark-cube.zip`. |
+| 10 | **MAX archive with textures present** | Texture relink happy path | Re-pack a textured scene + sibling textures folder into `controlled-textured.zip`. Expect Conversion Report → Texture pipeline → `Relinked by basename: N of N`, `Missing after relink: 0`. |
+| 11 | **MAX archive with textures missing** | Failure surfacing | Re-pack a textured `.max` without its textures. Expect `Missing after relink: N`, missing basenames listed. |
+| 12 | **Split-export `selected`** | RAM bounding on a real scene | Same source as rung 6 (heavy). Set `MAX_SPLIT_STRATEGY=selected`, `MAX_SPLIT_BATCH_NODES=2000`. Expect parts > 1, per-part durations in Conversion Report. |
+| 13 | **Split-export `auto`** | Auto-threshold selection | Set `MAX_SPLIT_STRATEGY=auto`, `MAX_SPLIT_AUTO_THRESHOLD_BYTES=500000000`. Re-run rungs 5 and 6 — rung 5 should stay `off`, rung 6 should flip to `selected`. |
+| 14 | **Split-export `merge` (optional, fragile)** | Bounds-baseline RAM win | Same as rung 12 with `MAX_SPLIT_STRATEGY=merge`. Verify world transforms didn't shift by eyeballing the viewer. |
+| 15 | **Streaming viewer** | M12 priority-loader UX | (Requires M12 wiring beyond the priority skeleton.) Capture `timeToFirstVisibleMs`, `timeToFirstFrameMs`, browser memory profile. |
+
+### Per-rung capture additions
+
+On rungs 9-15, also record the new Conversion Report sections:
+
+```
+Archive
+  Files                __
+  Compressed           __ MB
+  Uncompressed         __ MB
+  Max file             ___.max
+  Texture candidates   __
+  Asset roots          __
+  Rejected entries     __
+
+Texture pipeline
+  Relinked by basename  __ of __
+  Missing after relink  __
+  Relinked basenames    [list]
+
+Split export
+  Strategy              off | selected | merge | auto-selected | auto-off
+  Parts                 __
+  Per-part durations    [list, ms]
+  Per-part sizes        [list, bytes]
+  Merge status          not-applicable | pending | merged | failed
+
+Material normalization (when MAX_NORMALIZE_MATERIALS=true)
+  Normalized materials  __
+  Source classes        [list]
+  Risk tag              low | medium | high
+```
+
 ## 5. After the rental — what to publish
 
 When the ladder is climbed (whatever rungs we can hit), update three

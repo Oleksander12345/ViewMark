@@ -1,9 +1,13 @@
 import { Controller, Get, NotFoundException, Param, UseGuards } from '@nestjs/common';
 import type {
+  ArchiveDiagnosticsDto,
   ConversionAttemptMetadataDto,
   ConversionReportDto,
   EmbeddingAttemptDto,
+  MaterialNormalizationDto,
+  SplitExportDto,
   TextureDiagnosticsDto,
+  TextureRelinkDto,
 } from '@viewmark/contracts';
 import type {
   ConversionProvider,
@@ -112,10 +116,92 @@ function toAttempt(
     tempDir: pickString('tempDir'),
     command: pickString('command'),
     textureDiagnostics: pickTextureDiagnostics(m.textureDiagnostics),
+    archive: pickArchive(m.archive),
+    materialNormalization: pickMaterialNormalization(m.materialNormalization),
+    splitExport: pickSplitExport(m.splitExport),
     notes: pickNotes(),
     startedAt: pickString('startedAt'),
     finishedAt: pickString('finishedAt'),
     durationMs: pickNumber('durationMs') ?? fallbackDurationMs,
+  };
+}
+
+/**
+ * Strict-ish reader for `metadata.archive` (only present on MAX_ARCHIVE
+ * conversions). The worker has sanitized the basenames and never writes
+ * absolute paths into the archive block — we re-validate anyway in case
+ * a Prisma row gets hand-edited.
+ */
+export function pickArchive(raw: unknown): ArchiveDiagnosticsDto | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  const intOr = (k: string, fb: number): number =>
+    typeof r[k] === 'number' && Number.isFinite(r[k] as number) ? (r[k] as number) : fb;
+  return {
+    archiveFileCount: intOr('archiveFileCount', 0),
+    archiveCompressedBytes: intOr('archiveCompressedBytes', 0),
+    archiveUncompressedBytes: intOr('archiveUncompressedBytes', 0),
+    maxFileBasename:
+      typeof r.maxFileBasename === 'string' ? r.maxFileBasename.slice(0, 260) : '',
+    textureCandidateCount: intOr('textureCandidateCount', 0),
+    assetSearchRootCount: intOr('assetSearchRootCount', 0),
+    rejectedEntries: intOr('rejectedEntries', 0),
+  };
+}
+
+export function pickMaterialNormalization(
+  raw: unknown,
+): MaterialNormalizationDto | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  return {
+    normalizedMaterialCount:
+      typeof r.normalizedMaterialCount === 'number' && r.normalizedMaterialCount >= 0
+        ? r.normalizedMaterialCount
+        : 0,
+    normalizedMaterialClasses: Array.isArray(r.normalizedMaterialClasses)
+      ? r.normalizedMaterialClasses
+          .filter((s): s is string => typeof s === 'string' && s.length > 0)
+          .slice(0, 50)
+      : [],
+    fallbackMaterialRisk:
+      typeof r.fallbackMaterialRisk === 'string' && r.fallbackMaterialRisk.length > 0
+        ? r.fallbackMaterialRisk
+        : 'unknown',
+  };
+}
+
+export function pickSplitExport(raw: unknown): SplitExportDto | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  const intArrayOr = (k: string): number[] => {
+    const v = r[k];
+    if (!Array.isArray(v)) return [];
+    return v
+      .filter((n): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0)
+      .slice(0, 5000);
+  };
+  const partBasenames = Array.isArray(r.partBasenames)
+    ? r.partBasenames
+        .filter((s): s is string => typeof s === 'string' && s.length > 0)
+        .slice(0, 5000)
+    : [];
+  const mergeStatus = (() => {
+    const v = r.mergeStatus;
+    if (v === 'not-applicable' || v === 'pending' || v === 'merged' || v === 'failed') return v;
+    return 'not-applicable' as const;
+  })();
+  return {
+    splitStrategy: typeof r.splitStrategy === 'string' ? r.splitStrategy : 'off',
+    splitBatchNodes:
+      typeof r.splitBatchNodes === 'number' && r.splitBatchNodes > 0 ? r.splitBatchNodes : 2000,
+    partsCount: partBasenames.length,
+    partBasenames,
+    partOutputSizes: intArrayOr('partOutputSizes'),
+    partDurations: intArrayOr('partDurations'),
+    totalOutputSize:
+      typeof r.totalOutputSize === 'number' && r.totalOutputSize >= 0 ? r.totalOutputSize : 0,
+    mergeStatus,
   };
 }
 
@@ -152,6 +238,34 @@ export function pickTextureDiagnostics(raw: unknown): TextureDiagnosticsDto | nu
         ? r.textureEmbeddingMode
         : 'unknown',
     embeddingAttempts: pickEmbeddingAttempts(r.embeddingAttempts),
+    relink: pickRelink(r.relink),
+  };
+}
+
+/**
+ * Read the asset-relink block. Two accepted shapes: a `relink` sub-object
+ * (current) or sibling fields at the texture-diagnostics root (older).
+ * Returns null only when there are zero relink signals at all — that's
+ * what the dashboard renders as "relink stage did not run".
+ */
+export function pickRelink(raw: unknown): TextureRelinkDto | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  const num = (k: string): number =>
+    typeof r[k] === 'number' && Number.isFinite(r[k] as number) && (r[k] as number) >= 0
+      ? (r[k] as number)
+      : 0;
+  const basenames = Array.isArray(r.relinkedTextureBasenames)
+    ? r.relinkedTextureBasenames
+        .filter((s): s is string => typeof s === 'string' && s.length > 0)
+        .slice(0, 200)
+    : [];
+  return {
+    missingTextureCountBeforeRelink: num('missingTextureCountBeforeRelink'),
+    relinkedTextureCount: num('relinkedTextureCount'),
+    missingTextureCountAfterRelink: num('missingTextureCountAfterRelink'),
+    relinkedTextureBasenames: basenames,
+    assetSearchRootCount: num('assetSearchRootCount'),
   };
 }
 

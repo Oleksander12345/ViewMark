@@ -98,7 +98,9 @@ export class ProcessingService {
     sourceFormat: ModelSourceFormat,
   ): Promise<{ processingJobId: string; queueJobId: string; type: ProcessingJobType }> {
     const type: ProcessingJobType =
-      sourceFormat === 'MAX' ? 'MAX_CONVERSION' : 'MODEL_PROCESSING';
+      sourceFormat === 'MAX' || sourceFormat === 'MAX_ARCHIVE'
+        ? 'MAX_CONVERSION'
+        : 'MODEL_PROCESSING';
 
     const job = await this.prisma.processingJob.create({
       data: { modelVersionId, status: 'QUEUED', type },

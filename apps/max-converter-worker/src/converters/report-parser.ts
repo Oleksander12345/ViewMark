@@ -37,6 +37,25 @@ export type EmbeddingAttempt = {
   detail?: string;
 };
 
+export type TextureRelink = {
+  missingTextureCountBeforeRelink: number;
+  relinkedTextureCount: number;
+  missingTextureCountAfterRelink: number;
+  /** Basenames the MAXScript successfully relinked. Capped + deduped. */
+  relinkedTextureBasenames: string[];
+  /** How many directories MAXScript walked. Useful as a sanity hint. */
+  assetSearchRootCount: number;
+};
+
+export type MaterialNormalization = {
+  /** How many materials were replaced with a Standard/Physical proxy. */
+  normalizedMaterialCount: number;
+  /** Source classes touched, e.g. `['VRayMtl', 'CoronaMtl']`. Capped. */
+  normalizedMaterialClasses: string[];
+  /** Qualitative risk tag: `low | medium | high | unknown`. */
+  fallbackMaterialRisk: string;
+};
+
 export type TextureDiagnostics = {
   /** Total bitmap nodes found across `sceneMaterials`. */
   bitmapTextureCount: number;
@@ -58,6 +77,11 @@ export type TextureDiagnostics = {
   textureEmbeddingMode: string;
   /** Per-attempt log of glTF Export option pokes. */
   embeddingAttempts: EmbeddingAttempt[];
+  /**
+   * Asset-relink results. `null` for legacy reports (pre-relink MAXScript)
+   * and for any conversion the worker didn't supply asset roots to.
+   */
+  relink: TextureRelink | null;
 };
 
 export type SanitizedReport = {
@@ -75,6 +99,12 @@ export type SanitizedReport = {
    * worker uploads each part for the optimizer to merge.
    */
   parts: string[];
+  /** Per-part size in bytes, indexed by `parts`. May be empty for legacy reports. */
+  partOutputSizes: number[];
+  /** Per-part `exportFile` duration in ms, indexed by `parts`. */
+  partDurations: number[];
+  /** Material proxy normalization. `null` if MAXScript didn't run the stage. */
+  materialNormalization: MaterialNormalization | null;
   /** Original payload, with paths still present. Kept in-memory only —
    * never persisted into a Prisma column nor sent to the API. */
   rawReport: Record<string, unknown>;
@@ -82,7 +112,9 @@ export type SanitizedReport = {
 
 export const MAX_PARTS = 10_000;
 export const MAX_MISSING_BASENAMES = 50;
+export const MAX_RELINKED_BASENAMES = 200;
 export const MAX_UNSUPPORTED_CLASSES = 20;
+export const MAX_NORMALIZED_CLASSES = 20;
 export const MAX_WARNINGS = 20;
 export const MAX_EMBEDDING_ATTEMPTS = 20;
 export const MAX_EMBEDDING_DETAIL = 300;
@@ -140,6 +172,13 @@ export function sanitizeMaxReport(raw: unknown): SanitizedReport {
 
   const embeddingAttempts = pickEmbeddingAttempts(obj.embeddingAttempts);
 
+  // Relink stage — only present in reports produced by the relink-aware
+  // MAXScript. `null` means "stage didn't run" rather than "found nothing".
+  const relink = pickRelink(obj);
+
+  // Material proxy normalization — opt-in; absent in default reports.
+  const materialNormalization = pickMaterialNormalization(obj);
+
   const splitStrategy =
     typeof obj.splitStrategy === 'string' && obj.splitStrategy.length > 0
       ? obj.splitStrategy.slice(0, 16)
@@ -147,6 +186,8 @@ export function sanitizeMaxReport(raw: unknown): SanitizedReport {
   // Parts come from the MAXScript as basenames; re-run through toBasename as a
   // defensive measure so a path can never reach the worker's upload key.
   const parts = uniqueBasenames(obj.parts, MAX_PARTS).filter((p) => /\.glb$/i.test(p));
+  const partOutputSizes = pickNumberArrayAligned(obj.partOutputSizes, parts.length);
+  const partDurations = pickNumberArrayAligned(obj.partDurations, parts.length);
 
   return {
     success,
@@ -156,6 +197,9 @@ export function sanitizeMaxReport(raw: unknown): SanitizedReport {
     warnings,
     splitStrategy,
     parts,
+    partOutputSizes,
+    partDurations,
+    materialNormalization,
     textureDiagnostics: {
       bitmapTextureCount,
       existingBitmapCount,
@@ -165,9 +209,82 @@ export function sanitizeMaxReport(raw: unknown): SanitizedReport {
       textureEmbeddingAttempted,
       textureEmbeddingMode,
       embeddingAttempts,
+      relink,
     },
     rawReport: obj as Record<string, unknown>,
   };
+}
+
+/** Pull the texture-relink block out of a raw report, returning null
+ *  when the MAXScript predates relink (no `relink` key, no per-field hits). */
+export function pickRelink(obj: Record<string, unknown>): TextureRelink | null {
+  // Two shapes we'll accept: an explicit `relink` sub-object, or sibling
+  // fields at the top level. Either way we re-cap basenames.
+  const root = isPlainObject(obj.relink) ? (obj.relink as Record<string, unknown>) : obj;
+  const hasAnyField =
+    typeof root.relinkedTextureCount === 'number' ||
+    typeof root.missingTextureCountBeforeRelink === 'number' ||
+    Array.isArray(root.relinkedTextureBasenames) ||
+    typeof root.assetSearchRootCount === 'number';
+  if (!hasAnyField) return null;
+
+  const before = pickFiniteNumber(root.missingTextureCountBeforeRelink) ?? 0;
+  const relinkedCount = pickFiniteNumber(root.relinkedTextureCount) ?? 0;
+  const afterRaw = pickFiniteNumber(root.missingTextureCountAfterRelink);
+  // Derive `after` defensively if MAXScript didn't write it explicitly.
+  const after = afterRaw ?? Math.max(before - relinkedCount, 0);
+  const relinkedTextureBasenames = uniqueBasenames(
+    root.relinkedTextureBasenames,
+    MAX_RELINKED_BASENAMES,
+  );
+  const assetSearchRootCount = pickFiniteNumber(root.assetSearchRootCount) ?? 0;
+  return {
+    missingTextureCountBeforeRelink: before,
+    relinkedTextureCount: relinkedCount,
+    missingTextureCountAfterRelink: after,
+    relinkedTextureBasenames,
+    assetSearchRootCount,
+  };
+}
+
+export function pickMaterialNormalization(
+  obj: Record<string, unknown>,
+): MaterialNormalization | null {
+  const root = isPlainObject(obj.materialNormalization)
+    ? (obj.materialNormalization as Record<string, unknown>)
+    : obj;
+  const hasAnyField =
+    typeof root.normalizedMaterialCount === 'number' ||
+    Array.isArray(root.normalizedMaterialClasses) ||
+    typeof root.fallbackMaterialRisk === 'string';
+  if (!hasAnyField) return null;
+  return {
+    normalizedMaterialCount: pickFiniteNumber(root.normalizedMaterialCount) ?? 0,
+    normalizedMaterialClasses: pickStringArray(
+      root.normalizedMaterialClasses,
+      MAX_NORMALIZED_CLASSES,
+      120,
+    ),
+    fallbackMaterialRisk:
+      typeof root.fallbackMaterialRisk === 'string' && root.fallbackMaterialRisk.length > 0
+        ? root.fallbackMaterialRisk.slice(0, 32)
+        : 'unknown',
+  };
+}
+
+/**
+ * For per-part arrays (sizes, durations) align against `expected` length:
+ * truncate if too long, zero-pad if too short, drop non-numerics.
+ * This keeps the dashboard's columns lined up even if the MAXScript hiccups.
+ */
+function pickNumberArrayAligned(input: unknown, expected: number): number[] {
+  if (!Array.isArray(input) || expected === 0) return [];
+  const out: number[] = [];
+  for (let i = 0; i < expected; i++) {
+    const v = input[i];
+    out.push(typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0);
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
