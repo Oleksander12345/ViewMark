@@ -1,9 +1,12 @@
-import { Controller, Get, NotFoundException, Param } from '@nestjs/common';
+import { Controller, Get, NotFoundException, Param, UseGuards } from '@nestjs/common';
 import type {
   PersistedSceneAnalysisDto,
   SceneAnalysisResponseDto,
 } from '@viewmark/contracts';
 
+import { AuthGuard } from '../auth/auth.guard';
+import { CurrentUserService } from '../auth/current-user.service';
+import { WorkspaceAccessService } from '../auth/workspace-access.service';
 import { PrismaService } from '../prisma/prisma.service';
 
 /**
@@ -16,13 +19,20 @@ import { PrismaService } from '../prisma/prisma.service';
  * `ViewerPayloadDto` in `@viewmark/contracts` for the safe surface.
  */
 @Controller('model-versions')
+@UseGuards(AuthGuard)
 export class SceneAnalysisController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly auth: CurrentUserService,
+    private readonly access: WorkspaceAccessService,
+  ) {}
 
   @Get(':modelVersionId/scene-analysis')
   async get(
     @Param('modelVersionId') modelVersionId: string,
   ): Promise<SceneAnalysisResponseDto> {
+    const { userId } = await this.auth.resolve();
+    await this.access.assertModelVersion(userId, modelVersionId);
     const mv = await this.prisma.modelVersion.findUnique({
       where: { id: modelVersionId },
       select: { metadata: true },

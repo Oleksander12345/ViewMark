@@ -1,33 +1,51 @@
-import { Controller, Get, Param, Patch } from '@nestjs/common';
+import { Controller, Get, Param, Patch, UseGuards } from '@nestjs/common';
 
+import { AuthGuard } from '../auth/auth.guard';
+import { CurrentUserService } from '../auth/current-user.service';
+import { WorkspaceAccessService } from '../auth/workspace-access.service';
 import { SceneIssuesService } from './scene-issues.service';
 
 @Controller()
+@UseGuards(AuthGuard)
 export class SceneIssuesController {
-  constructor(private readonly issues: SceneIssuesService) {}
+  constructor(
+    private readonly issues: SceneIssuesService,
+    private readonly auth: CurrentUserService,
+    private readonly access: WorkspaceAccessService,
+  ) {}
 
   @Get('model-versions/:modelVersionId/issues')
-  list(@Param('modelVersionId') modelVersionId: string) {
+  async list(@Param('modelVersionId') modelVersionId: string) {
+    const { userId } = await this.auth.resolve();
+    await this.access.assertModelVersion(userId, modelVersionId);
     return this.issues.listByModelVersion(modelVersionId);
   }
 
   @Get('model-versions/:modelVersionId/issues/summary')
-  summary(@Param('modelVersionId') modelVersionId: string) {
+  async summary(@Param('modelVersionId') modelVersionId: string) {
+    const { userId } = await this.auth.resolve();
+    await this.access.assertModelVersion(userId, modelVersionId);
     return this.issues.summarize(modelVersionId);
   }
 
   @Patch('scene-issues/:issueId/resolve')
-  resolve(@Param('issueId') issueId: string) {
+  async resolve(@Param('issueId') issueId: string) {
+    const { userId } = await this.auth.resolve();
+    await this.access.assertSceneIssue(userId, issueId);
     return this.issues.setStatus(issueId, 'RESOLVED');
   }
 
   @Patch('scene-issues/:issueId/ignore')
-  ignore(@Param('issueId') issueId: string) {
+  async ignore(@Param('issueId') issueId: string) {
+    const { userId } = await this.auth.resolve();
+    await this.access.assertSceneIssue(userId, issueId);
     return this.issues.setStatus(issueId, 'IGNORED');
   }
 
   @Patch('scene-issues/:issueId/reopen')
-  reopen(@Param('issueId') issueId: string) {
+  async reopen(@Param('issueId') issueId: string) {
+    const { userId } = await this.auth.resolve();
+    await this.access.assertSceneIssue(userId, issueId);
     return this.issues.setStatus(issueId, 'OPEN');
   }
 }

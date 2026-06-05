@@ -1,10 +1,18 @@
-import { Body, Controller, DefaultValuePipe, Get, Param, ParseIntPipe, Post, Query } from '@nestjs/common';
+import { Body, Controller, DefaultValuePipe, Get, Param, ParseIntPipe, Post, Query, UseGuards } from '@nestjs/common';
 import { createShareLinkSchema, type CreateShareLinkInput } from '@viewmark/shared';
 
 import { ZodValidationPipe } from '../../common/zod.pipe';
+import { AuthGuard } from '../auth/auth.guard';
 import { CurrentUserService } from '../auth/current-user.service';
 import { ShareLinksService } from './share-links.service';
 
+/**
+ * Share-link controller is INTENTIONALLY split: the create endpoint is
+ * gated (workspace-scoped), the resolve+issues endpoints stay public so
+ * the viewer link works for clients without an account. This is the
+ * single biggest correctness boundary in the file — keep the guards
+ * where they are.
+ */
 @Controller()
 export class ShareLinksController {
   constructor(
@@ -13,6 +21,7 @@ export class ShareLinksController {
   ) {}
 
   @Post('projects/:projectId/share-links')
+  @UseGuards(AuthGuard)
   async create(
     @Param('projectId') projectId: string,
     @Body(new ZodValidationPipe(createShareLinkSchema)) body: CreateShareLinkInput,

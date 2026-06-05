@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
 import {
   createProjectSchema,
   updateProjectSchema,
@@ -7,10 +7,12 @@ import {
 } from '@viewmark/shared';
 
 import { ZodValidationPipe } from '../../common/zod.pipe';
+import { AuthGuard } from '../auth/auth.guard';
 import { CurrentUserService } from '../auth/current-user.service';
 import { ProjectsService } from './projects.service';
 
 @Controller('projects')
+@UseGuards(AuthGuard)
 export class ProjectsController {
   constructor(
     private readonly projects: ProjectsService,

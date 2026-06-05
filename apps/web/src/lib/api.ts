@@ -1,5 +1,6 @@
 import type {
   AiSummaryRegenerateResponseDto,
+  AuthSessionDto,
   CommentDto,
   CommentReplyDto,
   ConversionReportDto,
@@ -14,17 +15,27 @@ import type {
   SignedUploadDto,
   ViewerIssuesPageDto,
   ViewerPayloadDto,
+  WorkspaceDto,
 } from '@viewmark/contracts';
 import type {
   CreateCommentInput,
   CreateProjectInput,
   CreateReplyInput,
   CreateShareLinkInput,
+  LoginInput,
+  RegisterInput,
   UpdateCommentInput,
   UpdateProjectInput,
 } from '@viewmark/shared';
 
-export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
+/**
+ * Browser-side API base. We route through Next.js rewrites (see
+ * `apps/web/next.config.mjs`) so the cookie set by the API for `:4000`
+ * lands on `:3000`'s origin and flows back on every fetch. Override
+ * `NEXT_PUBLIC_API_URL` only if you intentionally want to bypass the
+ * proxy (e.g. when consuming the API from a non-Next host).
+ */
+export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? '/api';
 
 /** Error carrying the HTTP status so callers can branch (e.g. 429 backpressure). */
 export class ApiError extends Error {
@@ -40,6 +51,7 @@ export class ApiError extends Error {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_URL}${path}`, {
     ...init,
+    credentials: 'include',
     headers: {
       ...(init?.body && !(init.body instanceof FormData) ? { 'content-type': 'application/json' } : {}),
       ...(init?.headers ?? {}),
@@ -67,6 +79,7 @@ async function requestWithStatus<T>(
 ): Promise<{ status: number; body: T | null; raw: string }> {
   const res = await fetch(`${API_URL}${path}`, {
     ...init,
+    credentials: 'include',
     headers: {
       ...(init?.body && !(init.body instanceof FormData) ? { 'content-type': 'application/json' } : {}),
       ...(init?.headers ?? {}),
@@ -120,6 +133,25 @@ function putFileToSignedUrl(
 }
 
 export const api = {
+  // Auth
+  register: (input: RegisterInput) =>
+    request<AuthSessionDto>('/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  login: (input: LoginInput) =>
+    request<AuthSessionDto>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  logout: () =>
+    request<void>('/auth/logout', { method: 'POST' }),
+  /** Returns the authenticated session; throws ApiError(401) for anon. */
+  me: () => request<AuthSessionDto>('/auth/me'),
+
+  // Workspaces
+  listWorkspaces: () => request<WorkspaceDto[]>('/workspaces'),
+
   // Projects
   listProjects: () => request<ProjectDto[]>('/projects'),
   getProject: (id: string) => request<ProjectDto>(`/projects/${id}`),

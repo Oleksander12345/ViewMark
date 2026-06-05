@@ -1,6 +1,7 @@
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
 
-import { api } from '@/lib/api';
+import { apiServer } from '@/lib/api-server';
 
 export const dynamic = 'force-dynamic';
 
@@ -10,7 +11,9 @@ export const dynamic = 'force-dynamic';
  * instead of just saying "no projects".
  */
 export default async function DashboardPage() {
-  const projects = await api.listProjects().catch(() => []);
+  const session = await apiServer.meOrNull();
+  if (!session) redirect('/login');
+  const projects = await apiServer.listProjects().catch(() => []);
 
   return (
     <div className="space-y-6">

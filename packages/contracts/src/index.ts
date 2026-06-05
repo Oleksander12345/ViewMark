@@ -10,6 +10,41 @@ import type {
   SceneIssueType,
 } from '@viewmark/shared';
 
+// -----------------------------------------------------------------------------
+// Auth + tenancy
+// -----------------------------------------------------------------------------
+
+/** Stable workspace role enum echoed to the client. EDITOR is the
+ *  baseline "team member" role; ADMIN/OWNER tiers exist for future
+ *  workspace-settings access. */
+export type WorkspaceRoleDto = 'OWNER' | 'ADMIN' | 'EDITOR' | 'VIEWER';
+
+export type UserDto = {
+  id: string;
+  email: string;
+  name: string | null;
+  createdAt: string;
+};
+
+export type WorkspaceDto = {
+  id: string;
+  name: string;
+  slug: string;
+  role: WorkspaceRoleDto;
+};
+
+/**
+ * Shape returned by `GET /auth/me` and the `/auth/login` + `/auth/register`
+ * responses. `activeWorkspaceId` is the dashboard's default workspace —
+ * the first membership in `workspaces` (deterministic for now; full
+ * picker lands later).
+ */
+export type AuthSessionDto = {
+  user: UserDto;
+  workspaces: WorkspaceDto[];
+  activeWorkspaceId: string | null;
+};
+
 export type ProjectDto = {
   id: string;
   workspaceId: string;

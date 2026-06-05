@@ -1,6 +1,7 @@
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, UseGuards } from '@nestjs/common';
 import type { ProcessingCapacityDto } from '@viewmark/contracts';
 
+import { AuthGuard } from '../auth/auth.guard';
 import { ProcessingService } from './processing.service';
 
 /**
@@ -8,6 +9,7 @@ import { ProcessingService } from './processing.service';
  * this to show "queue busy, waiting…" and to decide when to resume uploads.
  */
 @Controller('processing')
+@UseGuards(AuthGuard)
 export class ProcessingController {
   constructor(private readonly processing: ProcessingService) {}
 

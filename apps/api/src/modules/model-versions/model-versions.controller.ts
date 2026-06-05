@@ -6,6 +6,7 @@ import {
   Param,
   Post,
   UploadedFile,
+  UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
@@ -16,7 +17,9 @@ import {
 } from '@viewmark/shared';
 
 import { ZodValidationPipe } from '../../common/zod.pipe';
+import { AuthGuard } from '../auth/auth.guard';
 import { CurrentUserService } from '../auth/current-user.service';
+import { WorkspaceAccessService } from '../auth/workspace-access.service';
 import { ModelVersionsService } from './model-versions.service';
 
 type MulterFile = {
@@ -27,10 +30,12 @@ type MulterFile = {
 };
 
 @Controller()
+@UseGuards(AuthGuard)
 export class ModelVersionsController {
   constructor(
     private readonly modelVersions: ModelVersionsService,
     private readonly auth: CurrentUserService,
+    private readonly access: WorkspaceAccessService,
   ) {}
 
   @Get('projects/:projectId/model-versions')
@@ -88,11 +93,15 @@ export class ModelVersionsController {
 
   @Get('model-versions/:modelVersionId')
   async getOne(@Param('modelVersionId') modelVersionId: string) {
+    const { userId } = await this.auth.resolve();
+    await this.access.assertModelVersion(userId, modelVersionId);
     return this.modelVersions.getById(modelVersionId);
   }
 
   @Get('model-versions/:modelVersionId/status')
   async getStatus(@Param('modelVersionId') modelVersionId: string) {
+    const { userId } = await this.auth.resolve();
+    await this.access.assertModelVersion(userId, modelVersionId);
     return this.modelVersions.getStatus(modelVersionId);
   }
 }

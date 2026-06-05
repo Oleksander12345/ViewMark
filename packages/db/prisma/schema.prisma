@@ -20,12 +20,35 @@ model User {
   id        String   @id @default(cuid())
   email     String   @unique
   name      String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  // Nullable to preserve historical rows from before auth landed (the dev
+  // seed user, etc.). Real users created via /auth/register always have one.
+  passwordHash String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
   memberships WorkspaceMember[]
   comments    Comment[]
   replies     CommentReply[]
+  sessions    UserSession[]
+}
+
+/// Server-side session record. The cookie carries an opaque random token;
+/// what we persist is its SHA-256 hash so a DB read never reveals a valid
+/// token. Lookups are O(1) on `tokenHash`. Revocation = delete row.
+model UserSession {
+  id         String    @id @default(cuid())
+  userId     String
+  tokenHash  String    @unique
+  expiresAt  DateTime
+  createdAt  DateTime  @default(now())
+  lastSeenAt DateTime?
+  userAgent  String?
+  ipAddress  String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
 }
 
 model Workspace {
