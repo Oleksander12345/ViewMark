@@ -42,7 +42,19 @@ type WindowsConfig = {
    * bytes flip to `selected`. 0 disables the threshold (always-off in auto mode).
    */
   splitAutoThresholdBytes: number;
-  /** Opt-in material proxy normalization (off by default). */
+  /**
+   * Material proxy normalization: rebuild materials the 3ds Max glTF exporter
+   * can't handle (notably legacy StandardMaterial, which it drops to a black
+   * "fallback Material") as a glTFMaterial carrying diffuse + diffuseMap, so
+   * textures survive into the GLB. ON by default — for a textured-interior
+   * review tool "approximate texture" beats "black material". Set
+   * MAX_NORMALIZE_MATERIALS=false to disable.
+   *
+   * Limitations (surfaced via materialNormalization.* in the conversion report):
+   *  - only diffuse + diffuse Bitmaptexture are carried; other channels
+   *    (normal/roughness/specular, procedural maps) are NOT preserved.
+   *  - sub-materials of a Multimaterial are not recursed into.
+   */
   normalizeMaterials: boolean;
 };
 
@@ -63,7 +75,7 @@ function readConfig(env: NodeJS.ProcessEnv): WindowsConfig {
       : 'off',
     splitBatchNodes: Math.max(1, Number(env.MAX_SPLIT_BATCH_NODES ?? 2000) || 2000),
     splitAutoThresholdBytes: Math.max(0, Number(env.MAX_SPLIT_AUTO_THRESHOLD_BYTES ?? 0) || 0),
-    normalizeMaterials: env.MAX_NORMALIZE_MATERIALS === 'true',
+    normalizeMaterials: env.MAX_NORMALIZE_MATERIALS !== 'false',
   };
 }
 
