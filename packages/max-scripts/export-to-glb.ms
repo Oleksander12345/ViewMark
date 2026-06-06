@@ -120,6 +120,11 @@
     local normalizedMaterialClasses = #()
     local fallbackMaterialRisk = "unknown"
 
+    -- Classes the Autodesk glTF exporter exports natively (with their maps).
+    -- NB: legacy "Standardmaterial" is deliberately NOT here — the 2027 glTF
+    -- exporter drops it to a black "fallback Material" and loses its diffuseMap,
+    -- so it must be caught as unsupported and rebuilt as a glTFMaterial proxy by
+    -- normalizeUnsupportedMaterials below (otherwise textures never reach the GLB).
     local supportedMaterialClasses = #(
         "glTFMaterial", "PBRMetalRough", "PBRSpecGloss",
         "Physical_Material", "Multimaterial", "Shellac", "Blend"
@@ -221,26 +226,30 @@
     -- the saved .max file — the change lives only in the batch process.
     fn normalizeUnsupportedMaterials =
     (
-        local roots = getClassInstances Material asNode:false
-        -- We iterate `sceneMaterials` because it's the list the exporter
-        -- actually reads from.
-        local snapshot = sceneMaterials as array
+        -- Snapshot `sceneMaterials` (a MaterialLibrary — `as array` throws on it)
+        -- into a real array up front, because replaceInstances mutates the live
+        -- library while we iterate. It's the list the exporter actually reads from.
+        local snapshot = #()
+        for i = 1 to sceneMaterials.count do append snapshot sceneMaterials[i]
         for i = 1 to snapshot.count do (
             local m = snapshot[i]
             try (
                 local cls = classNameStringFor m
                 if (isSupportedMaterialClass cls) do continue
-                local proxy = Standard()
+                -- glTFMaterial is what the Autodesk glTF exporter exports
+                -- natively (a Standard() proxy would itself fall back to black).
+                -- Map diffuse -> baseColor and the diffuse Bitmaptexture ->
+                -- baseColorMap so the texture survives the export and embeds.
+                local proxy = glTFMaterial()
                 proxy.name = m.name + " (proxy)"
                 local copiedAny = false
-                try ( proxy.diffuse = m.diffuse; copiedAny = true ) catch ()
+                try ( proxy.baseColor = m.diffuse; copiedAny = true ) catch ()
                 try (
                     if (classOf m.diffuseMap == BitmapTexture) do (
-                        proxy.diffuseMap = m.diffuseMap
+                        proxy.baseColorMap = m.diffuseMap
                         copiedAny = true
                     )
                 ) catch ()
-                try ( proxy.opacity = m.opacity ) catch ()
                 if copiedAny do (
                     -- Replace in sceneMaterials slot — this rebinds nodes using
                     -- this material to the proxy.
