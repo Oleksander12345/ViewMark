@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
-import { pickTextureDiagnostics } from '../src/modules/model-versions/conversion-report.controller';
+import {
+  pickTextureDiagnostics,
+  selectConversionJob,
+} from '../src/modules/model-versions/conversion-report.controller';
 
 /**
  * pickTextureDiagnostics is the API-side re-validator for whatever sat
@@ -8,6 +11,38 @@ import { pickTextureDiagnostics } from '../src/modules/model-versions/conversion
  * its output verbatim, so a regression here silently empties the
  * Conversion Report.
  */
+describe('selectConversionJob', () => {
+  // jobs are newest-first (matches the controller's orderBy createdAt desc).
+  it('prefers MAX_CONVERSION over a newer MODEL_PROCESSING job', () => {
+    const jobs = [
+      { type: 'MODEL_PROCESSING', id: 'proc' },
+      { type: 'MAX_CONVERSION', id: 'conv' },
+    ];
+    expect(selectConversionJob(jobs)?.id).toBe('conv');
+  });
+
+  it('falls back to the latest job for native GLB (no MAX_CONVERSION)', () => {
+    const jobs = [
+      { type: 'MODEL_PROCESSING', id: 'proc2' },
+      { type: 'MODEL_PROCESSING', id: 'proc1' },
+    ];
+    expect(selectConversionJob(jobs)?.id).toBe('proc2');
+  });
+
+  it('returns the latest MAX_CONVERSION when there are retries', () => {
+    const jobs = [
+      { type: 'MODEL_PROCESSING', id: 'proc' },
+      { type: 'MAX_CONVERSION', id: 'conv-retry' },
+      { type: 'MAX_CONVERSION', id: 'conv-first' },
+    ];
+    expect(selectConversionJob(jobs)?.id).toBe('conv-retry');
+  });
+
+  it('returns null for no jobs', () => {
+    expect(selectConversionJob([])).toBeNull();
+  });
+});
+
 describe('pickTextureDiagnostics', () => {
   const baseline = {
     bitmapTextureCount: 7,

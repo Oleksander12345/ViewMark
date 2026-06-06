@@ -44,14 +44,16 @@ export class ConversionReportController {
     const mv = await this.prisma.modelVersion.findUnique({
       where: { id: modelVersionId },
       include: {
-        // Pick the latest job — re-runs append rows, and the operator usually
-        // wants to see "what happened on the most recent attempt".
-        processingJobs: { orderBy: { createdAt: 'desc' }, take: 1 },
+        // Fetch every attempt (newest first). The conversion diagnostics live on
+        // the MAX_CONVERSION job; a converted MAX/MAX_ARCHIVE always has a later
+        // MODEL_PROCESSING job that carries none, so we must NOT just take the
+        // most recent row — selectConversionJob picks the right one.
+        processingJobs: { orderBy: { createdAt: 'desc' } },
       },
     });
     if (!mv) throw new NotFoundException('Model version not found');
 
-    const job = mv.processingJobs[0];
+    const job = selectConversionJob(mv.processingJobs);
 
     const startedMs = mv.conversionStartedAt?.getTime();
     const finishedMs = mv.conversionFinishedAt?.getTime();
@@ -87,6 +89,25 @@ export class ConversionReportController {
       attempt,
     };
   }
+}
+
+/**
+ * Pick the ProcessingJob whose metadata holds the conversion diagnostics
+ * (mode, command, textureDiagnostics, archive, splitExport, materialNormalization).
+ *
+ * For converted formats (MAX / MAX_ARCHIVE) those live on the **MAX_CONVERSION**
+ * job; the converter then enqueues a separate MODEL_PROCESSING job (optimize →
+ * scene package) that carries NONE of them. Since MODEL_PROCESSING is created
+ * last, a naive "latest job" pick returns the empty one and the dashboard's
+ * Conversion Report shows null archive/texture/split blocks. For native
+ * GLB/GLTF there is no MAX_CONVERSION job, so we fall back to the latest.
+ *
+ * `jobs` MUST be ordered newest-first.
+ */
+export function selectConversionJob<T extends { type: string }>(
+  jobs: readonly T[],
+): T | null {
+  return jobs.find((j) => j.type === 'MAX_CONVERSION') ?? jobs[0] ?? null;
 }
 
 function toAttempt(
