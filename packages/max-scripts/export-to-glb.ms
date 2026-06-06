@@ -220,9 +220,35 @@
     -- ----------------------------------------------------------------------
     -- Material proxy normalization v1 (Part 5)
     -- ----------------------------------------------------------------------
-    -- Walk every scene material; replace unsupported classes with a
-    -- StandardMaterial proxy carrying diffuse + diffuseMap. Conservative:
-    -- if reading either property fails we skip the swap. NEVER mutates
+    -- Build a glTFMaterial proxy for one source material (the class the Autodesk
+    -- glTF exporter exports natively — a Standard() proxy would itself fall back
+    -- to black). Copies the channels the exporter understands; each is guarded so
+    -- a missing/unreadable one is simply skipped. Returns the proxy, or undefined
+    -- when nothing could be copied.
+    fn buildGltfProxy m =
+    (
+        local proxy = glTFMaterial()
+        try ( proxy.name = m.name + " (proxy)" ) catch ()
+        local copiedAny = false
+        -- diffuse colour + diffuse bitmap -> base colour
+        try ( proxy.baseColor = m.diffuse; copiedAny = true ) catch ()
+        try ( if (classOf m.diffuseMap == BitmapTexture) do ( proxy.baseColorMap = m.diffuseMap; copiedAny = true ) ) catch ()
+        -- normal map: only a real Normal-Bump map carries a tangent-space normal;
+        -- a plain grayscale bump is NOT a normal map, so we deliberately skip it.
+        try (
+            local bm = m.bumpMap
+            if (bm != undefined) and (classOf bm == Normal_Bump) do (
+                if (classOf bm.normal_map == BitmapTexture) do ( proxy.normalMap = bm.normal_map; copiedAny = true )
+            )
+        ) catch ()
+        -- self-illumination -> emission
+        try ( if (m.selfIllumAmount > 0) do ( proxy.emissionColor = m.selfIllumColor; copiedAny = true ) ) catch ()
+        if copiedAny then proxy else undefined
+    )
+
+    -- Walk every scene material; rebuild classes the glTF exporter can't handle
+    -- (e.g. legacy StandardMaterial, dropped to a black "fallback Material") as a
+    -- glTFMaterial proxy. Recurses into Multimaterial sub-materials. NEVER mutates
     -- the saved .max file — the change lives only in the batch process.
     fn normalizeUnsupportedMaterials =
     (
@@ -234,28 +260,35 @@
         for i = 1 to snapshot.count do (
             local m = snapshot[i]
             try (
-                local cls = classNameStringFor m
-                if (isSupportedMaterialClass cls) do continue
-                -- glTFMaterial is what the Autodesk glTF exporter exports
-                -- natively (a Standard() proxy would itself fall back to black).
-                -- Map diffuse -> baseColor and the diffuse Bitmaptexture ->
-                -- baseColorMap so the texture survives the export and embeds.
-                local proxy = glTFMaterial()
-                proxy.name = m.name + " (proxy)"
-                local copiedAny = false
-                try ( proxy.baseColor = m.diffuse; copiedAny = true ) catch ()
-                try (
-                    if (classOf m.diffuseMap == BitmapTexture) do (
-                        proxy.baseColorMap = m.diffuseMap
-                        copiedAny = true
+                if ((classOf m) == Multimaterial) then (
+                    -- The Multimaterial container exports fine, but its sub-materials
+                    -- may be unsupported (StandardMaterial -> black). Rebuild those in
+                    -- place so each face's material survives.
+                    for si = 1 to m.numsubs do (
+                        local sub = m[si]
+                        if (sub != undefined) do (
+                            local subCls = classNameStringFor sub
+                            if (not (isSupportedMaterialClass subCls)) do (
+                                local p = buildGltfProxy sub
+                                if (p != undefined) do (
+                                    m[si] = p
+                                    normalizedMaterialCount += 1
+                                    if (findItem normalizedMaterialClasses subCls) == 0 do append normalizedMaterialClasses subCls
+                                )
+                            )
+                        )
                     )
-                ) catch ()
-                if copiedAny do (
-                    -- Replace in sceneMaterials slot — this rebinds nodes using
-                    -- this material to the proxy.
-                    replaceInstances m proxy
-                    normalizedMaterialCount += 1
-                    if (findItem normalizedMaterialClasses cls) == 0 do append normalizedMaterialClasses cls
+                ) else (
+                    local cls = classNameStringFor m
+                    if (not (isSupportedMaterialClass cls)) do (
+                        local proxy = buildGltfProxy m
+                        if (proxy != undefined) do (
+                            -- Rebinds every node using this material to the proxy.
+                            replaceInstances m proxy
+                            normalizedMaterialCount += 1
+                            if (findItem normalizedMaterialClasses cls) == 0 do append normalizedMaterialClasses cls
+                        )
+                    )
                 )
             ) catch ()
         )
