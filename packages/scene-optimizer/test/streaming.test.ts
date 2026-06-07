@@ -120,6 +120,32 @@ describe('optimizeGlbFile — streaming path', () => {
     }
   });
 
+  it('decimates toward the triangle budget on the streaming path', async () => {
+    const glb = await new NodeIO().writeBinary(makeScene());
+    const path = join(dir, 'scene-decimate.glb');
+    writeFileSync(path, glb);
+
+    const full = await optimizeGlbFile(path, { decimate: false, streaming: true });
+    const decimated = await optimizeGlbFile(path, {
+      decimate: { targetTriangles: 8, error: 0.9 },
+      streaming: true,
+    });
+
+    expect(decimated.manifest.stats.triangleCount).toBeLessThan(full.manifest.stats.triangleCount);
+    expect(decimated.manifest.chunks.length).toBeGreaterThan(0);
+    expect(decimated.warnings.some((w) => w.code === 'geometry.decimated')).toBe(true);
+    // It streamed (not fell back): the manifest totals match the chunk geometry,
+    // and the chunks carry no orphan vertices (compaction).
+    let chunkTris = 0;
+    let chunkVerts = 0;
+    for (const c of decimated.manifest.chunks) {
+      chunkTris += c.triangleCount;
+      chunkVerts += c.vertexCount;
+    }
+    expect(chunkTris).toBe(decimated.manifest.stats.triangleCount);
+    expect(chunkVerts).toBe(decimated.manifest.stats.vertexCount);
+  });
+
   it('falls back to the buffered path for meshopt-compressed geometry', async () => {
     await MeshoptEncoder.ready;
     const doc = makeScene();
