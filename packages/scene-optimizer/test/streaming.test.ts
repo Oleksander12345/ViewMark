@@ -87,6 +87,53 @@ describe('optimizeGlbFile — streaming path', () => {
     }
   });
 
+  it('onChunk sink receives every chunk and leaves result.chunks empty', async () => {
+    // No UVs: gltf-transform interleaves POSITION+TEXCOORD_0 into one strided
+    // bufferView, which the streaming reader can't yet read (it falls back to
+    // the buffered path, where onChunk is ignored). A position-only scene
+    // streams, which is what exercises the sink.
+    const doc = new Document();
+    const buffer = doc.createBuffer();
+    doc.createScene('scene');
+    const material = doc.createMaterial('m').setBaseColorFactor([1, 1, 1, 1]);
+    const p = new Float32Array([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1]);
+    const idx = new Uint32Array([0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1, 3, 2, 6, 3, 6, 7, 1, 5, 6, 1, 6, 2, 0, 3, 7, 0, 7, 4]);
+    for (let n = 0; n < 4; n++) {
+      const pos = doc.createAccessor(`p${n}`).setBuffer(buffer).setType('VEC3').setArray(new Float32Array(p));
+      const indices = doc.createAccessor(`i${n}`).setBuffer(buffer).setType('SCALAR').setArray(new Uint32Array(idx));
+      const prim = doc.createPrimitive().setAttribute('POSITION', pos).setIndices(indices).setMaterial(material);
+      doc.getRoot().listScenes()[0]!.addChild(
+        doc.createNode(`n${n}`).setMesh(doc.createMesh(`m${n}`).addPrimitive(prim)).setTranslation([n * 5, 0, 0]),
+      );
+    }
+    const glb = await new NodeIO().writeBinary(doc);
+    const path = join(dir, 'scene-sink.glb');
+    writeFileSync(path, glb);
+
+    const reference = await optimizeGlbFile(path, { decimate: false, streaming: true });
+
+    const sink = new Map<string, Uint8Array>();
+    const sunk = await optimizeGlbFile(path, {
+      decimate: false,
+      streaming: true,
+      onChunk: (id, bytes) => {
+        // copy — the collector may reuse buffers after the callback returns
+        sink.set(id, Uint8Array.from(bytes));
+      },
+    });
+
+    // The sink got every chunk; the result retains none (flat RAM).
+    expect(sunk.chunks.size).toBe(0);
+    expect([...sink.keys()].sort()).toEqual([...reference.chunks.keys()].sort());
+    // Manifest + objects are identical to the retained run.
+    expect(sunk.manifest.chunks).toEqual(reference.manifest.chunks);
+    expect(sunk.objects).toEqual(reference.objects);
+    // Sunk chunk bytes are byte-identical to the retained ones.
+    for (const [id, refBytes] of reference.chunks) {
+      expect(Array.from(sink.get(id)!)).toEqual(Array.from(refBytes));
+    }
+  });
+
   it('falls back to the buffered path for meshopt-compressed geometry', async () => {
     await MeshoptEncoder.ready;
     const doc = makeScene();

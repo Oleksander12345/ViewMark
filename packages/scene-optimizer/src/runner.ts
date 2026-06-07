@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
+import { gzipSync } from 'node:zlib';
 
 import type { Prisma, PrismaClient } from '@viewmark/db';
 import type { StorageAdapter } from '@viewmark/storage';
@@ -83,10 +84,36 @@ export async function runScenePackageBuild(
         input.processedKeys && input.processedKeys.length > 0
           ? input.processedKeys
           : [input.processedKey];
+      const basePath = input.scenePackageBaseKey ?? defaultScenePackageBase(input.processedKey);
+
+      // Single-part: stream each encoded chunk straight to storage (gzip +
+      // upload) so the output set never accumulates in RAM — the streaming
+      // collector's last proportional term, keeping peak RAM flat with scene
+      // size. Multi-part can't use this: mergeScenePackages renumbers chunk ids,
+      // so chunks must be held in memory until the merge.
+      let streamedChunkBytes = 0;
+      const onChunk =
+        keys.length === 1
+          ? async (id: string, bytes: Uint8Array): Promise<void> => {
+              const buf = gzipSync(
+                Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+                { level: 9 },
+              );
+              await input.storage.put({
+                key: `${basePath}/chunks/${id}.bin`,
+                body: buf,
+                contentType: 'application/octet-stream',
+                size: buf.byteLength,
+              });
+              streamedChunkBytes += buf.byteLength;
+            }
+          : undefined;
+
       const opts = {
         instance: input.instance === true,
         lod: input.lod === true,
         streaming: input.streaming === true,
+        ...(onChunk ? { onChunk } : {}),
       };
       const results: OptimizeResult[] = [];
       for (let i = 0; i < keys.length; i++) {
@@ -97,11 +124,13 @@ export async function runScenePackageBuild(
         await rm(tmpGlb, { force: true });
       }
       const optimized = results.length === 1 ? results[0]! : mergeScenePackages(results);
-      const basePath = input.scenePackageBaseKey ?? defaultScenePackageBase(input.processedKey);
       const upload = await uploadScenePackage(input.storage, {
         basePath,
         result: optimized,
       });
+      // Chunks streamed via the sink aren't in `optimized.chunks` (so
+      // uploadScenePackage didn't count them) — add their bytes back.
+      upload.bytesWritten += streamedChunkBytes;
       const viewerAsset = buildViewerAssetMetadata(optimized.manifest, upload);
 
       await mergeViewerAsset(input.prisma, input.modelVersionId, viewerAsset);

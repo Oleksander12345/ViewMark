@@ -19,6 +19,7 @@
  */
 import { readFileSync } from 'node:fs';
 import v8 from 'node:v8';
+import { gzipSync } from 'node:zlib';
 
 import {
   createGlbReadIO,
@@ -87,10 +88,13 @@ async function main(): Promise<void> {
   const mode = process.argv[3] === 'plain' ? 'plain' : 'instance';
   // 'buffer' (default): decompose the buffered path (holds the GLB in RAM).
   // 'file':   optimizeGlbFile (temp-file ingest) — A/B the base-buffer term.
-  // 'stream': optimizeGlbFile streaming path — caps RAM at ~one merge bucket.
+  // 'stream': optimizeGlbFile streaming path — accumulates chunks in RAM.
+  // 'sink':   streaming + onChunk sink (gzip + discard) — drops the accumulated
+  //           output term, so peak should stay flat with scene size.
+  const ARG4 = process.argv[4];
   const ingest =
-    process.argv[4] === 'file' ? 'file' : process.argv[4] === 'stream' ? 'stream' : 'buffer';
-  if (!glbPath) throw new Error('usage: profile-stages <glbPath> [instance|plain] [buffer|file|stream]');
+    ARG4 === 'file' ? 'file' : ARG4 === 'stream' ? 'stream' : ARG4 === 'sink' ? 'sink' : 'buffer';
+  if (!glbPath) throw new Error('usage: profile-stages <glbPath> [instance|plain] [buffer|file|stream|sink]');
   console.log(`[stages] ${glbPath} · mode=${mode} · ingest=${ingest} · heapLimit=${mb(v8.getHeapStatistics().heap_size_limit)}`);
   if (!global.gc) console.log('[stages] (run with --expose-gc for cleaner per-stage deltas)');
 
@@ -98,12 +102,32 @@ async function main(): Promise<void> {
   let result: OptimizeResult;
   let inputMb: number;
 
-  if (ingest === 'file' || ingest === 'stream') {
+  if (ingest === 'file' || ingest === 'stream' || ingest === 'sink') {
     inputMb = readFileSync(glbPath).byteLength / 1_048_576;
-    const label = ingest === 'stream' ? 'optimizeGlbFile (streaming)' : 'optimizeGlbFile (temp-file ingest)';
-    result = await stage(label, () =>
-      optimizeGlbFile(glbPath, ingest === 'stream' ? { ...opts, streaming: true } : opts),
-    );
+    let sunkChunks = 0;
+    let sunkBytes = 0;
+    const callOpts =
+      ingest === 'sink'
+        ? {
+            ...opts,
+            streaming: true as const,
+            // Mirror the runner's sink (gzip) without a storage backend: gzip and
+            // discard, so nothing is retained — this is what flattens peak RAM.
+            onChunk: (_id: string, bytes: Uint8Array): void => {
+              const z = gzipSync(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), { level: 9 });
+              sunkChunks += 1;
+              sunkBytes += z.byteLength;
+            },
+          }
+        : ingest === 'stream'
+          ? { ...opts, streaming: true as const }
+          : opts;
+    const label =
+      ingest === 'sink' ? 'optimizeGlbFile (streaming + chunk sink)'
+      : ingest === 'stream' ? 'optimizeGlbFile (streaming)'
+      : 'optimizeGlbFile (temp-file ingest)';
+    result = await stage(label, () => optimizeGlbFile(glbPath, callOpts));
+    if (ingest === 'sink') console.log(`  (sink received ${sunkChunks} chunks, ${(sunkBytes / 1_048_576).toFixed(1)} MB gzipped — not retained)`);
   } else {
     // Stage 1 — read the whole GLB into a buffer (what the old runner did).
     const glb = await stage('1. read file → Uint8Array', () => new Uint8Array(readFileSync(glbPath)));

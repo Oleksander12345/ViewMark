@@ -207,17 +207,18 @@ export async function optimizeGlbFileStreaming(
       }
       const m = mergeBucket(merged);
       const id = `chunk_${String(nextChunkIdx++).padStart(5, '0')}`;
-      chunks.set(
-        id,
-        encodeChunk({
-          positions: m.positions,
-          normals: null,
-          uvs: m.uvs,
-          indices: m.indices,
-          quantize: true,
-          lodIndices: lodConfig ? buildLodIndices(m.positions, m.indices, lodConfig) : undefined,
-        }),
-      );
+      const encoded = encodeChunk({
+        positions: m.positions,
+        normals: null,
+        uvs: m.uvs,
+        indices: m.indices,
+        quantize: true,
+        lodIndices: lodConfig ? buildLodIndices(m.positions, m.indices, lodConfig) : undefined,
+      });
+      // Stream the chunk straight to the caller's sink when provided so the
+      // output set never accumulates in RAM (flat peak); otherwise retain it.
+      if (options.onChunk) await options.onChunk(id, encoded);
+      else chunks.set(id, encoded);
       chunkRefs.push({
         id,
         uri: `chunks/${id}.bin`,

@@ -151,6 +151,16 @@ export type OptimizeOptions = {
    * (compressed / sparse / interleaved / instancing). Default off.
    */
   streaming?: boolean;
+  /**
+   * Streaming-only chunk sink. When set, the streaming collector hands each
+   * encoded chunk to this callback (e.g. gzip + upload) and does NOT retain it
+   * in {@link OptimizeResult.chunks} — so peak RAM stays flat with scene size
+   * instead of accumulating the whole output set. The chunk's `ChunkRef` is
+   * still recorded in the manifest. Ignored by the buffered path (which
+   * accumulates as before) and by the merge path (chunk ids are renumbered at
+   * merge, so chunks must be held). Receives the raw encoded bytes.
+   */
+  onChunk?: (id: string, bytes: Uint8Array) => void | Promise<void>;
 };
 
 /** Minimum identical-geometry copies before a group is worth instancing. */
