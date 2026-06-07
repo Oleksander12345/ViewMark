@@ -157,6 +157,38 @@ export async function loadScenePackage(
   };
 }
 
+/**
+ * Fetch + parse the manifest ONLY (no chunks). The streaming loader starts
+ * here, then pulls chunks on demand via {@link fetchSceneChunk} driven by the
+ * spatial scheduler — so a 2-5 GB package paints camera-first instead of
+ * waiting on every chunk. {@link loadScenePackage} stays the eager path.
+ */
+export async function loadSceneManifest(
+  manifestUrl: string,
+  signal?: AbortSignal,
+): Promise<SceneManifest> {
+  const resp = await fetch(manifestUrl, { signal });
+  if (!resp.ok) {
+    throw new Error(`Manifest fetch failed: HTTP ${resp.status} ${resp.statusText}`);
+  }
+  return parseManifest(JSON.parse(await resp.text()) as unknown);
+}
+
+/**
+ * Fetch a single chunk by its manifest {@link ChunkRef} (resolving its relative
+ * `uri` against the manifest URL). The on-demand counterpart to the eager
+ * bounded-pool fetch in {@link loadScenePackage} — the streaming loader calls
+ * this for each chunk the scheduler chooses to load.
+ */
+export async function fetchSceneChunk(
+  manifestUrl: string,
+  chunk: { id: string; uri: string },
+  options: { signal?: AbortSignal; resolveChunkUrl?: (manifestUrl: string, chunkUri: string) => string } = {},
+): Promise<LoadedChunk> {
+  const resolve = options.resolveChunkUrl ?? defaultResolve;
+  return fetchChunk(resolve(manifestUrl, chunk.uri), chunk.id, options.signal);
+}
+
 /** UTF-8 byte length of a string (falls back to code-unit length if no TextEncoder). */
 function byteLength(s: string): number {
   return typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(s).length : s.length;

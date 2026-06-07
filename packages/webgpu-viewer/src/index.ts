@@ -28,7 +28,13 @@ export {
   type FrustumPlanes,
 } from './math';
 
-export { loadScenePackage, type LoadedScene, type LoadedChunk } from './package-loader';
+export {
+  loadScenePackage,
+  loadSceneManifest,
+  fetchSceneChunk,
+  type LoadedScene,
+  type LoadedChunk,
+} from './package-loader';
 
 export { VIEWER_SHADER_WGSL } from './shaders';
 
@@ -41,3 +47,12 @@ export {
   type ChunkLoadState,
   type ViewerCameraState,
 } from './chunk-priority';
+
+export {
+  StreamingScheduler,
+  boundsAround,
+  type SchedulerChunk,
+  type SchedulerConfig,
+  type SchedulePlan,
+  type SchedulerSnapshot,
+} from './streaming-scheduler';
