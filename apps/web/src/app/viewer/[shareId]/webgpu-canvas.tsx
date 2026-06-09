@@ -8,6 +8,7 @@ import type {
 import type { CommentAnchor } from '@viewmark/shared';
 import {
   WebGpuViewer,
+  type StreamingLoadOptions,
   type WebGpuViewerStats,
 } from '@viewmark/webgpu-viewer';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -72,6 +73,24 @@ export function WebGpuCanvas({ payload }: Props) {
     return new URLSearchParams(window.location.search).has('dev');
   }, []);
 
+  // `?stream=1` opts the load into spatial streaming (camera-first chunk
+  // fetch under a VRAM budget) instead of the eager load-everything path —
+  // the lever that lets a 2-5 GB package open in-browser. Optional tuning:
+  //   ?vram=<MB>      VRAM budget; over it, far/out-of-view chunks evict
+  //   ?inflight=<n>   max concurrent chunk fetches
+  // Omitted → eager (default, unchanged).
+  const streamOpts = useMemo<StreamingLoadOptions | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const sp = new URLSearchParams(window.location.search);
+    if (!sp.has('stream')) return null;
+    const opts: StreamingLoadOptions = { streaming: true };
+    const vramMb = Number(sp.get('vram'));
+    if (Number.isFinite(vramMb) && vramMb > 0) opts.vramBudgetBytes = vramMb * 1024 * 1024;
+    const inflight = Number(sp.get('inflight'));
+    if (Number.isFinite(inflight) && inflight > 0) opts.maxInflightChunks = Math.floor(inflight);
+    return opts;
+  }, []);
+
   // ────────────────────────────────────────────────────────────────────────
   // Viewer lifecycle
   // ────────────────────────────────────────────────────────────────────────
@@ -104,10 +123,15 @@ export function WebGpuCanvas({ payload }: Props) {
         if (!payload.modelVersion.viewerAsset) {
           throw new Error('Model version is missing a viewer asset.');
         }
+        if (streamOpts && typeof console !== 'undefined') {
+          // eslint-disable-next-line no-console
+          console.log('[ViewMark] spatial streaming enabled', streamOpts);
+        }
         await viewer.loadScenePackage(payload.modelVersion.viewerAsset.manifestUrl, {
           onChunkProgress: (loaded, total) => {
             if (!cancelled) setLoadProgress({ loaded, total });
           },
+          ...(streamOpts ?? {}),
         });
         if (cancelled) {
           viewer.dispose();
