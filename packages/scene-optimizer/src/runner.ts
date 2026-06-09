@@ -1,8 +1,9 @@
 import { createWriteStream } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
+import { gzipSync } from 'node:zlib';
 
 import type { Prisma, PrismaClient } from '@viewmark/db';
 import type { StorageAdapter } from '@viewmark/storage';
@@ -51,9 +52,14 @@ export type RunScenePackageInput = {
   /** Opt into per-chunk LOD index buffers (coarser levels for distant geometry). */
   lod?: boolean;
   /**
-   * Opt into the streaming (mesh-by-mesh, read-from-disk) collector — caps peak
-   * RAM at ~one merge bucket so 2–5 GB scenes don't blow the box. Falls back to
-   * the buffered path for geometry the streaming reader can't handle.
+   * Streaming (mesh-by-mesh, read-from-disk) collector — caps peak RAM at ~one
+   * merge bucket so 2–5 GB scenes don't blow the box. Falls back to the buffered
+   * path for geometry the streaming reader can't handle.
+   *
+   * `true`/`false` force the decision; **`undefined` (the default) resolves it
+   * per part** from `VIEWMARK_STREAMING` + the part's on-disk size — see
+   * {@link resolvePartStreaming}. Small scenes stay on the (weld-optimal)
+   * buffered path; only large inputs, where RAM is the constraint, stream.
    */
   streaming?: boolean;
   onEvent?: (event: 'success' | 'failure', payload: Record<string, unknown>) => void;
@@ -83,25 +89,58 @@ export async function runScenePackageBuild(
         input.processedKeys && input.processedKeys.length > 0
           ? input.processedKeys
           : [input.processedKey];
-      const opts = {
+      const basePath = input.scenePackageBaseKey ?? defaultScenePackageBase(input.processedKey);
+
+      // Single-part: stream each encoded chunk straight to storage (gzip +
+      // upload) so the output set never accumulates in RAM — the streaming
+      // collector's last proportional term, keeping peak RAM flat with scene
+      // size. Multi-part can't use this: mergeScenePackages renumbers chunk ids,
+      // so chunks must be held in memory until the merge.
+      let streamedChunkBytes = 0;
+      const onChunk =
+        keys.length === 1
+          ? async (id: string, bytes: Uint8Array): Promise<void> => {
+              const buf = gzipSync(
+                Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+                { level: 9 },
+              );
+              await input.storage.put({
+                key: `${basePath}/chunks/${id}.bin`,
+                body: buf,
+                contentType: 'application/octet-stream',
+                size: buf.byteLength,
+              });
+              streamedChunkBytes += buf.byteLength;
+            }
+          : undefined;
+
+      const baseOpts = {
         instance: input.instance === true,
         lod: input.lod === true,
-        streaming: input.streaming === true,
+        ...(onChunk ? { onChunk } : {}),
       };
       const results: OptimizeResult[] = [];
+      let streamedPartCount = 0;
       for (let i = 0; i < keys.length; i++) {
         const tmpGlb = join(tmpDir, `input-${i}.glb`);
         await streamObjectToFile(input.storage, keys[i]!, tmpGlb);
-        results.push(await optimizeGlbFile(tmpGlb, opts));
+        // Resolve streaming per part now that the GLB is on disk and we know its
+        // size — auto mode streams only large parts, where RAM is the constraint.
+        const { size } = await stat(tmpGlb);
+        const streaming = resolvePartStreaming(input.streaming, size);
+        if (streaming) streamedPartCount += 1;
+        results.push(await optimizeGlbFile(tmpGlb, { ...baseOpts, streaming }));
         // Free each part's temp GLB as we go (only one part on disk at a time).
         await rm(tmpGlb, { force: true });
       }
       const optimized = results.length === 1 ? results[0]! : mergeScenePackages(results);
-      const basePath = input.scenePackageBaseKey ?? defaultScenePackageBase(input.processedKey);
       const upload = await uploadScenePackage(input.storage, {
         basePath,
         result: optimized,
       });
+      // Chunks streamed via the sink aren't in `optimized.chunks` (so
+      // uploadScenePackage didn't count them) — add their bytes back.
+      upload.bytesWritten += streamedChunkBytes;
       const viewerAsset = buildViewerAssetMetadata(optimized.manifest, upload);
 
       await mergeViewerAsset(input.prisma, input.modelVersionId, viewerAsset);
@@ -115,6 +154,9 @@ export async function runScenePackageBuild(
         objectCount: optimized.objects.length,
         bytesWritten: upload.bytesWritten,
         warningCount: optimized.warnings.length,
+        // Ops visibility: how many parts took the flat-RAM streaming path.
+        partCount: results.length,
+        streamedPartCount,
         durationMs,
       });
       return { ok: true, viewerAsset, warnings: optimized.warnings, durationMs };
@@ -131,6 +173,49 @@ export async function runScenePackageBuild(
     }
     return { ok: false, error: message };
   }
+}
+
+// ---------------------------------------------------------------------------
+// Streaming-path resolution
+// ---------------------------------------------------------------------------
+
+/** Default auto-stream threshold: GLBs at/over this size take the streaming path. */
+export const DEFAULT_STREAM_AUTO_BYTES = 512 * 1024 * 1024; // 512 MB
+
+/**
+ * Read the `VIEWMARK_STREAMING_AUTO_BYTES` env knob (the auto-mode threshold),
+ * falling back to {@link DEFAULT_STREAM_AUTO_BYTES}. Garbage / non-positive
+ * values fall back rather than disabling the threshold.
+ */
+function autoStreamThresholdBytes(): number {
+  const raw = process.env.VIEWMARK_STREAMING_AUTO_BYTES;
+  if (!raw) return DEFAULT_STREAM_AUTO_BYTES;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return DEFAULT_STREAM_AUTO_BYTES;
+  return n;
+}
+
+/**
+ * Decide whether one part takes the streaming path.
+ *
+ * - An explicit boolean (`input.streaming`) always wins — programmatic callers
+ *   (reoptimize with a forced env, profiling, tests) get exactly what they ask.
+ * - Otherwise resolve from `VIEWMARK_STREAMING`:
+ *     `1|on|force|true`  → always stream
+ *     `0|off|false`      → never stream (buffered, weld-optimal)
+ *     unset / `auto`     → **auto**: stream only when the GLB is large enough
+ *                          that buffered RAM (≈5.8× input) is the real risk.
+ *
+ * Auto is the production default: small scenes keep the buffered path's
+ * global weld; only big files pay the minor per-bucket-seam cost to gain flat
+ * RAM — the lever the 2–5 GB north-star needs.
+ */
+export function resolvePartStreaming(explicit: boolean | undefined, fileBytes: number): boolean {
+  if (explicit !== undefined) return explicit;
+  const mode = (process.env.VIEWMARK_STREAMING ?? '').trim().toLowerCase();
+  if (mode === '1' || mode === 'on' || mode === 'force' || mode === 'true') return true;
+  if (mode === '0' || mode === 'off' || mode === 'false') return false;
+  return fileBytes >= autoStreamThresholdBytes();
 }
 
 // ---------------------------------------------------------------------------

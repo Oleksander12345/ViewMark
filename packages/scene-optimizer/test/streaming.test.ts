@@ -87,6 +87,65 @@ describe('optimizeGlbFile — streaming path', () => {
     }
   });
 
+  it('onChunk sink receives every chunk and leaves result.chunks empty', async () => {
+    // makeScene has UVs, which gltf-transform interleaves POSITION+TEXCOORD_0
+    // into one strided bufferView. That the sink fires at all proves the
+    // streaming reader now handles interleaved geometry (it isn't falling back
+    // to the buffered path, where onChunk is ignored).
+    const glb = await new NodeIO().writeBinary(makeScene());
+    const path = join(dir, 'scene-sink.glb');
+    writeFileSync(path, glb);
+
+    const reference = await optimizeGlbFile(path, { decimate: false, streaming: true });
+
+    const sink = new Map<string, Uint8Array>();
+    const sunk = await optimizeGlbFile(path, {
+      decimate: false,
+      streaming: true,
+      onChunk: (id, bytes) => {
+        // copy — the collector may reuse buffers after the callback returns
+        sink.set(id, Uint8Array.from(bytes));
+      },
+    });
+
+    // The sink got every chunk; the result retains none (flat RAM).
+    expect(sunk.chunks.size).toBe(0);
+    expect([...sink.keys()].sort()).toEqual([...reference.chunks.keys()].sort());
+    // Manifest + objects are identical to the retained run.
+    expect(sunk.manifest.chunks).toEqual(reference.manifest.chunks);
+    expect(sunk.objects).toEqual(reference.objects);
+    // Sunk chunk bytes are byte-identical to the retained ones.
+    for (const [id, refBytes] of reference.chunks) {
+      expect(Array.from(sink.get(id)!)).toEqual(Array.from(refBytes));
+    }
+  });
+
+  it('decimates toward the triangle budget on the streaming path', async () => {
+    const glb = await new NodeIO().writeBinary(makeScene());
+    const path = join(dir, 'scene-decimate.glb');
+    writeFileSync(path, glb);
+
+    const full = await optimizeGlbFile(path, { decimate: false, streaming: true });
+    const decimated = await optimizeGlbFile(path, {
+      decimate: { targetTriangles: 8, error: 0.9 },
+      streaming: true,
+    });
+
+    expect(decimated.manifest.stats.triangleCount).toBeLessThan(full.manifest.stats.triangleCount);
+    expect(decimated.manifest.chunks.length).toBeGreaterThan(0);
+    expect(decimated.warnings.some((w) => w.code === 'geometry.decimated')).toBe(true);
+    // It streamed (not fell back): the manifest totals match the chunk geometry,
+    // and the chunks carry no orphan vertices (compaction).
+    let chunkTris = 0;
+    let chunkVerts = 0;
+    for (const c of decimated.manifest.chunks) {
+      chunkTris += c.triangleCount;
+      chunkVerts += c.vertexCount;
+    }
+    expect(chunkTris).toBe(decimated.manifest.stats.triangleCount);
+    expect(chunkVerts).toBe(decimated.manifest.stats.vertexCount);
+  });
+
   it('falls back to the buffered path for meshopt-compressed geometry', async () => {
     await MeshoptEncoder.ready;
     const doc = makeScene();
