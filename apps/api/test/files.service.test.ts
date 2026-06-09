@@ -73,20 +73,32 @@ describe('FilesService.validateModelUpload', () => {
     ).toThrow(/Re-pack as \.zip/);
   });
 
-  it('enforces the single-file cap (1 GB) for .max', () => {
+  it('accepts a 2-5 GB .max under the 5 GB default single-file cap', () => {
     const svc = makeService();
-    const tooBig = 2 * 1024 ** 3;
+    const fourGb = 4 * 1024 ** 3;
+    const r = svc.validateModelUpload({ originalName: 'big.max', size: fourGb });
+    expect(r).toEqual({ sourceFormat: 'MAX', extension: '.max' });
+  });
+
+  it('enforces the 5 GB default single-file cap for .max', () => {
+    const svc = makeService();
+    const tooBig = 6 * 1024 ** 3; // 6 GB > 5 GB default
     expect(() =>
       svc.validateModelUpload({ originalName: 'huge.max', size: tooBig }),
     ).toThrow(/too large/i);
   });
 
-  it('raises the single-file cap when MAX_MODEL_UPLOAD_BYTES is set (2-5 GB north-star)', () => {
-    process.env.MAX_MODEL_UPLOAD_BYTES = String(3 * 1024 ** 3); // 3 GB
+  it('MAX_MODEL_UPLOAD_BYTES overrides the default both ways', () => {
     const svc = makeService();
-    const twoGb = 2 * 1024 ** 3;
-    const r = svc.validateModelUpload({ originalName: 'big.max', size: twoGb });
-    expect(r).toEqual({ sourceFormat: 'MAX', extension: '.max' });
+    // Lower than the 5 GB default: a 4 GB .max now rejected.
+    process.env.MAX_MODEL_UPLOAD_BYTES = String(2 * 1024 ** 3);
+    expect(() =>
+      svc.validateModelUpload({ originalName: 'big.max', size: 4 * 1024 ** 3 }),
+    ).toThrow(/too large/i);
+    // Higher than the default: an 8 GB .max accepted (for a future multipart path).
+    process.env.MAX_MODEL_UPLOAD_BYTES = String(10 * 1024 ** 3);
+    const r = svc.validateModelUpload({ originalName: 'huge.max', size: 8 * 1024 ** 3 });
+    expect(r.sourceFormat).toBe('MAX');
   });
 
   it('clamps MAX_MODEL_UPLOAD_BYTES to the 50 GB ceiling', () => {
@@ -98,22 +110,26 @@ describe('FilesService.validateModelUpload', () => {
     ).toThrow(/too large/i);
   });
 
-  it('falls back to the 1 GB default when MAX_MODEL_UPLOAD_BYTES is garbage', () => {
+  it('falls back to the 5 GB default when MAX_MODEL_UPLOAD_BYTES is garbage', () => {
     process.env.MAX_MODEL_UPLOAD_BYTES = 'not-a-number';
     const svc = makeService();
-    const twoGb = 2 * 1024 ** 3;
+    const tooBig = 6 * 1024 ** 3; // 6 GB > 5 GB default
     expect(() =>
-      svc.validateModelUpload({ originalName: 'huge.max', size: twoGb }),
+      svc.validateModelUpload({ originalName: 'huge.max', size: tooBig }),
     ).toThrow(/too large/i);
   });
 
   it('enforces the archive cap independently of the single-file cap', () => {
-    // Single-file path: a 2 GB .max is rejected.
-    // Archive path with default 5 GB cap: a 2 GB .zip is accepted.
+    // Single-file path: a 7 GB .max is rejected (5 GB default).
+    // Archive path with the cap raised to 10 GB: a 7 GB .zip is accepted.
     process.env.ENABLE_MAX_ARCHIVE_UPLOAD = 'true';
+    process.env.MAX_ARCHIVE_UPLOAD_BYTES = String(10 * 1024 ** 3);
     const svc = makeService();
-    const twoGb = 2 * 1024 ** 3;
-    const r = svc.validateModelUpload({ originalName: 'big.zip', size: twoGb });
+    const sevenGb = 7 * 1024 ** 3;
+    expect(() =>
+      svc.validateModelUpload({ originalName: 'big.max', size: sevenGb }),
+    ).toThrow(/too large/i);
+    const r = svc.validateModelUpload({ originalName: 'big.zip', size: sevenGb });
     expect(r.sourceFormat).toBe('MAX_ARCHIVE');
   });
 
