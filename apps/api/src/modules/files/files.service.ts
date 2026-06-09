@@ -12,15 +12,35 @@ import { extname } from 'node:path';
 
 import { STORAGE } from '../storage/storage.module';
 
+/** Hard ceiling for either env-tunable upload limit — a typo can't disable the cap. */
+const UPLOAD_LIMIT_CEILING_BYTES = 50 * 1024 ** 3; // 50 GB
+
+/**
+ * Read the `MAX_MODEL_UPLOAD_BYTES` env knob for the SINGLE-FILE path
+ * (.glb / .gltf / .max), falling back to the compiled-in default. This is the
+ * #1 blocker knob for the 2-5 GB north-star: ops raise it to admit large
+ * single .max/.glb files without a redeploy. The presigned-init schema already
+ * admits up to the (looser) archive ceiling, so this is the real per-format gate.
+ */
+function modelUploadLimit(): number {
+  const raw = process.env.MAX_MODEL_UPLOAD_BYTES;
+  if (!raw) return MAX_MODEL_UPLOAD_BYTES;
+  const n = Number(raw);
+  // Guardrail: positive + finite, capped at the ceiling. A bad value falls
+  // back to the default rather than silently disabling the limit.
+  if (!Number.isFinite(n) || n <= 0) return MAX_MODEL_UPLOAD_BYTES;
+  return Math.min(n, UPLOAD_LIMIT_CEILING_BYTES);
+}
+
 /** Read the `MAX_ARCHIVE_UPLOAD_BYTES` env knob with a clamped default. */
 function archiveUploadLimit(): number {
   const raw = process.env.MAX_ARCHIVE_UPLOAD_BYTES;
   if (!raw) return MAX_ARCHIVE_UPLOAD_BYTES_DEFAULT;
   const n = Number(raw);
   // Guardrail: never silently drop below the single-file cap, never silently
-  // exceed 50 GB. Operators can still raise it by editing the constant.
+  // exceed the ceiling. Operators can still raise it by editing the constant.
   if (!Number.isFinite(n) || n <= 0) return MAX_ARCHIVE_UPLOAD_BYTES_DEFAULT;
-  return Math.min(Math.max(n, MAX_MODEL_UPLOAD_BYTES), 50 * 1024 ** 3);
+  return Math.min(Math.max(n, modelUploadLimit()), UPLOAD_LIMIT_CEILING_BYTES);
 }
 
 /** Cheap MB rounder for human-readable error messages. */
@@ -99,7 +119,7 @@ export class FilesService {
     // several GB, so they get their own limit — the API doesn't buffer the
     // bytes either way (presigned upload), but the cap protects downstream
     // worker disks.
-    const limit = sourceFormat === 'MAX_ARCHIVE' ? archiveUploadLimit() : MAX_MODEL_UPLOAD_BYTES;
+    const limit = sourceFormat === 'MAX_ARCHIVE' ? archiveUploadLimit() : modelUploadLimit();
     if (file.size > limit) {
       throw new BadRequestException(
         sourceFormat === 'MAX_ARCHIVE'

@@ -21,6 +21,7 @@ describe('FilesService.validateModelUpload', () => {
   beforeEach(() => {
     delete process.env.ENABLE_MAX_ARCHIVE_UPLOAD;
     delete process.env.MAX_ARCHIVE_UPLOAD_BYTES;
+    delete process.env.MAX_MODEL_UPLOAD_BYTES;
   });
 
   afterEach(() => {
@@ -77,6 +78,32 @@ describe('FilesService.validateModelUpload', () => {
     const tooBig = 2 * 1024 ** 3;
     expect(() =>
       svc.validateModelUpload({ originalName: 'huge.max', size: tooBig }),
+    ).toThrow(/too large/i);
+  });
+
+  it('raises the single-file cap when MAX_MODEL_UPLOAD_BYTES is set (2-5 GB north-star)', () => {
+    process.env.MAX_MODEL_UPLOAD_BYTES = String(3 * 1024 ** 3); // 3 GB
+    const svc = makeService();
+    const twoGb = 2 * 1024 ** 3;
+    const r = svc.validateModelUpload({ originalName: 'big.max', size: twoGb });
+    expect(r).toEqual({ sourceFormat: 'MAX', extension: '.max' });
+  });
+
+  it('clamps MAX_MODEL_UPLOAD_BYTES to the 50 GB ceiling', () => {
+    process.env.MAX_MODEL_UPLOAD_BYTES = String(999 * 1024 ** 3); // absurd
+    const svc = makeService();
+    const overCeiling = 60 * 1024 ** 3; // 60 GB > 50 GB ceiling
+    expect(() =>
+      svc.validateModelUpload({ originalName: 'absurd.max', size: overCeiling }),
+    ).toThrow(/too large/i);
+  });
+
+  it('falls back to the 1 GB default when MAX_MODEL_UPLOAD_BYTES is garbage', () => {
+    process.env.MAX_MODEL_UPLOAD_BYTES = 'not-a-number';
+    const svc = makeService();
+    const twoGb = 2 * 1024 ** 3;
+    expect(() =>
+      svc.validateModelUpload({ originalName: 'huge.max', size: twoGb }),
     ).toThrow(/too large/i);
   });
 
