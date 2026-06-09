@@ -181,9 +181,10 @@ export async function processModelJob({
       modelVersionId,
       processedKey,
       ...(conversionParts.length > 0 ? { processedKeys: conversionParts } : {}),
-      // Opt-in (env) until the streaming collector is the proven default. Falls
-      // back to the buffered path for geometry it can't stream.
-      streaming: process.env.VIEWMARK_STREAMING === '1',
+      // streaming omitted → runScenePackageBuild auto-resolves per part from
+      // VIEWMARK_STREAMING + on-disk size: large GLBs stream (flat RAM), small
+      // ones stay buffered (weld-optimal). Falls back to buffered for geometry
+      // the streaming reader can't handle.
       onEvent: (event, payload) => {
         // eslint-disable-next-line no-console
         console.log(

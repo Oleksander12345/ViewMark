@@ -35,9 +35,11 @@ async function main(): Promise<void> {
 
   const instance = process.env.VIEWMARK_INSTANCE === '1';
   const lod = process.env.VIEWMARK_LOD === '1';
-  const streaming = process.env.VIEWMARK_STREAMING === '1';
+  // streaming omitted → runScenePackageBuild auto-resolves from VIEWMARK_STREAMING
+  // + GLB size (same as production). Force it with VIEWMARK_STREAMING=1|0.
+  const streamingEnv = process.env.VIEWMARK_STREAMING ?? 'auto';
   // eslint-disable-next-line no-console
-  console.log(`[reoptimize] start mv=${modelVersionId} key=${processedKey} instance=${instance} lod=${lod} streaming=${streaming}`);
+  console.log(`[reoptimize] start mv=${modelVersionId} key=${processedKey} instance=${instance} lod=${lod} streaming=${streamingEnv}`);
   const res = await runScenePackageBuild({
     prisma,
     storage,
@@ -45,7 +47,6 @@ async function main(): Promise<void> {
     processedKey,
     instance,
     lod,
-    streaming,
     onEvent: (event, payload) => {
       // eslint-disable-next-line no-console
       console.log(`[reoptimize] ${event}`, JSON.stringify(payload));
