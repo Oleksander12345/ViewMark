@@ -6,7 +6,15 @@ export {
   type WebGpuViewerStats,
 } from './viewer';
 
-export type { TextureLoadFailure } from './gpu-resources';
+export {
+  buildGpuChunk,
+  addChunkToScene,
+  removeChunkFromScene,
+  type ChunkSource,
+  type GpuChunk,
+  type GpuSceneResources,
+  type TextureLoadFailure,
+} from './gpu-resources';
 
 export {
   defaultCamera,

@@ -107,6 +107,144 @@ export type ChunkSource = {
 const MATERIAL_UNIFORM_BYTES = 32;
 
 /**
+ * Build the GPU buffers backing a single chunk (position/UV/index/instance
+ * + per-instance cull spheres). The per-chunk unit of {@link createSceneResources},
+ * exported so the streaming path can upload chunks one at a time as the
+ * scheduler pulls them in (see {@link addChunkToScene}). Owns no material
+ * state — materials are shared scene-wide and built once.
+ */
+export function buildGpuChunk(device: GPUDevice, src: ChunkSource): GpuChunk {
+  const decoded = decodeChunk(src.binary);
+
+  const vbo = device.createBuffer({
+    size: alignTo(decoded.positions.byteLength, 4),
+    usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+    mappedAtCreation: true,
+  });
+  new Float32Array(vbo.getMappedRange()).set(decoded.positions);
+  vbo.unmap();
+
+  let uvBuffer: GPUBuffer;
+  let hasUvs = false;
+  if (decoded.uvs && decoded.uvs.length === decoded.vertexCount * 2) {
+    uvBuffer = device.createBuffer({
+      size: alignTo(decoded.uvs.byteLength, 4),
+      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+      mappedAtCreation: true,
+    });
+    new Float32Array(uvBuffer.getMappedRange()).set(decoded.uvs);
+    uvBuffer.unmap();
+    hasUvs = true;
+  } else {
+    // Per-chunk zero-filled UV buffer sized to the chunk's vertex count.
+    // We can't share a single 8-byte buffer because the pipeline uses
+    // `arrayStride: 8`, so each vertex reads `vertexIdx × 8` bytes
+    // forward. Untextured chunks pay 8 bytes/vertex extra.
+    uvBuffer = device.createBuffer({
+      size: alignTo(decoded.vertexCount * 8, 4),
+      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+      mappedAtCreation: true,
+    });
+    // mappedAtCreation = true returns a zero-filled buffer per the
+    // WebGPU spec, so we just unmap without writing anything.
+    uvBuffer.unmap();
+  }
+
+  let ibo: GPUBuffer | null = null;
+  let indexFormat: GPUIndexFormat | null = null;
+  const lodExtraIbos: GpuChunk['lodExtraIbos'] = [];
+  if (decoded.indices) {
+    const base = makeIndexBuffer(device, decoded.indices);
+    ibo = base.ibo;
+    indexFormat = base.indexFormat;
+    // Coarser LOD levels index the same positions; one GPU index buffer each.
+    for (const lvl of decoded.lodIndices) lodExtraIbos.push(makeIndexBuffer(device, lvl));
+  }
+
+  // Instance matrices: the chunk's own when instanced, else one identity so
+  // the (LOCAL · matrix) vertex path also produces correct world-space
+  // positions for ordinary, already-baked chunks.
+  const instanceData =
+    decoded.instances && decoded.instanceCount > 0 ? decoded.instances : IDENTITY_MAT4;
+  const instanceCount = decoded.instances && decoded.instanceCount > 0 ? decoded.instanceCount : 1;
+  const instanceBuffer = device.createBuffer({
+    size: alignTo(instanceData.byteLength, 4),
+    usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+    mappedAtCreation: true,
+  });
+  new Float32Array(instanceBuffer.getMappedRange()).set(instanceData);
+  instanceBuffer.unmap();
+
+  // Per-instance world bounding spheres (for cull + LOD). Only meaningful
+  // when there is a real cloud of instances to pick between.
+  let instanceMatrices: Float32Array | null = null;
+  let instanceCenters: Float32Array | null = null;
+  let instanceRadii: Float32Array | null = null;
+  if (decoded.instances && decoded.instanceCount > 1) {
+    const n = decoded.instanceCount;
+    const m = decoded.instances;
+    const [lcx, lcy, lcz, lr] = localSphere(decoded.positions);
+    // Copy the matrices off the (large) chunk buffer so it can be GC'd.
+    instanceMatrices = new Float32Array(m);
+    instanceCenters = new Float32Array(n * 3);
+    instanceRadii = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const o = i * 16;
+      instanceCenters[i * 3] = m[o]! * lcx + m[o + 4]! * lcy + m[o + 8]! * lcz + m[o + 12]!;
+      instanceCenters[i * 3 + 1] = m[o + 1]! * lcx + m[o + 5]! * lcy + m[o + 9]! * lcz + m[o + 13]!;
+      instanceCenters[i * 3 + 2] = m[o + 2]! * lcx + m[o + 6]! * lcy + m[o + 10]! * lcz + m[o + 14]!;
+      const s0 = Math.hypot(m[o]!, m[o + 1]!, m[o + 2]!);
+      const s1 = Math.hypot(m[o + 4]!, m[o + 5]!, m[o + 6]!);
+      const s2 = Math.hypot(m[o + 8]!, m[o + 9]!, m[o + 10]!);
+      instanceRadii[i] = lr * Math.max(s0, s1, s2);
+    }
+  }
+
+  return {
+    ref: src.ref,
+    vbo,
+    uvBuffer,
+    hasUvs,
+    ibo,
+    indexFormat,
+    indexCount: decoded.indexCount,
+    drawCount: decoded.indexCount > 0 ? decoded.indexCount : decoded.vertexCount,
+    instanceBuffer,
+    instanceCount,
+    lodExtraIbos,
+    instanceMatrices,
+    instanceCenters,
+    instanceRadii,
+    materialId: src.ref.materialId ?? null,
+  };
+}
+
+/**
+ * Add an already-built chunk to a live scene's chunk map. The streaming
+ * scheduler's counterpart to {@link removeChunkFromScene}: as the camera
+ * moves, fetched chunks are uploaded via {@link buildGpuChunk} then dropped
+ * in here; the render loop picks them up on the next frame. Replacing an
+ * existing id destroys the old chunk's buffers first so a re-fetch can't leak.
+ */
+export function addChunkToScene(scene: GpuSceneResources, chunk: GpuChunk): void {
+  const existing = scene.chunks.get(chunk.ref.id);
+  if (existing) destroyGpuChunk(existing);
+  scene.chunks.set(chunk.ref.id, chunk);
+}
+
+/**
+ * Drop a chunk from a live scene and destroy its GPU buffers — what the
+ * scheduler calls to evict an out-of-view chunk under VRAM pressure. No-op
+ * if the id isn't loaded.
+ */
+export function removeChunkFromScene(scene: GpuSceneResources, chunkId: string): void {
+  const chunk = scene.chunks.get(chunkId);
+  if (!chunk) return;
+  destroyGpuChunk(chunk);
+  scene.chunks.delete(chunkId);
+}
+
+/**
  * Build GPU buffers for every chunk in the manifest, plus material
  * uniforms (with a dummy texture bound until `loadSceneTextures` runs).
  *
@@ -124,109 +262,7 @@ export function createSceneResources(
   // ── chunks ───────────────────────────────────────────────────────────
   const chunks = new Map<string, GpuChunk>();
   for (const src of sources) {
-    const decoded = decodeChunk(src.binary);
-
-    const vbo = device.createBuffer({
-      size: alignTo(decoded.positions.byteLength, 4),
-      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
-      mappedAtCreation: true,
-    });
-    new Float32Array(vbo.getMappedRange()).set(decoded.positions);
-    vbo.unmap();
-
-    let uvBuffer: GPUBuffer;
-    let hasUvs = false;
-    if (decoded.uvs && decoded.uvs.length === decoded.vertexCount * 2) {
-      uvBuffer = device.createBuffer({
-        size: alignTo(decoded.uvs.byteLength, 4),
-        usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
-        mappedAtCreation: true,
-      });
-      new Float32Array(uvBuffer.getMappedRange()).set(decoded.uvs);
-      uvBuffer.unmap();
-      hasUvs = true;
-    } else {
-      // Per-chunk zero-filled UV buffer sized to the chunk's vertex count.
-      // We can't share a single 8-byte buffer because the pipeline uses
-      // `arrayStride: 8`, so each vertex reads `vertexIdx × 8` bytes
-      // forward. Untextured chunks pay 8 bytes/vertex extra.
-      uvBuffer = device.createBuffer({
-        size: alignTo(decoded.vertexCount * 8, 4),
-        usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
-        mappedAtCreation: true,
-      });
-      // mappedAtCreation = true returns a zero-filled buffer per the
-      // WebGPU spec, so we just unmap without writing anything.
-      uvBuffer.unmap();
-    }
-
-    let ibo: GPUBuffer | null = null;
-    let indexFormat: GPUIndexFormat | null = null;
-    const lodExtraIbos: GpuChunk['lodExtraIbos'] = [];
-    if (decoded.indices) {
-      const base = makeIndexBuffer(device, decoded.indices);
-      ibo = base.ibo;
-      indexFormat = base.indexFormat;
-      // Coarser LOD levels index the same positions; one GPU index buffer each.
-      for (const lvl of decoded.lodIndices) lodExtraIbos.push(makeIndexBuffer(device, lvl));
-    }
-
-    // Instance matrices: the chunk's own when instanced, else one identity so
-    // the (LOCAL · matrix) vertex path also produces correct world-space
-    // positions for ordinary, already-baked chunks.
-    const instanceData =
-      decoded.instances && decoded.instanceCount > 0 ? decoded.instances : IDENTITY_MAT4;
-    const instanceCount = decoded.instances && decoded.instanceCount > 0 ? decoded.instanceCount : 1;
-    const instanceBuffer = device.createBuffer({
-      size: alignTo(instanceData.byteLength, 4),
-      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
-      mappedAtCreation: true,
-    });
-    new Float32Array(instanceBuffer.getMappedRange()).set(instanceData);
-    instanceBuffer.unmap();
-
-    // Per-instance world bounding spheres (for cull + LOD). Only meaningful
-    // when there is a real cloud of instances to pick between.
-    let instanceMatrices: Float32Array | null = null;
-    let instanceCenters: Float32Array | null = null;
-    let instanceRadii: Float32Array | null = null;
-    if (decoded.instances && decoded.instanceCount > 1) {
-      const n = decoded.instanceCount;
-      const m = decoded.instances;
-      const [lcx, lcy, lcz, lr] = localSphere(decoded.positions);
-      // Copy the matrices off the (large) chunk buffer so it can be GC'd.
-      instanceMatrices = new Float32Array(m);
-      instanceCenters = new Float32Array(n * 3);
-      instanceRadii = new Float32Array(n);
-      for (let i = 0; i < n; i++) {
-        const o = i * 16;
-        instanceCenters[i * 3] = m[o]! * lcx + m[o + 4]! * lcy + m[o + 8]! * lcz + m[o + 12]!;
-        instanceCenters[i * 3 + 1] = m[o + 1]! * lcx + m[o + 5]! * lcy + m[o + 9]! * lcz + m[o + 13]!;
-        instanceCenters[i * 3 + 2] = m[o + 2]! * lcx + m[o + 6]! * lcy + m[o + 10]! * lcz + m[o + 14]!;
-        const s0 = Math.hypot(m[o]!, m[o + 1]!, m[o + 2]!);
-        const s1 = Math.hypot(m[o + 4]!, m[o + 5]!, m[o + 6]!);
-        const s2 = Math.hypot(m[o + 8]!, m[o + 9]!, m[o + 10]!);
-        instanceRadii[i] = lr * Math.max(s0, s1, s2);
-      }
-    }
-
-    chunks.set(src.ref.id, {
-      ref: src.ref,
-      vbo,
-      uvBuffer,
-      hasUvs,
-      ibo,
-      indexFormat,
-      indexCount: decoded.indexCount,
-      drawCount: decoded.indexCount > 0 ? decoded.indexCount : decoded.vertexCount,
-      instanceBuffer,
-      instanceCount,
-      lodExtraIbos,
-      instanceMatrices,
-      instanceCenters,
-      instanceRadii,
-      materialId: src.ref.materialId ?? null,
-    });
+    chunks.set(src.ref.id, buildGpuChunk(device, src));
   }
 
   // ── materials ────────────────────────────────────────────────────────
@@ -349,13 +385,7 @@ export async function loadSceneTextures(
 
 export function disposeSceneResources(scene: GpuSceneResources | null): void {
   if (!scene) return;
-  for (const c of scene.chunks.values()) {
-    c.vbo.destroy();
-    c.uvBuffer.destroy();
-    c.ibo?.destroy();
-    for (const lod of c.lodExtraIbos) lod.ibo.destroy();
-    c.instanceBuffer.destroy();
-  }
+  for (const c of scene.chunks.values()) destroyGpuChunk(c);
   for (const m of scene.materials.values()) {
     m.uniformBuffer.destroy();
     if (!m.textureIsDummy) m.texture.destroy();
@@ -370,6 +400,15 @@ export function disposeSceneResources(scene: GpuSceneResources | null): void {
 // ---------------------------------------------------------------------------
 // Internal helpers
 // ---------------------------------------------------------------------------
+
+/** Destroy every GPU buffer owned by a chunk. Shared by eviction + full dispose. */
+function destroyGpuChunk(chunk: GpuChunk): void {
+  chunk.vbo.destroy();
+  chunk.uvBuffer.destroy();
+  chunk.ibo?.destroy();
+  for (const lod of chunk.lodExtraIbos) lod.ibo.destroy();
+  chunk.instanceBuffer.destroy();
+}
 
 function createSharedResources(device: GPUDevice): SceneSharedResources {
   return {
