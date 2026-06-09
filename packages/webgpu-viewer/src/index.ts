@@ -4,6 +4,7 @@ export {
   type WebGpuPickHit,
   type WebGpuViewerOptions,
   type WebGpuViewerStats,
+  type StreamingLoadOptions,
 } from './viewer';
 
 export {
