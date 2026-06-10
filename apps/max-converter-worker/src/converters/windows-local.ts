@@ -16,6 +16,8 @@ import { BoundedCapture } from './bounded-output';
 import {
   killProcessTree,
   readMemoryCapBytes,
+  readSystemHeadroomBytes,
+  sampleSystemMemory,
   startMemoryWatchdog,
 } from './memory-watchdog';
 import { parseMaxReportJson, sanitizeMaxReport, type SanitizedReport } from './report-parser';
@@ -49,8 +51,17 @@ type WindowsConfig = {
   splitAutoThresholdBytes: number;
   /** Opt-in material proxy normalization (off by default). */
   normalizeMaterials: boolean;
-  /** 3ds Max process-tree memory cap in bytes; 0 disables the watchdog. */
+  /** 3ds Max process-tree commit cap in bytes; 0 disables the tree check. */
   memoryCapBytes: number;
+  /** System commit-headroom floor in bytes; 0 disables the system check. */
+  systemHeadroomBytes: number;
+  /**
+   * Pre-flight multiplier: refuse to start 3ds Max when system commit
+   * headroom < source bytes × this factor. Measured on real 2 GB sources:
+   * 3dsmax.exe + MaxATFExporter.exe peak at >= 11× the .max size in commit.
+   * 0 disables the pre-flight.
+   */
+  preflightFactor: number;
 };
 
 const VALID_SPLIT_STRATEGIES = ['off', 'selected', 'merge', 'auto'] as const;
@@ -81,7 +92,20 @@ function readConfig(env: NodeJS.ProcessEnv): WindowsConfig {
     splitAutoThresholdBytes: parseAutoThreshold(env.MAX_SPLIT_AUTO_THRESHOLD_BYTES),
     normalizeMaterials: env.MAX_NORMALIZE_MATERIALS === 'true',
     memoryCapBytes: readMemoryCapBytes(env),
+    systemHeadroomBytes: readSystemHeadroomBytes(env),
+    preflightFactor: parsePreflightFactor(env.MAX_CONVERTER_PREFLIGHT_FACTOR),
   };
+}
+
+/** Measured floor: a 2 GB .max drove 3ds Max + exporter past 11× in commit. */
+const DEFAULT_PREFLIGHT_FACTOR = 12;
+
+/** Pre-flight factor from env. Explicit 0 (or negative) disables; garbage → default. */
+function parsePreflightFactor(raw: string | undefined): number {
+  if (raw === undefined || raw === '') return DEFAULT_PREFLIGHT_FACTOR;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return DEFAULT_PREFLIGHT_FACTOR;
+  return Math.max(0, n);
 }
 
 /**
@@ -276,6 +300,26 @@ export async function convertWindowsLocalJob({
 
     const splitStrategyResolved = resolveSplitStrategy(cfg, mv.originalSize);
 
+    // Pre-flight: refuse to start 3ds Max at all when the node clearly can't
+    // hold the conversion. Measured on real 2 GB sources, 3dsmax.exe + its
+    // glTF exporter peak at >= 11× the .max size in COMMIT — starting anyway
+    // doesn't fail the job, it kills the machine.
+    if (cfg.preflightFactor > 0) {
+      const sourceBytes = statSync(inputPath).size;
+      const neededBytes = Math.floor(sourceBytes * cfg.preflightFactor);
+      const system = await sampleSystemMemory();
+      if (system && system.freeCommitBytes < neededBytes) {
+        const neededGb = (neededBytes / 1024 ** 3).toFixed(1);
+        const haveGb = (system.freeCommitBytes / 1024 ** 3).toFixed(1);
+        throw new Error(
+          `Pre-flight: this scene needs ~${neededGb} GB of memory headroom to convert ` +
+            `(${cfg.preflightFactor}× the ${Math.round(sourceBytes / 1024 / 1024)} MB source), ` +
+            `but the node only has ${haveGb} GB free. Use a converter node with more ` +
+            `RAM/pagefile, or tune MAX_CONVERTER_PREFLIGHT_FACTOR (0 disables).`,
+        );
+      }
+    }
+
     // 3dsmaxbatch.exe is preferred because it doesn't open the UI.
     const useBatch = Boolean(cfg.batchExe);
     const exe = useBatch ? cfg.batchExe! : cfg.maxExe!;
@@ -305,13 +349,12 @@ export async function convertWindowsLocalJob({
     // contain credentials.
     commandStr = `${exe} ${args.map((a) => `"${a}"`).join(' ')}`;
 
-    const { exitCode, stdout, stderr } = await runWithTimeout(
-      exe,
-      args,
-      cfg.timeoutMs,
-      cfg.logCapChars,
-      cfg.memoryCapBytes,
-    );
+    const { exitCode, stdout, stderr } = await runWithTimeout(exe, args, {
+      timeoutMs: cfg.timeoutMs,
+      logCapChars: cfg.logCapChars,
+      memoryCapBytes: cfg.memoryCapBytes,
+      systemHeadroomBytes: cfg.systemHeadroomBytes,
+    });
     await writeFile(stdoutPath, stdout);
     await writeFile(stderrPath, stderr);
 
@@ -548,13 +591,19 @@ function pickSplitExportContext(
   };
 }
 
+type RunLimits = {
+  timeoutMs: number;
+  logCapChars: number;
+  memoryCapBytes: number;
+  systemHeadroomBytes: number;
+};
+
 function runWithTimeout(
   exe: string,
   args: string[],
-  timeoutMs: number,
-  logCapChars: number,
-  memoryCapBytes: number,
+  limits: RunLimits,
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+  const { timeoutMs, logCapChars, memoryCapBytes, systemHeadroomBytes } = limits;
   return new Promise((resolveProm, rejectProm) => {
     const child = spawn(exe, args, { windowsHide: true });
     // Bound the captured logs so a chatty 3ds Max run can't grow stdout/stderr
@@ -574,23 +623,28 @@ function runWithTimeout(
       killTree();
       rejectProm(new Error(`3ds Max exceeded ${timeoutMs}ms timeout`));
     }, timeoutMs);
-    // Memory watchdog: a too-heavy scene OOM-kills the whole machine (3ds Max
-    // + glTF exporter peak ~7× the .max size) — fail the JOB instead.
+    // Memory watchdog: a too-heavy scene OOM-kills the whole machine — fail
+    // the JOB instead. Tracks the tree's COMMIT and the system's remaining
+    // commit headroom (working set goes blind under pressure; combined
+    // pressure can kill the host with the tree still under its own cap).
     const watchdog = startMemoryWatchdog({
       rootPid: child.pid ?? -1,
       capBytes: child.pid !== undefined ? memoryCapBytes : 0,
-      onBreach: (totalBytes) => {
+      systemHeadroomBytes,
+      onBreach: (reason) => {
         clearTimeout(timer);
         killTree();
-        const usedMb = Math.round(totalBytes / 1024 / 1024);
-        const capMb = Math.round(memoryCapBytes / 1024 / 1024);
-        rejectProm(
-          new Error(
-            `3ds Max exceeded the memory cap: ${usedMb} MB > ${capMb} MB ` +
-              `(MAX_CONVERTER_MEMORY_CAP_MB). The scene is too heavy for this ` +
-              `converter node — try split export (MAX_SPLIT_STRATEGY) or a node with more RAM.`,
-          ),
-        );
+        const message =
+          reason.kind === 'tree-cap'
+            ? `3ds Max exceeded the memory cap: ${Math.round(reason.treeBytes / 1024 / 1024)} MB > ` +
+              `${Math.round(reason.capBytes / 1024 / 1024)} MB (MAX_CONVERTER_MEMORY_CAP_MB). ` +
+              `The scene is too heavy for this converter node — try split export ` +
+              `(MAX_SPLIT_STRATEGY) or a node with more RAM.`
+            : `Conversion stopped: the machine was running out of memory ` +
+              `(${Math.round(reason.freeCommitBytes / 1024 / 1024)} MB commit headroom left, ` +
+              `floor ${Math.round(reason.floorBytes / 1024 / 1024)} MB — MAX_CONVERTER_SYSTEM_HEADROOM_MB). ` +
+              `The scene is too heavy for this converter node.`;
+        rejectProm(new Error(message));
       },
     });
 
