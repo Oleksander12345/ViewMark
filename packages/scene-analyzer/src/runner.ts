@@ -19,7 +19,7 @@ export type RunSceneAnalysisInput = {
    * Optional callback for structured logging from the calling worker.
    * Receives a short event name plus a payload — never secrets.
    */
-  onEvent?: (event: 'success' | 'failure', payload: Record<string, unknown>) => void;
+  onEvent?: (event: 'success' | 'failure' | 'skipped', payload: Record<string, unknown>) => void;
 };
 
 export type RunSceneAnalysisResult =
@@ -33,7 +33,30 @@ export type RunSceneAnalysisResult =
       issues: RuleIssueCandidate[];
       persisted: { deleted: number; created: number };
     }
-  | { ok: false; error: string };
+  | {
+      ok: false;
+      error: string;
+      /** True when analysis was size-gated, not broken — see SCENE_ANALYSIS_MAX_BYTES. */
+      skipped?: boolean;
+    };
+
+/**
+ * Default size gate for analysis. The analyzer buffers the WHOLE GLB plus a
+ * gltf-transform Document on top (~3× the file), so on a 16 GB node a 2 GB
+ * GLB would exhaust the machine before the (streaming-capable) optimizer even
+ * runs. Analysis is best-effort QA that must never block READY — past the
+ * gate we skip it with a visible INFO issue instead of OOMing the host.
+ */
+export const DEFAULT_ANALYSIS_MAX_BYTES = 1024 * 1024 * 1024; // 1 GB
+
+/** Resolve `SCENE_ANALYSIS_MAX_BYTES`: 0/negative disables the gate; garbage → default. */
+export function analysisSizeLimitBytes(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env.SCENE_ANALYSIS_MAX_BYTES;
+  if (raw === undefined || raw === '') return DEFAULT_ANALYSIS_MAX_BYTES;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return DEFAULT_ANALYSIS_MAX_BYTES;
+  return Math.max(0, Math.floor(n));
+}
 
 /**
  * Top-level entry point used by both workers (apps/worker for native GLB
@@ -47,7 +70,16 @@ export async function runSceneAnalysis(
   input: RunSceneAnalysisInput,
 ): Promise<RunSceneAnalysisResult> {
   try {
-    const buffer = await readObjectBuffer(input.storage, input.processedKey);
+    // Size gate BEFORE buffering: the GLB lands fully in RAM below (plus a
+    // gltf-transform Document on top), so for very large scenes skipping is
+    // the difference between "no QA report" and "the host runs out of memory".
+    const limitBytes = analysisSizeLimitBytes();
+    const obj = await input.storage.get(input.processedKey);
+    if (limitBytes > 0 && obj.size > limitBytes) {
+      obj.body.destroy();
+      return await skipOversizedAnalysis(input, obj.size, limitBytes);
+    }
+    const buffer = await collectBody(obj.body);
     const analysis = await analyzeBuffer(buffer, {
       fileSize: buffer.byteLength,
       format: input.format,
@@ -119,10 +151,48 @@ export async function runSceneAnalysis(
   }
 }
 
-async function readObjectBuffer(storage: StorageAdapter, key: string): Promise<Uint8Array> {
-  const obj = await storage.get(key);
+/**
+ * Record a size-gated skip: one INFO issue so the dashboard explains why
+ * there is no QA report, a structured `skipped` event for worker logs, and
+ * an `ok: false, skipped: true` result so callers gate AI summary etc. the
+ * same way they do for failures. Deliberately does NOT write
+ * `sceneAnalysisError` metadata — nothing failed.
+ */
+async function skipOversizedAnalysis(
+  input: RunSceneAnalysisInput,
+  sizeBytes: number,
+  limitBytes: number,
+): Promise<RunSceneAnalysisResult> {
+  const sizeMb = Math.round(sizeBytes / 1024 / 1024);
+  const limitMb = Math.round(limitBytes / 1024 / 1024);
+  const message =
+    `Scene analysis skipped: the GLB is ${sizeMb} MB, over the ${limitMb} MB analysis limit ` +
+    `(SCENE_ANALYSIS_MAX_BYTES). The model is still fully viewable.`;
+  try {
+    await persistRuleIssues(input.prisma, input.modelVersionId, [
+      {
+        type: 'scene.analysis.skipped',
+        severity: 'INFO',
+        title: 'Scene analysis skipped (model too large)',
+        description: message,
+        metadata: { sizeBytes, limitBytes },
+      },
+    ]);
+  } catch {
+    // Best effort — the skip itself must never become a failure.
+  }
+  input.onEvent?.('skipped', {
+    modelVersionId: input.modelVersionId,
+    processedKey: input.processedKey,
+    sizeBytes,
+    limitBytes,
+  });
+  return { ok: false, error: message, skipped: true };
+}
+
+async function collectBody(body: AsyncIterable<unknown>): Promise<Uint8Array> {
   const chunks: Buffer[] = [];
-  for await (const chunk of obj.body) {
+  for await (const chunk of body) {
     chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array));
   }
   return new Uint8Array(Buffer.concat(chunks));
