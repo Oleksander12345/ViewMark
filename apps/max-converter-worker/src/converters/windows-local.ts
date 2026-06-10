@@ -13,6 +13,11 @@ import {
   type ExtractedArchive,
 } from './archive-extract';
 import { BoundedCapture } from './bounded-output';
+import {
+  killProcessTree,
+  readMemoryCapBytes,
+  startMemoryWatchdog,
+} from './memory-watchdog';
 import { parseMaxReportJson, sanitizeMaxReport, type SanitizedReport } from './report-parser';
 import { markConverted, markConverting, markFailed } from './state';
 import type { ConversionResult, ConverterDeps } from './types';
@@ -44,12 +49,23 @@ type WindowsConfig = {
   splitAutoThresholdBytes: number;
   /** Opt-in material proxy normalization (off by default). */
   normalizeMaterials: boolean;
+  /** 3ds Max process-tree memory cap in bytes; 0 disables the watchdog. */
+  memoryCapBytes: number;
 };
 
 const VALID_SPLIT_STRATEGIES = ['off', 'selected', 'merge', 'auto'] as const;
 
+/**
+ * Default auto-split threshold. A .max this size makes 3ds Max + its glTF
+ * exporter peak at ~7× the source (measured: 2 GB → ~14 GB combined), so
+ * sources at/over 1 GB export per-batch to bound the exporter's peak.
+ */
+const DEFAULT_SPLIT_AUTO_THRESHOLD_BYTES = 1024 * 1024 * 1024; // 1 GB
+
 function readConfig(env: NodeJS.ProcessEnv): WindowsConfig {
-  const requested = (env.MAX_SPLIT_STRATEGY ?? 'off').toLowerCase();
+  // `auto` by default: small .max behave exactly as before; only sources over
+  // the threshold flip to the (safe) `selected` split. Opt out with `off`.
+  const requested = (env.MAX_SPLIT_STRATEGY ?? 'auto').toLowerCase();
   return {
     batchExe: env.MAX_3DSMAX_BATCH_PATH,
     maxExe: env.MAX_3DSMAX_EXE_PATH,
@@ -60,11 +76,23 @@ function readConfig(env: NodeJS.ProcessEnv): WindowsConfig {
     logCapChars: Number(env.MAX_CONVERTER_LOG_CAP_BYTES ?? DEFAULT_LOG_CAP_CHARS),
     splitStrategyRequested: (VALID_SPLIT_STRATEGIES as readonly string[]).includes(requested)
       ? requested
-      : 'off',
+      : 'auto',
     splitBatchNodes: Math.max(1, Number(env.MAX_SPLIT_BATCH_NODES ?? 2000) || 2000),
-    splitAutoThresholdBytes: Math.max(0, Number(env.MAX_SPLIT_AUTO_THRESHOLD_BYTES ?? 0) || 0),
+    splitAutoThresholdBytes: parseAutoThreshold(env.MAX_SPLIT_AUTO_THRESHOLD_BYTES),
     normalizeMaterials: env.MAX_NORMALIZE_MATERIALS === 'true',
+    memoryCapBytes: readMemoryCapBytes(env),
   };
+}
+
+/**
+ * Auto-split threshold from env. Explicit `0` (or negative) disables the
+ * threshold — auto mode then never splits. Unset/garbage → 1 GB default.
+ */
+function parseAutoThreshold(raw: string | undefined): number {
+  if (raw === undefined || raw === '') return DEFAULT_SPLIT_AUTO_THRESHOLD_BYTES;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return DEFAULT_SPLIT_AUTO_THRESHOLD_BYTES;
+  return Math.max(0, Math.floor(n));
 }
 
 /**
@@ -282,6 +310,7 @@ export async function convertWindowsLocalJob({
       args,
       cfg.timeoutMs,
       cfg.logCapChars,
+      cfg.memoryCapBytes,
     );
     await writeFile(stdoutPath, stdout);
     await writeFile(stderrPath, stderr);
@@ -524,6 +553,7 @@ function runWithTimeout(
   args: string[],
   timeoutMs: number,
   logCapChars: number,
+  memoryCapBytes: number,
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
   return new Promise((resolveProm, rejectProm) => {
     const child = spawn(exe, args, { windowsHide: true });
@@ -532,10 +562,37 @@ function runWithTimeout(
     // memory ceiling. Keeps the head + tail (where errors live), drops the middle.
     const stdout = new BoundedCapture(logCapChars);
     const stderr = new BoundedCapture(logCapChars);
+    // Kill the TREE, not just 3dsmaxbatch: the real memory lives in its
+    // 3dsmax.exe child and the MaxATFExporter.exe grandchild, which a plain
+    // child.kill() would orphan still holding gigabytes.
+    const killTree = () => {
+      if (child.pid !== undefined) killProcessTree(child.pid);
+      else child.kill('SIGKILL');
+    };
     const timer = setTimeout(() => {
-      child.kill('SIGKILL');
+      watchdog.stop();
+      killTree();
       rejectProm(new Error(`3ds Max exceeded ${timeoutMs}ms timeout`));
     }, timeoutMs);
+    // Memory watchdog: a too-heavy scene OOM-kills the whole machine (3ds Max
+    // + glTF exporter peak ~7× the .max size) — fail the JOB instead.
+    const watchdog = startMemoryWatchdog({
+      rootPid: child.pid ?? -1,
+      capBytes: child.pid !== undefined ? memoryCapBytes : 0,
+      onBreach: (totalBytes) => {
+        clearTimeout(timer);
+        killTree();
+        const usedMb = Math.round(totalBytes / 1024 / 1024);
+        const capMb = Math.round(memoryCapBytes / 1024 / 1024);
+        rejectProm(
+          new Error(
+            `3ds Max exceeded the memory cap: ${usedMb} MB > ${capMb} MB ` +
+              `(MAX_CONVERTER_MEMORY_CAP_MB). The scene is too heavy for this ` +
+              `converter node — try split export (MAX_SPLIT_STRATEGY) or a node with more RAM.`,
+          ),
+        );
+      },
+    });
 
     child.stdout.on('data', (d: Buffer) => {
       stdout.push(d.toString());
@@ -545,10 +602,12 @@ function runWithTimeout(
     });
     child.on('error', (err) => {
       clearTimeout(timer);
+      watchdog.stop();
       rejectProm(err);
     });
     child.on('close', (code) => {
       clearTimeout(timer);
+      watchdog.stop();
       resolveProm({ exitCode: code ?? -1, stdout: stdout.toString(), stderr: stderr.toString() });
     });
   });
