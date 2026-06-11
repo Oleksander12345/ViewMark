@@ -1,5 +1,6 @@
 import { NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
+import draco3d from 'draco3dgltf';
 import { MeshoptDecoder } from 'meshoptimizer';
 
 /**
@@ -12,19 +13,27 @@ import { MeshoptDecoder } from 'meshoptimizer';
  *   GLBs whose geometry is `EXT_meshopt_compression`-compressed (gltfpack /
  *   gltf-transform output, common from many exporters) decode on read. Without
  *   it `readBinary` throws and the asset never produces a scene package.
+ * - The **Draco decoder** under `draco3d.decoder` so
+ *   `KHR_draco_mesh_compression` geometry (Blender's default "compression"
+ *   checkbox, Sketchfab downloads, …) decodes on read too.
  *
  * Note: only **ingest** needs these decoders. We rebake all geometry into our
  * own `VMCHUNK` format, so the browser viewer never has to decode meshopt/draco.
  *
- * Draco (`KHR_draco_mesh_compression`) needs the `draco3dgltf` module, which is
- * not yet a dependency — wiring `draco3d.decoder` here is the follow-up.
- *
- * `MeshoptDecoder.ready` resolves the WASM module before the first read so the
- * synchronous decode path inside the extension has the decoder available.
+ * Both decoders are WASM modules; they're instantiated once per process and
+ * cached so repeated reads don't re-pay the setup.
  */
+let _dracoDecoder: Promise<unknown> | undefined;
+
+/** Lazily-instantiated, process-cached Draco decoder module. */
+export function dracoDecoderModule(): Promise<unknown> {
+  if (!_dracoDecoder) _dracoDecoder = draco3d.createDecoderModule();
+  return _dracoDecoder;
+}
+
 export async function createGlbReadIO(): Promise<NodeIO> {
-  await MeshoptDecoder.ready;
+  const [decoder] = await Promise.all([dracoDecoderModule(), MeshoptDecoder.ready]);
   return new NodeIO()
     .registerExtensions(ALL_EXTENSIONS)
-    .registerDependencies({ 'meshopt.decoder': MeshoptDecoder });
+    .registerDependencies({ 'meshopt.decoder': MeshoptDecoder, 'draco3d.decoder': decoder });
 }

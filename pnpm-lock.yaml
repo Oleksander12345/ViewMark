@@ -406,10 +406,19 @@ importers:
       '@viewmark/storage':
         specifier: workspace:*
         version: link:../storage
+      draco3dgltf:
+        specifier: ^1.5.7
+        version: 1.5.7
       meshoptimizer:
         specifier: ^1.1.1
         version: 1.1.1
     devDependencies:
+      '@gltf-transform/functions':
+        specifier: ^4.0.0
+        version: 4.3.0
+      '@types/draco3dgltf':
+        specifier: ^1.4.3
+        version: 1.4.3
       '@types/node':
         specifier: ^20.11.0
         version: 20.19.41
@@ -440,10 +449,16 @@ importers:
       '@viewmark/storage':
         specifier: workspace:*
         version: link:../storage
+      draco3dgltf:
+        specifier: ^1.5.7
+        version: 1.5.7
       meshoptimizer:
         specifier: ^1.1.1
         version: 1.1.1
     devDependencies:
+      '@types/draco3dgltf':
+        specifier: ^1.4.3
+        version: 1.4.3
       '@types/node':
         specifier: ^20.11.0
         version: 20.19.41
@@ -1541,6 +1556,12 @@ packages:
     peerDependencies:
       '@types/express': '*'
 
+  '@types/draco3d@1.4.10':
+    resolution: {integrity: sha512-AX22jp8Y7wwaBgAixaSvkoG4M/+PlAcm3Qs4OW8yT9DM4xUpWKeFhLueTAyZF39pviAdcDdeJoACapiAceqNcw==}
+
+  '@types/draco3dgltf@1.4.3':
+    resolution: {integrity: sha512-JTY574f8xRI9+bOsDajeVSQ/gnIo0q3dt/MAJhNRKWJKdH2TAP3hld+lQ+eQnG9Eb6Ae493EiKi2oDZZpciQgw==}
+
   '@types/estree@1.0.8':
     resolution: {integrity: sha512-dWHzHa2WqEXI/O1E9OjrocMTKJl2mSrEolh1Iomrv6U+JuNwaHXsXx9bLu5gG7BUWFIN0skIQJQ/L1rIex4X6w==}
 
@@ -1913,6 +1934,9 @@ packages:
   dotenv@16.6.1:
     resolution: {integrity: sha512-uBq4egWHTcTt33a72vpSG0z3HnPuIl6NqYcTrKEg2azoEyl2hpW0zqlxysq2pK9HlDIHyHyakeYaYnSAwd8bow==}
     engines: {node: '>=12'}
+
+  draco3dgltf@1.5.7:
+    resolution: {integrity: sha512-LeqcpmoHIyYUi0z70/H3tMkGj8QhqVxq6FJGPjlzR24BNkQ6jyMheMvFKJBI0dzGZrEOUyQEmZ8axM1xRrbRiw==}
 
   dunder-proto@1.0.1:
     resolution: {integrity: sha512-KIN/nDJBQRcXw0MLVhZE9iQHmG68qAVIBg9CqmUYjmQIhgij9U5MFvrqkUL5FbtyyzZuOeOt0zdeRe4UY7ct+A==}
@@ -3909,6 +3933,12 @@ snapshots:
     dependencies:
       '@types/express': 4.17.25
 
+  '@types/draco3d@1.4.10': {}
+
+  '@types/draco3dgltf@1.4.3':
+    dependencies:
+      '@types/draco3d': 1.4.10
+
   '@types/estree@1.0.8': {}
 
   '@types/estree@1.0.9': {}
@@ -4293,6 +4323,8 @@ snapshots:
   dotenv@16.4.5: {}
 
   dotenv@16.6.1: {}
+
+  draco3dgltf@1.5.7: {}
 
   dunder-proto@1.0.1:
     dependencies:

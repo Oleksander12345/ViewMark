@@ -1,5 +1,6 @@
 import { NodeIO, type Document, type Node, type Primitive } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
+import draco3d from 'draco3dgltf';
 import { MeshoptDecoder } from 'meshoptimizer';
 
 import type {
@@ -8,6 +9,13 @@ import type {
   SceneAnalysisResult,
   SceneBoundsApprox,
 } from './types';
+
+/** Lazily-instantiated, process-cached Draco decoder (WASM setup paid once). */
+let _dracoDecoder: Promise<unknown> | undefined;
+function dracoDecoderModule(): Promise<unknown> {
+  if (!_dracoDecoder) _dracoDecoder = draco3d.createDecoderModule();
+  return _dracoDecoder;
+}
 
 export type AnalyzeOptions = {
   /** Logical file size (bytes). Reported as-is on the result. */
@@ -31,13 +39,14 @@ export async function analyzeBuffer(
   opts: AnalyzeOptions,
 ): Promise<SceneAnalysisResult> {
   // Register standard KHR/EXT extensions so assets using them (e.g.
-  // KHR_texture_transform, KHR_materials_*) parse instead of throwing, and the
-  // meshopt decoder so EXT_meshopt_compression geometry decodes on read (else
-  // QA silently skips every meshopt-compressed scene).
-  await MeshoptDecoder.ready;
+  // KHR_texture_transform, KHR_materials_*) parse instead of throwing, plus
+  // the meshopt + Draco decoders so EXT_meshopt_compression /
+  // KHR_draco_mesh_compression geometry decodes on read (else QA silently
+  // skips every compressed scene).
+  const [dracoDecoder] = await Promise.all([dracoDecoderModule(), MeshoptDecoder.ready]);
   const io = new NodeIO()
     .registerExtensions(ALL_EXTENSIONS)
-    .registerDependencies({ 'meshopt.decoder': MeshoptDecoder });
+    .registerDependencies({ 'meshopt.decoder': MeshoptDecoder, 'draco3d.decoder': dracoDecoder });
   let doc: Document;
 
   if (opts.format === 'GLTF') {
