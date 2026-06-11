@@ -6,5 +6,6 @@ export * from './schemas/share-links';
 export * from './types';
 export * from './constants';
 export * from './enums';
+export * from './routing';
 export * from './scene-issues';
 export * from './backpressure';

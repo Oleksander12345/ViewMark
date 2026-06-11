@@ -7,12 +7,12 @@
     "node": ">=20"
   },
   "scripts": {
-    "dev": "pnpm --parallel --filter @viewmark/web --filter @viewmark/api --filter @viewmark/worker --filter @viewmark/max-converter-worker run dev",
+    "dev": "pnpm --parallel --filter @viewmark/web --filter @viewmark/api --filter @viewmark/worker --filter @viewmark/max-converter-worker --filter @viewmark/dcc-converter-worker run dev",
     "dev:mac": "pnpm --parallel --filter @viewmark/web --filter @viewmark/api --filter @viewmark/worker run dev",
     "dev:web": "pnpm --filter @viewmark/web run dev",
     "dev:api": "pnpm --filter @viewmark/api run dev",
     "dev:worker": "pnpm --filter @viewmark/worker run dev",
-    "dev:max": "pnpm --filter @viewmark/max-converter-worker run dev",
+    "dev:max": "pnpm --filter @viewmark/max-converter-worker --filter @viewmark/dcc-converter-worker run dev",
     "build": "pnpm -r run build",
     "lint": "pnpm -r run lint",
     "typecheck": "pnpm -r run typecheck",

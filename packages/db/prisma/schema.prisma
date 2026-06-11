@@ -130,6 +130,10 @@ enum ConversionProvider {
   MOCK
   MAXSCRIPT_3DSMAXBATCH
   MAXSCRIPT_3DSMAX
+  // DCC-converter-worker CLI toolchains.
+  BLENDER_HEADLESS
+  FBX2GLTF
+  ASSIMP
 }
 
 model ModelVersion {
@@ -295,6 +299,8 @@ model CommentReply {
 enum ProcessingJobType {
   MODEL_PROCESSING
   MAX_CONVERSION
+  // Generic CLI-based DCC conversion (FBX/OBJ/… → GLB).
+  DCC_CONVERSION
 }
 
 enum ProcessingJobStatus {

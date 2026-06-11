@@ -2,29 +2,27 @@ import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { ProcessingCapacityDto } from '@viewmark/contracts';
 import {
+  ALL_QUEUE_NAMES,
   computeQueueAccepting,
   DEFAULT_QUEUE_HIGH_WATER,
   DEFAULT_QUEUE_LOW_WATER,
+  routeForFormat,
   type ModelSourceFormat,
   type ProcessingJobType,
 } from '@viewmark/shared';
 
-import {
-  getMaxConversionQueue,
-  getModelProcessingQueue,
-  JOB_NAMES,
-  type MaxConversionJobData,
-  type ModelProcessingJobData,
-} from '../../common/queue';
+import { getQueue, type ProcessingQueueJobData } from '../../common/queue';
 import { PrismaService } from '../prisma/prisma.service';
 
 /**
  * Producer side of the model-processing flow. Consumers live in
- * apps/worker (model-processing) and apps/max-converter-worker (max-conversion).
+ * apps/worker (model-processing), apps/max-converter-worker (max-conversion)
+ * and apps/dcc-converter-worker (dcc-conversion).
  *
- * The route is decided by the model's sourceFormat:
- *   GLB / GLTF → model-processing queue, ProcessingJob.type = MODEL_PROCESSING
- *   MAX        → max-conversion queue,  ProcessingJob.type = MAX_CONVERSION
+ * The route is decided by the model's sourceFormat via the
+ * `routeForFormat` table in @viewmark/shared — adding a format is one
+ * entry there plus a converter that serves the queue; this service
+ * never changes again.
  */
 @Injectable()
 export class ProcessingService {
@@ -59,11 +57,10 @@ export class ProcessingService {
       states.reduce((acc, s) => acc + (c[s] ?? 0), 0);
     let depth: number;
     try {
-      const [maxCounts, modelCounts] = await Promise.all([
-        getMaxConversionQueue(this.conn).getJobCounts(...states),
-        getModelProcessingQueue(this.conn).getJobCounts(...states),
-      ]);
-      depth = sum(maxCounts) + sum(modelCounts);
+      const counts = await Promise.all(
+        ALL_QUEUE_NAMES.map((name) => getQueue(this.conn, name).getJobCounts(...states)),
+      );
+      depth = counts.reduce((acc, c) => acc + sum(c), 0);
     } catch {
       // If Redis is unreachable we fail OPEN (accept) rather than block uploads.
       return { accepting: true, depth: 0, highWater: this.highWater, lowWater: this.lowWater };
@@ -97,10 +94,8 @@ export class ProcessingService {
     modelVersionId: string,
     sourceFormat: ModelSourceFormat,
   ): Promise<{ processingJobId: string; queueJobId: string; type: ProcessingJobType }> {
-    const type: ProcessingJobType =
-      sourceFormat === 'MAX' || sourceFormat === 'MAX_ARCHIVE'
-        ? 'MAX_CONVERSION'
-        : 'MODEL_PROCESSING';
+    const route = routeForFormat(sourceFormat);
+    const type = route.jobType;
 
     const job = await this.prisma.processingJob.create({
       data: { modelVersionId, status: 'QUEUED', type },
@@ -111,34 +106,18 @@ export class ProcessingService {
     // collide — even if Redis is wiped/reset and BullMQ's auto-increment id
     // counter restarts from 1 while old numeric ids still live in Postgres.
     // Bonus: makes the enqueue idempotent per ProcessingJob.
-    let queueJobId: string;
-    if (type === 'MAX_CONVERSION') {
-      const queueJob = await getMaxConversionQueue(this.conn).add(
-        JOB_NAMES.CONVERT_MAX,
-        { modelVersionId, processingJobId: job.id } satisfies MaxConversionJobData,
-        {
-          jobId: job.id,
-          attempts: 2, // conversions are heavy; fewer retries
-          backoff: { type: 'exponential', delay: 15_000 },
-          removeOnComplete: 200,
-          removeOnFail: 500,
-        },
-      );
-      queueJobId = String(queueJob.id);
-    } else {
-      const queueJob = await getModelProcessingQueue(this.conn).add(
-        JOB_NAMES.PROCESS_MODEL,
-        { modelVersionId, processingJobId: job.id } satisfies ModelProcessingJobData,
-        {
-          jobId: job.id,
-          attempts: 3,
-          backoff: { type: 'exponential', delay: 5_000 },
-          removeOnComplete: 200,
-          removeOnFail: 500,
-        },
-      );
-      queueJobId = String(queueJob.id);
-    }
+    const queueJob = await getQueue(this.conn, route.queue).add(
+      route.jobName,
+      { modelVersionId, processingJobId: job.id } satisfies ProcessingQueueJobData,
+      {
+        jobId: job.id,
+        attempts: route.attempts,
+        backoff: { type: 'exponential', delay: route.backoffDelayMs },
+        removeOnComplete: 200,
+        removeOnFail: 500,
+      },
+    );
+    const queueJobId = String(queueJob.id);
 
     await this.prisma.processingJob.update({
       where: { id: job.id },
