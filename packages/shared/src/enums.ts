@@ -45,7 +45,12 @@ export const IN_PROGRESS_STATUSES: readonly ModelVersionStatus[] = [
   'OPTIMIZING',
 ];
 
-export const PROCESSING_JOB_TYPES = ['MODEL_PROCESSING', 'MAX_CONVERSION'] as const;
+export const PROCESSING_JOB_TYPES = [
+  'MODEL_PROCESSING',
+  'MAX_CONVERSION',
+  // Generic CLI-based DCC conversion (FBX/OBJ/… → GLB) — apps/dcc-converter-worker.
+  'DCC_CONVERSION',
+] as const;
 export type ProcessingJobType = (typeof PROCESSING_JOB_TYPES)[number];
 
 export const PROCESSING_JOB_STATUSES = ['QUEUED', 'RUNNING', 'COMPLETED', 'FAILED'] as const;
@@ -60,6 +65,10 @@ export const CONVERSION_PROVIDERS = [
   'MOCK',
   'MAXSCRIPT_3DSMAXBATCH',
   'MAXSCRIPT_3DSMAX',
+  // DCC-converter-worker CLI toolchains.
+  'BLENDER_HEADLESS',
+  'FBX2GLTF',
+  'ASSIMP',
 ] as const;
 export type ConversionProvider = (typeof CONVERSION_PROVIDERS)[number];
 
@@ -71,10 +80,12 @@ export type ConversionMode = (typeof CONVERSION_MODES)[number];
 export const QUEUE_NAMES = {
   MODEL_PROCESSING: 'model-processing',
   MAX_CONVERSION: 'max-conversion',
+  DCC_CONVERSION: 'dcc-conversion',
 } as const;
 
 /** BullMQ job names — keep stable, workers match on these. */
 export const JOB_NAMES = {
   PROCESS_MODEL: 'process-model',
   CONVERT_MAX: 'convert-max',
+  CONVERT_DCC: 'convert-dcc',
 } as const;
