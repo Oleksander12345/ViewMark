@@ -5,6 +5,8 @@ import { runScenePackageBuild } from '@viewmark/scene-optimizer';
 import type { StorageAdapter } from '@viewmark/storage';
 import type { Job } from 'bullmq';
 
+import { prepareGltfArchive } from './gltf-archive';
+
 export type ModelProcessingJobData = {
   modelVersionId: string;
   processingJobId: string;
@@ -58,10 +60,12 @@ export async function processModelJob({
   // Locate the GLB to optimize. Native GLB/GLTF uploads ARE the GLB
   // (`originalKey`); converted formats (MAX) carry their GLB at `processedKey`,
   // written by the max-converter before it hands the version off to this queue.
+  // GLTF_ARCHIVE zips are packed into a GLB by a pre-step below.
   // A MAX version with no `processedKey` reached us before conversion — fail.
   const isNative = mv.sourceFormat === 'GLB' || mv.sourceFormat === 'GLTF';
-  const glbKey = isNative ? mv.originalKey : mv.processedKey;
-  if (!glbKey) {
+  const isGltfArchive = mv.sourceFormat === 'GLTF_ARCHIVE';
+  let glbKey = isNative ? mv.originalKey : mv.processedKey;
+  if (!glbKey && !isGltfArchive) {
     const error = `No GLB to optimize for ${mv.sourceFormat} (processedKey missing — not converted yet?)`;
     await prisma.$transaction([
       prisma.modelVersion.update({
@@ -109,6 +113,42 @@ export async function processModelJob({
   ]);
 
   try {
+    // GLTF_ARCHIVE pre-step: extract the zip + pack scene.gltf/.glb + sidecars
+    // into one self-contained GLB at the canonical processed key. From here on
+    // the pipeline treats it exactly like a converted upload.
+    let gltfArchiveDiagnostics:
+      | {
+          sceneEntry: string;
+          archiveFileCount: number;
+          rejectedEntries: number;
+          processedSize: number;
+        }
+      | undefined;
+    if (isGltfArchive && !glbKey) {
+      const packed = await prepareGltfArchive({
+        storage,
+        originalKey: mv.originalKey,
+        projectId: mv.projectId,
+        modelVersionId,
+        env: process.env,
+      });
+      glbKey = packed.processedKey;
+      gltfArchiveDiagnostics = { ...packed.diagnostics, processedSize: packed.processedSize };
+      // eslint-disable-next-line no-console
+      console.log(
+        JSON.stringify({
+          ts: new Date().toISOString(),
+          tag: 'glb-worker',
+          event: 'gltf-archive.packed',
+          modelVersionId,
+          ...gltfArchiveDiagnostics,
+        }),
+      );
+    }
+    if (!glbKey) {
+      throw new Error(`No GLB to optimize for ${mv.sourceFormat}`);
+    }
+
     const glbExists = await storage.exists(glbKey);
     if (!glbExists) {
       throw new Error(`GLB missing in storage: ${glbKey}`);
@@ -120,13 +160,14 @@ export async function processModelJob({
     glbObject.body.destroy();
 
     // The GLB is the processed asset (native upload) or the converter's output
-    // (MAX). The scene package is built from it below.
+    // (MAX / the archive pre-step). The scene package is built from it below.
     const processedKey = glbKey;
 
     const result = {
       bytesIn: mv.originalSize,
       bytesOut: glbObject.size,
       optimizationsApplied: [] as string[],
+      ...(gltfArchiveDiagnostics ? { gltfArchive: gltfArchiveDiagnostics } : {}),
     };
 
     await prisma.$transaction([
@@ -139,7 +180,10 @@ export async function processModelJob({
           errorMessage: null,
           // Native GLB/GLTF is a passthrough; for converted formats keep the
           // provider the converter already recorded (e.g. MAXSCRIPT_3DSMAXBATCH).
-          ...(isNative ? { conversionProvider: 'NATIVE_GLB_PASSTHROUGH' as const } : {}),
+          // GLTF_ARCHIVE is native glTF content we packed ourselves.
+          ...(isNative || isGltfArchive
+            ? { conversionProvider: 'NATIVE_GLB_PASSTHROUGH' as const }
+            : {}),
         },
       }),
       prisma.processingJob.update({

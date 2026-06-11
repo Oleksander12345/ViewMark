@@ -66,6 +66,16 @@ export class LocalStorageAdapter implements StorageAdapter {
     return { body: createReadStream(fullPath), size: s.size };
   }
 
+  async getRange(key: string, start: number, length: number): Promise<Buffer> {
+    const fullPath = this.resolvePath(key);
+    const chunks: Buffer[] = [];
+    const stream = createReadStream(fullPath, { start, end: start + length - 1 });
+    for await (const chunk of stream) {
+      chunks.push(chunk as Buffer);
+    }
+    return Buffer.concat(chunks);
+  }
+
   async delete(key: string): Promise<void> {
     await rm(this.resolvePath(key), { force: true });
   }

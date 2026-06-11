@@ -121,6 +121,10 @@ enum ModelSourceFormat {
   // worker into a temp dir; the .max inside drives the export. See
   // docs/max-archive-upload.md for the expected structure.
   MAX_ARCHIVE
+  // .zip bundle: scene.gltf/.glb + .bin/texture sidecars. Reclassified from
+  // MAX_ARCHIVE at upload-complete by inspecting the ZIP central directory;
+  // the model-processing worker extracts + packs it into a single GLB.
+  GLTF_ARCHIVE
   FBX
   OBJ
 }

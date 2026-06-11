@@ -42,6 +42,12 @@ export type SignedUploadInput = {
 export interface StorageAdapter {
   put(input: PutObjectInput): Promise<StorageObject>;
   get(key: string): Promise<{ body: Readable; size: number; contentType?: string }>;
+  /**
+   * Read `length` bytes starting at `start` without fetching the whole
+   * object (S3 Range GET / local file slice). Used to inspect a ZIP's
+   * central directory for upload classification — keep ranges small.
+   */
+  getRange(key: string, start: number, length: number): Promise<Buffer>;
   delete(key: string): Promise<void>;
   exists(key: string): Promise<boolean>;
   /** Returns a URL the browser can fetch. May be signed; may be public. */

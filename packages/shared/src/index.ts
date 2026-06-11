@@ -7,5 +7,6 @@ export * from './types';
 export * from './constants';
 export * from './enums';
 export * from './routing';
+export * from './zip-inspect';
 export * from './scene-issues';
 export * from './backpressure';
