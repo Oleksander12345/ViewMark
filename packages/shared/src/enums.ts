@@ -1,7 +1,18 @@
 // Single source of truth for cross-app enums. Mirrors the Prisma enums so a
 // rename here is enforced by typescript across api, worker and web.
 
-export const MODEL_SOURCE_FORMATS = ['GLB', 'GLTF', 'MAX', 'MAX_ARCHIVE', 'FBX', 'OBJ'] as const;
+export const MODEL_SOURCE_FORMATS = [
+  'GLB',
+  'GLTF',
+  'MAX',
+  'MAX_ARCHIVE',
+  // .zip bundle: scene.gltf/.glb + .bin/texture sidecars. Never chosen at
+  // upload time (.zip arrives as MAX_ARCHIVE) — the API inspects the ZIP's
+  // central directory at `complete` and reclassifies (see zip-inspect.ts).
+  'GLTF_ARCHIVE',
+  'FBX',
+  'OBJ',
+] as const;
 export type ModelSourceFormat = (typeof MODEL_SOURCE_FORMATS)[number];
 
 /**

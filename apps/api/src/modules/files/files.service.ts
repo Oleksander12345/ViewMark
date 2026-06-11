@@ -1,10 +1,14 @@
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import {
   ALLOWED_MODEL_EXTENSIONS,
+  classifyArchiveEntries,
+  listZipEntryNames,
   MAX_ARCHIVE_UPLOAD_BYTES_DEFAULT,
   MAX_MODEL_UPLOAD_BYTES,
   MODEL_EXTENSION_TO_FORMAT,
   SUPPORTED_UPLOAD_FORMATS,
+  ZipInspectError,
+  type ArchiveKind,
   type ModelSourceFormat,
 } from '@viewmark/shared';
 import type { SignedUpload, StorageAdapter } from '@viewmark/storage';
@@ -163,6 +167,37 @@ export class FilesService {
 
   async exists(key: string): Promise<boolean> {
     return this.storage.exists(key);
+  }
+
+  /**
+   * Classify an uploaded `.zip` without downloading it: read the ZIP's
+   * central directory via ranged reads and look at the entry names.
+   *
+   *  - 'max'     → a 3ds Max archive (scene.max + textures) → max-conversion
+   *  - 'gltf'    → a multi-file glTF bundle → model-processing packs it
+   *  - 'unknown' → neither; the caller should fail fast with a clear message
+   *
+   * Throws BadRequestException when the object isn't a readable ZIP at all
+   * (corrupt / truncated upload) — better to fail at complete-time with a
+   * precise message than to ship a broken archive to a converter worker.
+   */
+  async classifyUploadedArchive(key: string): Promise<ArchiveKind> {
+    const obj = await this.storage.get(key);
+    obj.body.destroy(); // size only — the ranged reads below fetch the bytes
+    try {
+      const entries = await listZipEntryNames(
+        (start, length) => this.storage.getRange(key, start, length),
+        obj.size,
+      );
+      return classifyArchiveEntries(entries);
+    } catch (err) {
+      if (err instanceof ZipInspectError) {
+        throw new BadRequestException(
+          `Uploaded .zip could not be read (${err.message}) — re-pack the archive and retry.`,
+        );
+      }
+      throw err;
+    }
   }
 
   async getPublicUrl(key: string): Promise<string> {
