@@ -219,6 +219,7 @@ export function ProjectDetailClient({
             <p className="vm-section-hint">
               Supported: <span className="text-ink-100">GLB</span>,{' '}
               <span className="text-ink-100">GLTF</span>,{' '}
+              <span className="text-ink-100">ZIP (MAX/glTF/OBJ)</span>,{' '}
               <span className="text-ink-100">
                 MAX <span className="ml-0.5 rounded bg-accent-500/15 px-1 text-[9px] font-semibold uppercase tracking-wide text-accent-200">beta</span>
               </span>
@@ -233,7 +234,7 @@ export function ProjectDetailClient({
             <input
               ref={fileInputRef}
               type="file"
-              accept=".glb,.gltf,.max,model/gltf-binary,model/gltf+json"
+              accept=".glb,.gltf,.max,.zip,model/gltf-binary,model/gltf+json,application/zip,application/x-zip-compressed"
               className="hidden"
               onChange={onUpload}
               disabled={uploading}

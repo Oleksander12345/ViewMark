@@ -11,6 +11,8 @@ export type DccConvertInput = {
   inputPath: string;
   /** Where the converter MUST write the GLB. */
   outputPath: string;
+  /** Directory where relative sidecars (.mtl/textures) should resolve. */
+  workingDir?: string;
   sourceFormat: ModelSourceFormat;
   env: NodeJS.ProcessEnv;
 };

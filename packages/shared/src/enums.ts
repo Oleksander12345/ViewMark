@@ -10,17 +10,20 @@ export const MODEL_SOURCE_FORMATS = [
   // upload time (.zip arrives as MAX_ARCHIVE) — the API inspects the ZIP's
   // central directory at `complete` and reclassifies (see zip-inspect.ts).
   'GLTF_ARCHIVE',
+  // .zip bundle: one .obj scene + .mtl/texture sidecars. Reclassified from
+  // MAX_ARCHIVE at upload-complete, then handled by dcc-converter-worker.
+  'OBJ_ARCHIVE',
   'FBX',
   'OBJ',
 ] as const;
 export type ModelSourceFormat = (typeof MODEL_SOURCE_FORMATS)[number];
 
 /**
- * Formats we currently accept at upload time. `MAX_ARCHIVE` is gated by
- * `ENABLE_MAX_ARCHIVE_UPLOAD=true` at the API boundary — `FilesService`
- * filters it out at runtime when the flag is off, so the client gets a
- * clean "coming soon" 400 instead of a server 5xx. `.fbx`/`.obj` are
- * still recognized for future support but rejected the same way.
+ * Formats currently accepted at upload time. `.zip` enters as MAX_ARCHIVE and
+ * is classified at upload-complete time: max archives stay on MAX_CONVERSION,
+ * glTF bundles become GLTF_ARCHIVE and go straight to model-processing,
+ * OBJ bundles become OBJ_ARCHIVE and go through dcc-conversion.
+ * `.fbx`/`.obj` are recognized for future support but rejected for now.
  */
 export const SUPPORTED_UPLOAD_FORMATS: readonly ModelSourceFormat[] = [
   'GLB',

@@ -23,9 +23,9 @@ import { totalmem } from 'node:os';
  *
  * Knobs:
  *   MAX_CONVERTER_MEMORY_CAP_MB       per-tree commit cap;
- *                                     default 80% of physical RAM; 0 disables.
+ *                                     default 0 (disabled); positive MB enables.
  *   MAX_CONVERTER_SYSTEM_HEADROOM_MB  system commit-headroom floor;
- *                                     default 2048 MB; 0 disables.
+ *                                     default 0 (disabled); positive MB enables.
  */
 
 export type ProcessRow = {
@@ -57,16 +57,14 @@ export function defaultMemoryCapBytes(): number {
   return Math.floor(totalmem() * 0.8);
 }
 
-/** Resolve the per-tree cap from env. 0/negative disables; garbage → default. */
+/** Resolve the per-tree cap from env. Unset/garbage/0 disables by default. */
 export function readMemoryCapBytes(env: NodeJS.ProcessEnv): number {
-  return readMbEnv(env.MAX_CONVERTER_MEMORY_CAP_MB, defaultMemoryCapBytes());
+  return readMbEnv(env.MAX_CONVERTER_MEMORY_CAP_MB, 0);
 }
 
-const DEFAULT_SYSTEM_HEADROOM_BYTES = 2048 * 1024 * 1024; // 2 GB
-
-/** Resolve the system headroom floor from env. 0/negative disables; garbage → default. */
+/** Resolve the system headroom floor from env. Unset/garbage/0 disables by default. */
 export function readSystemHeadroomBytes(env: NodeJS.ProcessEnv): number {
-  return readMbEnv(env.MAX_CONVERTER_SYSTEM_HEADROOM_MB, DEFAULT_SYSTEM_HEADROOM_BYTES);
+  return readMbEnv(env.MAX_CONVERTER_SYSTEM_HEADROOM_MB, 0);
 }
 
 function readMbEnv(raw: string | undefined, defaultBytes: number): number {

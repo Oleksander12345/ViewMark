@@ -186,6 +186,16 @@ Two test suites added (`pnpm -w test`):
 
 ---
 
+## Supported upload formats
+
+- `.glb`
+- `.gltf`
+- `.max`
+- `.zip` for `.max` archives, multi-file glTF bundles, and `.obj + .mtl +
+  textures` bundles. See `docs/zip-upload.md`.
+
+---
+
 ## Smoke test (no UI required)
 
 Quick way to verify the backend independently of the browser:

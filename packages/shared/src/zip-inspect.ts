@@ -104,7 +104,7 @@ export async function listZipEntryNames(
 // Classification
 // ---------------------------------------------------------------------------
 
-export type ArchiveKind = 'max' | 'gltf' | 'unknown';
+export type ArchiveKind = 'max' | 'gltf' | 'obj' | 'unknown';
 
 /** OS junk that must not influence classification. */
 function isJunkEntry(name: string): boolean {
@@ -123,13 +123,16 @@ function isJunkEntry(name: string): boolean {
  */
 export function classifyArchiveEntries(names: readonly string[]): ArchiveKind {
   let sawGltf = false;
+  let sawObj = false;
   for (const raw of names) {
     if (isJunkEntry(raw)) continue;
     const lower = raw.toLowerCase();
     if (lower.endsWith('.max')) return 'max';
     if (lower.endsWith('.gltf') || lower.endsWith('.glb')) sawGltf = true;
+    if (lower.endsWith('.obj')) sawObj = true;
   }
-  return sawGltf ? 'gltf' : 'unknown';
+  if (sawGltf) return 'gltf';
+  return sawObj ? 'obj' : 'unknown';
 }
 
 function toBuffer(bytes: Uint8Array): Buffer {

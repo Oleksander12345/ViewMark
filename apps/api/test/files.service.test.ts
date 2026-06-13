@@ -40,34 +40,18 @@ describe('FilesService.validateModelUpload', () => {
     expect(r).toEqual({ sourceFormat: 'MAX', extension: '.max' });
   });
 
-  it('rejects .zip when ENABLE_MAX_ARCHIVE_UPLOAD is unset', () => {
-    const svc = makeService();
-    expect(() =>
-      svc.validateModelUpload({ originalName: 'scene.zip', size: 1024 }),
-    ).toThrow(BadRequestException);
-    expect(() =>
-      svc.validateModelUpload({ originalName: 'scene.zip', size: 1024 }),
-    ).toThrow(/not enabled/);
-  });
-
-  it('accepts .zip when ENABLE_MAX_ARCHIVE_UPLOAD=true', () => {
-    process.env.ENABLE_MAX_ARCHIVE_UPLOAD = 'true';
+  it('accepts .zip by default as an archive upload candidate', () => {
     const svc = makeService();
     const r = svc.validateModelUpload({ originalName: 'scene.zip', size: 1024 });
     expect(r).toEqual({ sourceFormat: 'MAX_ARCHIVE', extension: '.zip' });
   });
 
-  it('rejects .rar with a "re-pack as .zip" message even when archive uploads are on', () => {
+  it('rejects .rar and .7z with a "re-pack as .zip" message', () => {
     process.env.ENABLE_MAX_ARCHIVE_UPLOAD = 'true';
     const svc = makeService();
     expect(() =>
       svc.validateModelUpload({ originalName: 'scene.rar', size: 1024 }),
     ).toThrow(/Re-pack as \.zip/);
-  });
-
-  it('rejects .7z the same way', () => {
-    process.env.ENABLE_MAX_ARCHIVE_UPLOAD = 'true';
-    const svc = makeService();
     expect(() =>
       svc.validateModelUpload({ originalName: 'scene.7z', size: 1024 }),
     ).toThrow(/Re-pack as \.zip/);

@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import yazl from 'yazl';
 
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -95,6 +96,20 @@ function makeMv(overrides: Row = {}): Row {
 
 const bullJob = { data: { modelVersionId: 'mv1', processingJobId: 'pj1' } };
 
+async function makeZip(files: Record<string, string>): Promise<Buffer> {
+  const zip = new yazl.ZipFile();
+  const chunks: Buffer[] = [];
+  for (const [name, body] of Object.entries(files)) {
+    zip.addBuffer(Buffer.from(body), name);
+  }
+  zip.end();
+  return await new Promise((resolve, reject) => {
+    zip.outputStream.on('data', (c: Buffer) => chunks.push(c));
+    zip.outputStream.on('end', () => resolve(Buffer.concat(chunks)));
+    zip.outputStream.on('error', reject);
+  });
+}
+
 describe('runDccConversionJob', () => {
   beforeEach(() => {
     process.env.DCC_CONVERTER_MODE = 'mock';
@@ -130,6 +145,45 @@ describe('runDccConversionJob', () => {
     expect(mv.status).toBe('QUEUED');
     // The model-processing handoff fired exactly once for this version.
     expect(handoffs).toEqual(['mv1']);
+  });
+
+  it('extracts OBJ_ARCHIVE before mock conversion and hands off to model-processing', async () => {
+    const zip = await makeZip({
+      'room.obj': 'mtllib room.mtl\no Cube\n',
+      'room.mtl': 'newmtl mat\n',
+    });
+    const { prisma, storage, jobs, versions, objects } = makeFakes(
+      makeMv({
+        sourceFormat: 'OBJ_ARCHIVE',
+        originalKey: 'projects/p1/versions/mv1/original.zip',
+        originalSize: zip.byteLength,
+      }),
+    );
+    objects.set('projects/p1/versions/mv1/original.zip', zip);
+    const handoffs: string[] = [];
+
+    const result = await runDccConversionJob({
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      job: bullJob as any,
+      prisma,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      storage: storage as any,
+      env: process.env,
+      enqueue: async (_prisma, _conn, modelVersionId) => {
+        handoffs.push(modelVersionId);
+        return 'pj-handoff';
+      },
+    });
+
+    expect(result.status).toBe('CONVERTED');
+    expect(versions.get('mv1')).toMatchObject({
+      status: 'QUEUED',
+      sourceFormat: 'OBJ_ARCHIVE',
+      processedKey: 'projects/p1/versions/mv1/processed.glb',
+    });
+    expect(handoffs).toEqual(['mv1']);
+    expect(jobs.get('pj1')).toMatchObject({ status: 'COMPLETED' });
+    expect(objects.has('projects/p1/versions/mv1/processed.glb')).toBe(true);
   });
 
   it('fails the job (not the worker) when the mock sample is missing', async () => {

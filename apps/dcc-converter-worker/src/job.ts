@@ -15,6 +15,8 @@ import {
   type ConverterJobDeps,
 } from '@viewmark/converter-core';
 
+import { prepareObjArchive } from './archives/obj-archive';
+import { blenderObjConverter } from './converters/blender';
 import { mockConverter } from './converters/mock';
 import { resolveConverter, type DccConverter } from './converters/registry';
 
@@ -25,7 +27,10 @@ const TAG = 'dcc-converter';
  *   FBX: blenderConverter / fbx2gltfConverter, OBJ: blenderConverter, …
  * Keyed by source format so different formats can use different CLIs.
  */
-const CONVERTERS: Partial<Record<string, DccConverter>> = {};
+const CONVERTERS: Partial<Record<string, DccConverter>> = {
+  OBJ: blenderObjConverter,
+  OBJ_ARCHIVE: blenderObjConverter,
+};
 
 export type DccJobDeps = ConverterJobDeps & {
   /** Injectable model-processing handoff (tests swap in a fake). */
@@ -84,7 +89,9 @@ export async function runDccConversionJob({
   const tempBase = env.DCC_CONVERTER_TEMP_DIR ?? join(tmpdir(), 'viewmark-dcc');
   const tempDir = join(tempBase, `${mv.id}-${Date.now()}`);
   await mkdir(tempDir, { recursive: true });
-  const inputPath = join(tempDir, `in${extname(mv.originalKey) || '.bin'}`);
+  let inputPath = join(tempDir, `in${extname(mv.originalKey) || '.bin'}`);
+  let workingDir = tempDir;
+  let archiveNotes: Record<string, unknown> | undefined;
   const outputPath = join(tempDir, 'out.glb');
 
   await markConverting(prisma, modelVersionId, processingJobId, {
@@ -102,11 +109,29 @@ export async function runDccConversionJob({
   });
 
   try {
-    const inputBytes = await downloadOriginalToFile(storage, mv.originalKey, inputPath);
+    let inputBytes = mv.originalSize;
+    if (mv.sourceFormat === 'OBJ_ARCHIVE') {
+      const prepared = await prepareObjArchive({
+        storage,
+        originalKey: mv.originalKey,
+        tempDir,
+        env,
+      });
+      inputPath = prepared.inputPath;
+      workingDir = prepared.workingDir;
+      archiveNotes = {
+        sceneEntry: prepared.sceneEntry,
+        archiveFileCount: prepared.archiveFileCount,
+        rejectedEntries: prepared.rejectedEntries,
+      };
+    } else {
+      inputBytes = await downloadOriginalToFile(storage, mv.originalKey, inputPath);
+    }
 
     const report = await converter.convert({
       inputPath,
       outputPath,
+      workingDir,
       sourceFormat: mv.sourceFormat,
       env,
     });
@@ -135,6 +160,7 @@ export async function runDccConversionJob({
       sourceFormat: mv.sourceFormat,
       originalSize: inputBytes,
       processedSize: outStat.size,
+      ...(archiveNotes ? { objArchive: archiveNotes } : {}),
       ...(report.notes ? { notes: report.notes } : {}),
     };
 

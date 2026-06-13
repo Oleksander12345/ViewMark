@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ALL_QUEUE_NAMES,
   FORMAT_JOB_TYPE,
+  JOB_NAMES,
   JOB_TYPE_ROUTES,
   MODEL_SOURCE_FORMATS,
   PROCESSING_JOB_TYPES,
@@ -48,6 +49,11 @@ describe('conversion routing table', () => {
   it('routes DCC formats to the dcc-conversion queue', () => {
     expect(routeForFormat('FBX').queue).toBe(QUEUE_NAMES.DCC_CONVERSION);
     expect(routeForFormat('OBJ').queue).toBe(QUEUE_NAMES.DCC_CONVERSION);
+  });
+
+  it('routes OBJ_ARCHIVE to the dcc-conversion queue', () => {
+    expect(routeForFormat('OBJ_ARCHIVE').queue).toBe(QUEUE_NAMES.DCC_CONVERSION);
+    expect(routeForFormat('OBJ_ARCHIVE').jobName).toBe(JOB_NAMES.CONVERT_DCC);
   });
 
   it('ALL_QUEUE_NAMES contains every routed queue (capacity checks iterate it)', () => {

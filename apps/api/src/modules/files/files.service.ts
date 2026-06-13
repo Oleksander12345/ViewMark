@@ -105,14 +105,6 @@ export class FilesService {
       throw new BadRequestException(`Unknown extension "${ext}".`);
     }
 
-    // MAX_ARCHIVE is gated by an env flag — when off, surface the same
-    // "coming soon" 400 used by .fbx/.obj instead of leaking the gate.
-    if (sourceFormat === 'MAX_ARCHIVE' && process.env.ENABLE_MAX_ARCHIVE_UPLOAD !== 'true') {
-      throw new BadRequestException(
-        '.zip MAX archive uploads are not enabled on this server.',
-      );
-    }
-
     if (!SUPPORTED_UPLOAD_FORMATS.includes(sourceFormat)) {
       throw new BadRequestException(
         `${sourceFormat} upload is coming soon. Use .glb, .gltf, or .max for now.`,

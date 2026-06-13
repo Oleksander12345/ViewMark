@@ -65,6 +65,7 @@ export const FORMAT_JOB_TYPE: Record<ModelSourceFormat, ProcessingJobType> = {
   // The model-processing worker extracts the zip + packs the glTF into a
   // self-contained GLB before optimizing — no converter host needed.
   GLTF_ARCHIVE: 'MODEL_PROCESSING',
+  OBJ_ARCHIVE: 'DCC_CONVERSION',
   FBX: 'DCC_CONVERSION',
   OBJ: 'DCC_CONVERSION',
 };

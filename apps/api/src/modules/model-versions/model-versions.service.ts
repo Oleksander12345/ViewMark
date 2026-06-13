@@ -175,21 +175,21 @@ export class ModelVersionsService {
 
     // `.zip` is ambiguous at init time (extension → MAX_ARCHIVE). Now that the
     // bytes are in storage, peek at the ZIP central directory and reclassify:
-    // a glTF bundle goes to model-processing (no 3ds Max host involved), and
-    // an archive with neither scene type fails fast right here.
+    // a glTF bundle goes to model-processing (no 3ds Max host involved), an
+    // OBJ bundle goes to DCC conversion, and archives without a scene fail here.
     let sourceFormat = mv.sourceFormat as ModelSourceFormat;
     if (sourceFormat === 'MAX_ARCHIVE') {
       const kind = await this.files.classifyUploadedArchive(mv.originalKey);
-      if (kind === 'gltf') {
-        sourceFormat = 'GLTF_ARCHIVE';
+      if (kind === 'gltf' || kind === 'obj') {
+        sourceFormat = kind === 'gltf' ? 'GLTF_ARCHIVE' : 'OBJ_ARCHIVE';
         await this.prisma.modelVersion.update({
           where: { id: mv.id },
           data: { sourceFormat },
         });
       } else if (kind === 'unknown') {
         const message =
-          'Archive contains neither a .max scene nor a .gltf/.glb bundle. ' +
-          'Pack one scene file (plus its textures) per .zip.';
+          'Archive contains neither a .max scene, .gltf/.glb bundle, nor .obj bundle. ' +
+          'Pack one scene file (plus its materials/textures) per .zip.';
         await this.prisma.modelVersion.update({
           where: { id: mv.id },
           data: { status: 'FAILED', errorMessage: message },

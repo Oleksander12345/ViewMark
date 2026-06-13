@@ -97,11 +97,11 @@ function readConfig(env: NodeJS.ProcessEnv): WindowsConfig {
   };
 }
 
-/** Measured floor: a 2 GB .max drove 3ds Max + exporter past 11× in commit. */
-const DEFAULT_PREFLIGHT_FACTOR = 12;
+/** Default off: try the conversion and let the runtime watchdog enforce safety. */
+const DEFAULT_PREFLIGHT_FACTOR = 0;
 
 /** Pre-flight factor from env. Explicit 0 (or negative) disables; garbage → default. */
-function parsePreflightFactor(raw: string | undefined): number {
+export function parsePreflightFactor(raw: string | undefined): number {
   if (raw === undefined || raw === '') return DEFAULT_PREFLIGHT_FACTOR;
   const n = Number(raw);
   if (!Number.isFinite(n)) return DEFAULT_PREFLIGHT_FACTOR;

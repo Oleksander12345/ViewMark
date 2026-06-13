@@ -68,6 +68,18 @@ describe('classifyArchiveEntries', () => {
     expect(classifyArchiveEntries(['model.GLB'])).toBe('gltf');
   });
 
+  it('classifies a zip with one .obj as obj', () => {
+    expect(classifyArchiveEntries(['room.obj', 'room.mtl', 'textures/wall.jpg'])).toBe('obj');
+  });
+
+  it('classifies max before obj when both are present', () => {
+    expect(classifyArchiveEntries(['scene.max', 'fallback.obj'])).toBe('max');
+  });
+
+  it('classifies gltf before obj when no max is present', () => {
+    expect(classifyArchiveEntries(['scene.gltf', 'fallback.obj'])).toBe('gltf');
+  });
+
   it('ignores directories and OS junk', () => {
     expect(
       classifyArchiveEntries(['__MACOSX/scene.gltf', 'textures/', '.DS_Store', 'wood.jpg']),

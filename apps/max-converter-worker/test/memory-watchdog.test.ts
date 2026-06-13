@@ -59,28 +59,24 @@ describe('sumProcessTreeBytes', () => {
 });
 
 describe('env knobs', () => {
-  it('tree cap defaults to 80% of physical RAM when unset', () => {
-    expect(readMemoryCapBytes({})).toBe(Math.floor(totalmem() * 0.8));
+  it('tree cap is disabled by default; explicit cap still uses MB', () => {
+    expect(readMemoryCapBytes({})).toBe(0);
     expect(defaultMemoryCapBytes()).toBe(Math.floor(totalmem() * 0.8));
   });
 
-  it('tree cap converts MB → bytes; 0 disables; garbage falls back', () => {
+  it('tree cap converts MB → bytes; 0 and garbage disable', () => {
     expect(readMemoryCapBytes({ MAX_CONVERTER_MEMORY_CAP_MB: '2048' })).toBe(2048 * 1024 * 1024);
     expect(readMemoryCapBytes({ MAX_CONVERTER_MEMORY_CAP_MB: '0' })).toBe(0);
-    expect(readMemoryCapBytes({ MAX_CONVERTER_MEMORY_CAP_MB: 'lots' })).toBe(
-      defaultMemoryCapBytes(),
-    );
+    expect(readMemoryCapBytes({ MAX_CONVERTER_MEMORY_CAP_MB: 'lots' })).toBe(0);
   });
 
-  it('system headroom floor defaults to 2 GB; 0 disables; garbage falls back', () => {
-    expect(readSystemHeadroomBytes({})).toBe(2048 * 1024 * 1024);
+  it('system headroom floor is disabled by default; explicit floor still uses MB', () => {
+    expect(readSystemHeadroomBytes({})).toBe(0);
     expect(readSystemHeadroomBytes({ MAX_CONVERTER_SYSTEM_HEADROOM_MB: '4096' })).toBe(
       4096 * 1024 * 1024,
     );
     expect(readSystemHeadroomBytes({ MAX_CONVERTER_SYSTEM_HEADROOM_MB: '0' })).toBe(0);
-    expect(readSystemHeadroomBytes({ MAX_CONVERTER_SYSTEM_HEADROOM_MB: 'nah' })).toBe(
-      2048 * 1024 * 1024,
-    );
+    expect(readSystemHeadroomBytes({ MAX_CONVERTER_SYSTEM_HEADROOM_MB: 'nah' })).toBe(0);
   });
 });
 

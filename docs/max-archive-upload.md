@@ -22,6 +22,9 @@ upload format does.
 Either layout works — the converter walks every directory inside the
 archive looking for the `.max` and recognised texture files:
 
+For generic ZIP support across MAX, glTF, and OBJ bundles, see
+`docs/zip-upload.md`.
+
 ```
 scene.zip
 ├── scene.max
@@ -81,24 +84,21 @@ The Conversion Report's **Texture pipeline** block then shows:
 - "Missing after relink: 2" — how many we still couldn't find.
 - An expandable list of relinked basenames (no full paths).
 
-## Env flags
+## Env limits
 
-Set in `apps/max-converter-worker/.env` (and `apps/api/.env` for the
-upload-gate):
+Set in `apps/max-converter-worker/.env` and `apps/api/.env` when the
+defaults need to be raised:
 
 ```bash
-# API side — gates whether .zip uploads are even accepted.
-ENABLE_MAX_ARCHIVE_UPLOAD=true
-
 # Per-archive caps (defaults shown).
 MAX_ARCHIVE_UPLOAD_BYTES=5368709120         # 5 GB compressed
 MAX_ARCHIVE_UNCOMPRESSED_BYTES=26843545600  # 25 GB
 MAX_ARCHIVE_MAX_FILES=10000
 ```
 
-Without `ENABLE_MAX_ARCHIVE_UPLOAD=true` the API returns a clean 400
-("`.zip` MAX archive uploads are not enabled on this server.") — there's
-no server-side leak about why.
+`.zip` is accepted by default. At upload-complete time the API inspects the
+archive and keeps MAX bundles on `MAX_ARCHIVE`, or reclassifies glTF bundles to
+`GLTF_ARCHIVE`.
 
 ## What about RAR / 7z?
 
@@ -108,8 +108,8 @@ intercepts `.rar` and `.7z` uploads with a 400 ("Re-pack as .zip and
 re-upload.") so the user gets a clear message instead of a generic
 "unsupported".
 
-Migrating to a maintained RAR decoder is on the wish-list once
-**ENABLE_MAX_ARCHIVE_UPLOAD** sees real usage.
+Migrating to a maintained RAR decoder remains a future option, but the current
+production path is ZIP-only.
 
 ## Known material limitations
 

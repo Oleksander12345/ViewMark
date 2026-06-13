@@ -125,6 +125,9 @@ enum ModelSourceFormat {
   // MAX_ARCHIVE at upload-complete by inspecting the ZIP central directory;
   // the model-processing worker extracts + packs it into a single GLB.
   GLTF_ARCHIVE
+  // .zip bundle: one .obj + .mtl/texture sidecars. Reclassified from
+  // MAX_ARCHIVE at upload-complete and converted by dcc-converter-worker.
+  OBJ_ARCHIVE
   FBX
   OBJ
 }
