@@ -67,8 +67,18 @@ export const PROCESSING_JOB_TYPES = [
 ] as const;
 export type ProcessingJobType = (typeof PROCESSING_JOB_TYPES)[number];
 
-export const PROCESSING_JOB_STATUSES = ['QUEUED', 'RUNNING', 'COMPLETED', 'FAILED'] as const;
+export const PROCESSING_JOB_STATUSES = [
+  'QUEUED',
+  'RUNNING',
+  'COMPLETED',
+  'FAILED',
+  // Reconciler exhausted its recovery budget — needs operator attention.
+  'REQUIRES_ATTENTION',
+] as const;
 export type ProcessingJobStatus = (typeof PROCESSING_JOB_STATUSES)[number];
+
+/** Job states that still expect a live BullMQ job (reconciler watches these). */
+export const ACTIVE_PROCESSING_JOB_STATUSES: readonly ProcessingJobStatus[] = ['QUEUED', 'RUNNING'];
 
 /**
  * Tracks who produced the processed asset. Useful for UI hints
@@ -96,6 +106,14 @@ export const QUEUE_NAMES = {
   MAX_CONVERSION: 'max-conversion',
   DCC_CONVERSION: 'dcc-conversion',
 } as const;
+
+/**
+ * C3 heavy lane (Phase 4). Kept OUT of QUEUE_NAMES on purpose so the API
+ * capacity sweep (ALL_QUEUE_NAMES) and the format→queue routing table are
+ * unaffected. It is inert until a safe heavy executor (External Merge, Phase 6)
+ * exists and VIEWMARK_HEAVY_LANE_ENABLED is on — see resolveProcessingRoute.
+ */
+export const MODEL_PROCESSING_HEAVY_QUEUE = 'model-processing-heavy';
 
 /** BullMQ job names — keep stable, workers match on these. */
 export const JOB_NAMES = {

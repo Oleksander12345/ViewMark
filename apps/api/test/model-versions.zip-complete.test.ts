@@ -43,6 +43,7 @@ function makeService(kind: ArchiveKind) {
     classifyUploadedArchive: vi.fn(async () => kind),
   };
   const processing = {
+    assertCapacityAvailable: vi.fn(async () => {}),
     enqueueForModelVersion: vi.fn(async () => ({ processingJobId: 'job_zip' })),
   };
   const projects = {

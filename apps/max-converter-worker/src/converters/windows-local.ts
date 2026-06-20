@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createReadStream, createWriteStream, existsSync, statSync } from 'node:fs';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 
@@ -21,6 +21,16 @@ import {
   startMemoryWatchdog,
 } from './memory-watchdog';
 import { parseMaxReportJson, sanitizeMaxReport, type SanitizedReport } from './report-parser';
+import {
+  classifyExportFailure,
+  createSplitPolicyConfig,
+  planInitialExport,
+  planRetryExport,
+  type ExportFailureTrigger,
+  type ExportPlan,
+  type SplitPolicyConfig,
+  type SplitStrategy,
+} from './split-policy';
 import { markConverted, markConverting, markFailed } from './state';
 import type { ConversionResult, ConverterDeps } from './types';
 
@@ -41,14 +51,8 @@ type WindowsConfig = {
    * Requested split strategy from env: `off | selected | merge | auto`.
    * `auto` resolves at runtime against the source size.
    */
-  splitStrategyRequested: string;
-  /** Nodes per exported part when splitting. */
-  splitBatchNodes: number;
-  /**
-   * When `splitStrategyRequested === 'auto'`, sources larger than this many
-   * bytes flip to `selected`. 0 disables the threshold (always-off in auto mode).
-   */
-  splitAutoThresholdBytes: number;
+  splitStrategyRequested: SplitStrategy;
+  splitPolicy: SplitPolicyConfig;
   /** Opt-in material proxy normalization (off by default). */
   normalizeMaterials: boolean;
   /** 3ds Max process-tree commit cap in bytes; 0 disables the tree check. */
@@ -71,7 +75,6 @@ const VALID_SPLIT_STRATEGIES = ['off', 'selected', 'merge', 'auto'] as const;
  * exporter peak at ~7× the source (measured: 2 GB → ~14 GB combined), so
  * sources at/over 1 GB export per-batch to bound the exporter's peak.
  */
-const DEFAULT_SPLIT_AUTO_THRESHOLD_BYTES = 1024 * 1024 * 1024; // 1 GB
 
 function readConfig(env: NodeJS.ProcessEnv): WindowsConfig {
   // `auto` by default: small .max behave exactly as before; only sources over
@@ -86,10 +89,9 @@ function readConfig(env: NodeJS.ProcessEnv): WindowsConfig {
     keepFailedTemp: env.MAX_CONVERTER_KEEP_FAILED_TEMP === 'true',
     logCapChars: Number(env.MAX_CONVERTER_LOG_CAP_BYTES ?? DEFAULT_LOG_CAP_CHARS),
     splitStrategyRequested: (VALID_SPLIT_STRATEGIES as readonly string[]).includes(requested)
-      ? requested
+      ? (requested as SplitStrategy)
       : 'auto',
-    splitBatchNodes: Math.max(1, Number(env.MAX_SPLIT_BATCH_NODES ?? 2000) || 2000),
-    splitAutoThresholdBytes: parseAutoThreshold(env.MAX_SPLIT_AUTO_THRESHOLD_BYTES),
+    splitPolicy: createSplitPolicyConfig(env),
     normalizeMaterials: env.MAX_NORMALIZE_MATERIALS === 'true',
     memoryCapBytes: readMemoryCapBytes(env),
     systemHeadroomBytes: readSystemHeadroomBytes(env),
@@ -112,25 +114,12 @@ export function parsePreflightFactor(raw: string | undefined): number {
  * Auto-split threshold from env. Explicit `0` (or negative) disables the
  * threshold — auto mode then never splits. Unset/garbage → 1 GB default.
  */
-function parseAutoThreshold(raw: string | undefined): number {
-  if (raw === undefined || raw === '') return DEFAULT_SPLIT_AUTO_THRESHOLD_BYTES;
-  const n = Number(raw);
-  if (!Number.isFinite(n)) return DEFAULT_SPLIT_AUTO_THRESHOLD_BYTES;
-  return Math.max(0, Math.floor(n));
-}
 
 /**
  * Resolve `auto` against the source size. `merge` is intentionally NOT
  * picked automatically — it can shift parent/child world transforms.
  * Operators who want it must spell it out via env.
  */
-function resolveSplitStrategy(cfg: WindowsConfig, inputBytes: number): string {
-  if (cfg.splitStrategyRequested !== 'auto') return cfg.splitStrategyRequested;
-  if (cfg.splitAutoThresholdBytes > 0 && inputBytes >= cfg.splitAutoThresholdBytes) {
-    return 'selected';
-  }
-  return 'off';
-}
 
 /**
  * Windows-local converter.
@@ -232,10 +221,6 @@ export async function convertWindowsLocalJob({
   // and rebind `inputPath` to the discovered .max inside.
   const archivePath = join(tempDir, 'archive.zip');
   let inputPath = join(tempDir, 'in.max');
-  const outputPath = join(tempDir, 'out.glb');
-  const reportPath = join(tempDir, 'report.json');
-  const stdoutPath = join(tempDir, 'stdout.log');
-  const stderrPath = join(tempDir, 'stderr.log');
 
   const isArchive = mv.sourceFormat === 'MAX_ARCHIVE';
   let archive: ExtractedArchive | null = null;
@@ -298,81 +283,268 @@ export async function convertWindowsLocalJob({
       assetSearchRoots = archive.assetSearchRoots;
     }
 
-    const splitStrategyResolved = resolveSplitStrategy(cfg, mv.originalSize);
+    // ---- Fidelity-first split policy: plan + run the attempt ladder. -------
+    // Use the on-disk scene size (the extracted .max for archives, not the
+    // uploaded .zip) so size-based thresholds are accurate.
+    const sceneBytes = statSync(inputPath).size;
+    const initialPlan = planInitialExport(
+      { requestedStrategy: cfg.splitStrategyRequested, fileSizeBytes: sceneBytes },
+      cfg.splitPolicy,
+    );
 
-    // Pre-flight: refuse to start 3ds Max at all when the node clearly can't
-    // hold the conversion. Measured on real 2 GB sources, 3dsmax.exe + its
-    // glTF exporter peak at >= 11× the .max size in COMMIT — starting anyway
-    // doesn't fail the job, it kills the machine.
-    if (cfg.preflightFactor > 0) {
-      const sourceBytes = statSync(inputPath).size;
-      const neededBytes = Math.floor(sourceBytes * cfg.preflightFactor);
-      const system = await sampleSystemMemory();
-      if (system && system.freeCommitBytes < neededBytes) {
-        const neededGb = (neededBytes / 1024 ** 3).toFixed(1);
-        const haveGb = (system.freeCommitBytes / 1024 ** 3).toFixed(1);
-        throw new Error(
-          `Pre-flight: this scene needs ~${neededGb} GB of memory headroom to convert ` +
-            `(${cfg.preflightFactor}× the ${Math.round(sourceBytes / 1024 / 1024)} MB source), ` +
-            `but the node only has ${haveGb} GB free. Use a converter node with more ` +
-            `RAM/pagefile, or tune MAX_CONVERTER_PREFLIGHT_FACTOR (0 disables).`,
-        );
-      }
+    // Never silently honor `off` for a large scene — the policy upgraded it.
+    if (cfg.splitStrategyRequested === 'off' && initialPlan.effectiveStrategy !== 'off') {
+      logJob({
+        event: 'job.warning',
+        modelVersionId,
+        processingJobId,
+        sourceFormat: mv.sourceFormat,
+        mode: MODE,
+        reason: initialPlan.reason,
+        message: `MAX_SPLIT_STRATEGY=off ignored for large scene; monolithic export disabled; using ${initialPlan.effectiveStrategy} split`,
+      });
     }
 
-    // 3dsmaxbatch.exe is preferred because it doesn't open the UI.
+    // 3dsmaxbatch.exe is preferred because it doesn't open the UI. These are
+    // attempt-invariant, so resolve them once.
     const useBatch = Boolean(cfg.batchExe);
     const exe = useBatch ? cfg.batchExe! : cfg.maxExe!;
-    // The MAXScript accepts a `;`-joined list of directory paths under
-    // `assetSearchRoots`. Each path is normalized to forward slashes for
-    // the same `-mxsString` escape-safety reason `input:` is.
-    const rootsArg = assetSearchRoots.map(toMaxCliPath).join(';');
-    const args = useBatch
-      ? [
-          cfg.scriptPath,
-          '-mxsString',
-          `input:${toMaxCliPath(inputPath)}`,
-          '-mxsString',
-          `output:${toMaxCliPath(outputPath)}`,
-          '-mxsString',
-          `splitStrategy:${splitStrategyResolved}`,
-          '-mxsString',
-          `splitBatchNodes:${cfg.splitBatchNodes}`,
-          '-mxsString',
-          `assetSearchRoots:${rootsArg}`,
-          '-mxsString',
-          `normalizeMaterials:${cfg.normalizeMaterials ? '1' : '0'}`,
-        ]
-      : ['-U', 'MAXScript', cfg.scriptPath, '-q', '-silent', '-mip'];
     provider = useBatch ? 'MAXSCRIPT_3DSMAXBATCH' : 'MAXSCRIPT_3DSMAX';
-    // Stored for debugging only — never include env var values that might
-    // contain credentials.
-    commandStr = `${exe} ${args.map((a) => `"${a}"`).join(' ')}`;
+    // `;`-joined dir list; forward slashes for -mxsString escape-safety.
+    const rootsArg = assetSearchRoots.map(toMaxCliPath).join(';');
 
-    const { exitCode, stdout, stderr } = await runWithTimeout(exe, args, {
-      timeoutMs: cfg.timeoutMs,
-      logCapChars: cfg.logCapChars,
-      memoryCapBytes: cfg.memoryCapBytes,
-      systemHeadroomBytes: cfg.systemHeadroomBytes,
-    });
-    await writeFile(stdoutPath, stdout);
-    await writeFile(stderrPath, stderr);
+    type AttemptOutcome = {
+      attemptDir: string;
+      outputPath: string;
+      exitCode?: number;
+      stdout: string;
+      stderr: string;
+      report: SanitizedReport | null;
+      exporterLog?: string;
+      thrownMessage?: string;
+    };
 
-    if (exitCode !== 0) {
-      throw new Error(`3ds Max exited with code ${exitCode}. See logs at ${stderrPath}`);
-    }
+    // Run ONE export attempt in its own fresh directory + 3ds Max process — a
+    // process that OOM'd / crashed / overran is never reused.
+    const runOneAttempt = async (
+      plan: ExportPlan,
+      attemptIndex: number,
+    ): Promise<AttemptOutcome> => {
+      const attemptDir = join(tempDir, `attempt-${attemptIndex}`);
+      await mkdir(attemptDir, { recursive: true });
+      const outputPath = join(attemptDir, 'out.glb');
+      const reportPath = join(attemptDir, 'report.json');
+      const stdoutPath = join(attemptDir, 'stdout.log');
+      const stderrPath = join(attemptDir, 'stderr.log');
+      const exporterLogPath = `${outputPath}.log`;
 
-    // Parse the report first — it tells us whether the export was split into
-    // parts (part.000.glb, …) instead of a single out.glb.
-    let sanitizedReport: SanitizedReport | null = null;
-    if (existsSync(reportPath)) {
-      try {
-        const raw = parseMaxReportJson(await readFile(reportPath, 'utf8'));
-        sanitizedReport = sanitizeMaxReport(raw);
-      } catch {
-        sanitizedReport = null;
+      // Pre-flight only guards the MONOLITHIC path (factor is calibrated for a
+      // single full export's ~11× peak). Split attempts rely on the runtime
+      // watchdog so a conservative preflight can't wrongly block them.
+      if (plan.effectiveStrategy === 'off' && cfg.preflightFactor > 0) {
+        const neededBytes = Math.floor(sceneBytes * cfg.preflightFactor);
+        const system = await sampleSystemMemory();
+        if (system && system.freeCommitBytes < neededBytes) {
+          const neededGb = (neededBytes / 1024 ** 3).toFixed(1);
+          const haveGb = (system.freeCommitBytes / 1024 ** 3).toFixed(1);
+          throw new Error(
+            `Pre-flight: this scene needs ~${neededGb} GB of memory headroom to convert ` +
+              `(${cfg.preflightFactor}× the ${Math.round(sceneBytes / 1024 / 1024)} MB source), ` +
+              `but the node only has ${haveGb} GB free. Use a converter node with more ` +
+              `RAM/pagefile, or tune MAX_CONVERTER_PREFLIGHT_FACTOR (0 disables).`,
+          );
+        }
       }
+
+      const args = useBatch
+        ? [
+            cfg.scriptPath,
+            '-mxsString',
+            `input:${toMaxCliPath(inputPath)}`,
+            '-mxsString',
+            `output:${toMaxCliPath(outputPath)}`,
+            '-mxsString',
+            `splitStrategy:${plan.effectiveStrategy}`,
+            '-mxsString',
+            `splitBatchNodes:${plan.batchSize}`,
+            '-mxsString',
+            `requestedSplitStrategy:${plan.requestedStrategy}`,
+            '-mxsString',
+            `strategyReason:${plan.reason}`,
+            '-mxsString',
+            `assetSearchRoots:${rootsArg}`,
+            '-mxsString',
+            `normalizeMaterials:${cfg.normalizeMaterials ? '1' : '0'}`,
+          ]
+        : ['-U', 'MAXScript', cfg.scriptPath, '-q', '-silent', '-mip'];
+      // Debug only — never includes env values that might carry credentials.
+      commandStr = `${exe} ${args.map((a) => `"${a}"`).join(' ')}`;
+
+      try {
+        const run = await runWithTimeout(exe, args, {
+          timeoutMs: cfg.timeoutMs,
+          logCapChars: cfg.logCapChars,
+          memoryCapBytes: cfg.memoryCapBytes,
+          systemHeadroomBytes: cfg.systemHeadroomBytes,
+        });
+        await writeFile(stdoutPath, run.stdout);
+        await writeFile(stderrPath, run.stderr);
+        let report: SanitizedReport | null = null;
+        if (existsSync(reportPath)) {
+          try {
+            report = sanitizeMaxReport(parseMaxReportJson(await readFile(reportPath, 'utf8')));
+          } catch {
+            report = null;
+          }
+        }
+        let exporterLog: string | undefined;
+        if (existsSync(exporterLogPath)) {
+          try {
+            exporterLog = (await readFile(exporterLogPath, 'utf8')).slice(0, 20_000);
+          } catch {
+            exporterLog = undefined;
+          }
+        }
+        return {
+          attemptDir,
+          outputPath,
+          exitCode: run.exitCode,
+          stdout: run.stdout,
+          stderr: run.stderr,
+          report,
+          exporterLog,
+        };
+      } catch (runErr) {
+        // Timeout / watchdog breach / spawn error — surface as a classified
+        // failure so the ladder can fall back instead of aborting outright.
+        return {
+          attemptDir,
+          outputPath,
+          stdout: '',
+          stderr: '',
+          report: null,
+          thrownMessage: runErr instanceof Error ? runErr.message : String(runErr),
+        };
+      }
+    };
+
+    type AttemptRecord = {
+      attemptNumber: number;
+      requestedStrategy: string;
+      attemptStrategy: string;
+      strategyChangeReason: string;
+      batchSize: number;
+      exitCode?: number;
+      reportSuccess: boolean | null;
+      outputExists: boolean;
+      producedParts: number;
+      exporterErrorSignature: string | null;
+      fallbackTrigger?: ExportFailureTrigger;
+      errorMessage?: string;
+    };
+
+    // ---- The ladder: selected → merge → merge@reduced → controlled failure.
+    let plan: ExportPlan = initialPlan;
+    let attemptIndex = 0;
+    const attempts: AttemptRecord[] = [];
+    let lastTrigger: ExportFailureTrigger | undefined;
+    let winner: { plan: ExportPlan; outcome: AttemptOutcome } | null = null;
+
+    for (;;) {
+      attemptIndex += 1;
+      logJob({
+        event: 'job.attempt',
+        modelVersionId,
+        processingJobId,
+        sourceFormat: mv.sourceFormat,
+        mode: MODE,
+        attempt: attemptIndex,
+        splitStrategy: plan.effectiveStrategy,
+        effectiveStrategy: plan.effectiveStrategy,
+        batchSize: plan.batchSize,
+        reason: plan.reason,
+        ...(plan.fallbackTrigger ? { fallbackTrigger: plan.fallbackTrigger } : {}),
+      });
+
+      const outcome = await runOneAttempt(plan, attemptIndex);
+      const producedParts = outcome.report?.parts.length ?? 0;
+      const reportSuccess = outcome.report ? outcome.report.success : null;
+      const outputExists =
+        plan.effectiveStrategy === 'off'
+          ? existsSync(outcome.outputPath) && statSync(outcome.outputPath).size > 0
+          : producedParts > 0;
+      const attemptOk =
+        !outcome.thrownMessage &&
+        outcome.exitCode === 0 &&
+        reportSuccess !== false &&
+        outputExists;
+
+      const record: AttemptRecord = {
+        attemptNumber: attemptIndex,
+        requestedStrategy: plan.requestedStrategy,
+        attemptStrategy: plan.effectiveStrategy,
+        strategyChangeReason: plan.reason,
+        batchSize: plan.batchSize,
+        exitCode: outcome.exitCode,
+        reportSuccess,
+        outputExists,
+        producedParts,
+        exporterErrorSignature: outcome.report?.strategyDiagnostics.exporterErrorSignature ?? null,
+        ...(outcome.thrownMessage ? { errorMessage: outcome.thrownMessage.slice(0, 500) } : {}),
+      };
+
+      if (attemptOk) {
+        attempts.push(record);
+        winner = { plan, outcome };
+        break;
+      }
+
+      const trigger = classifyExportFailure({
+        exitCode: outcome.exitCode,
+        stdout: outcome.stdout,
+        stderr: outcome.stderr,
+        exporterLog: outcome.exporterLog,
+        errorMessage: outcome.thrownMessage,
+        reportSuccess: outcome.report?.success,
+        producedParts,
+      });
+      record.fallbackTrigger = trigger;
+      lastTrigger = trigger;
+      attempts.push(record);
+      logJob({
+        event: 'job.attempt-failed',
+        modelVersionId,
+        processingJobId,
+        sourceFormat: mv.sourceFormat,
+        mode: MODE,
+        attempt: attemptIndex,
+        splitStrategy: plan.effectiveStrategy,
+        batchSize: plan.batchSize,
+        fallbackTrigger: trigger,
+        ...(outcome.exitCode !== undefined ? { exitCode: outcome.exitCode } : {}),
+        message: outcome.thrownMessage ?? `attempt failed (${trigger})`,
+      });
+
+      const next = planRetryExport(plan, trigger, cfg.splitPolicy);
+      if (!next) {
+        // Controlled failure with diagnostics. Monolithic is NEVER retried
+        // after a safety-classified failure (planRetryExport enforces this).
+        throw new Error(
+          `MAX conversion failed after ${attemptIndex} attempt(s). ` +
+            `Last: strategy="${plan.effectiveStrategy}" batch=${plan.batchSize} trigger=${trigger}. ` +
+            `${outcome.thrownMessage ?? 'See conversion logs for details.'}`,
+        );
+      }
+      plan = next;
     }
+
+    const winningPlan = winner.plan;
+    const splitStrategyResolved = winningPlan.effectiveStrategy;
+    const sanitizedReport = winner.outcome.report;
+    const winDir = winner.outcome.attemptDir;
+    const outputPath = winner.outcome.outputPath;
+    const winnerStdout = winner.outcome.stdout;
+    const winnerStderr = winner.outcome.stderr;
 
     const baseKey = `projects/${mv.projectId}/versions/${mv.id}`;
     const useSplit = splitStrategyResolved !== 'off' && (sanitizedReport?.parts.length ?? 0) > 0;
@@ -387,7 +559,7 @@ export async function convertWindowsLocalJob({
     if (useSplit) {
       const partKeys: string[] = [];
       for (const baseName of sanitizedReport!.parts) {
-        const partPath = join(tempDir, baseName);
+        const partPath = join(winDir, baseName);
         if (!existsSync(partPath) || statSync(partPath).size === 0) {
           throw new Error(`Split export listed "${baseName}" but the file is missing or empty.`);
         }
@@ -402,7 +574,7 @@ export async function convertWindowsLocalJob({
       }
       conversionParts = partKeys;
       processedKey = partKeys[0]!;
-      primarySize = statSync(join(tempDir, sanitizedReport!.parts[0]!)).size;
+      primarySize = statSync(join(winDir, sanitizedReport!.parts[0]!)).size;
     } else {
       if (!existsSync(outputPath) || statSync(outputPath).size === 0) {
         throw new Error(
@@ -427,7 +599,7 @@ export async function convertWindowsLocalJob({
     await storage.put({
       key: logsKeyCandidate,
       body: Buffer.from(
-        `--- stdout ---\n${stdout}\n--- stderr ---\n${stderr}\n`,
+        `--- stdout ---\n${winnerStdout}\n--- stderr ---\n${winnerStderr}\n`,
         'utf8',
       ),
       contentType: 'text/plain; charset=utf-8',
@@ -451,6 +623,18 @@ export async function convertWindowsLocalJob({
         : null,
       processedSize: size,
       tempDir,
+      // Fidelity-first split policy outcome — what was requested, what actually
+      // ran, why it changed, and the full attempt ladder for triage.
+      strategy: {
+        requestedStrategy: winningPlan.requestedStrategy,
+        effectiveStrategy: splitStrategyResolved,
+        strategyChangeReason: winningPlan.reason,
+        batchSize: winningPlan.batchSize,
+        mergeFallbackEnabled: winningPlan.mergeFallbackEnabled,
+        attemptCount: attemptIndex,
+        ...(lastTrigger ? { fallbackTrigger: lastTrigger } : {}),
+        attempts,
+      },
       // When the scene was split, the optimizer must consume + merge every part;
       // process-model reads this off ModelVersion.metadata. Absent for single export.
       ...(conversionParts ? { conversionParts } : {}),
@@ -477,7 +661,7 @@ export async function convertWindowsLocalJob({
           : {}),
         ...(sanitizedReport
           ? {
-              splitExport: pickSplitExportContext(sanitizedReport, splitStrategyResolved, cfg),
+              splitExport: pickSplitExportContext(sanitizedReport, winningPlan, cfg),
               ...(sanitizedReport.materialNormalization
                 ? { materialNormalization: sanitizedReport.materialNormalization }
                 : {}),
@@ -514,7 +698,7 @@ export async function convertWindowsLocalJob({
       durationMs: finishedAt.getTime() - startedAt.getTime(),
     });
 
-    return { status: 'READY', processedKey, provider, metadata: runResult };
+    return { status: 'CONVERTED', processedKey, provider, metadata: runResult };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     cleanupOnExit = !cfg.keepFailedTemp;
@@ -558,7 +742,7 @@ function toMaxCliPath(path: string): string {
  */
 function pickSplitExportContext(
   report: SanitizedReport,
-  resolvedStrategy: string,
+  plan: ExportPlan,
   cfg: WindowsConfig,
 ): {
   splitStrategy: string;
@@ -575,11 +759,11 @@ function pickSplitExportContext(
   // why the report shows zero parts.
   const strategyLabel =
     cfg.splitStrategyRequested === 'auto'
-      ? `auto-${resolvedStrategy}`
-      : resolvedStrategy;
+      ? `auto-${plan.effectiveStrategy}`
+      : plan.effectiveStrategy;
   return {
     splitStrategy: strategyLabel,
-    splitBatchNodes: cfg.splitBatchNodes,
+    splitBatchNodes: plan.batchSize,
     partsCount,
     partBasenames: report.parts,
     partOutputSizes: report.partOutputSizes,

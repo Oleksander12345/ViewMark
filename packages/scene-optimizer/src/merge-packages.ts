@@ -28,12 +28,12 @@ import {
 import type { ExtractedTexture, OptimizeResult, OptimizerWarning } from './optimize';
 
 /** Stable content key for a texture (dedup identical image bytes). */
-function textureKey(t: ExtractedTexture): string {
+export function textureKey(t: ExtractedTexture): string {
   return createHash('sha1').update(t.bytes).digest('hex');
 }
 
 /** Stable content key for a material (everything but its id, texture by global uri). */
-function materialKey(m: VmMaterial): string {
+export function materialKey(m: VmMaterial): string {
   return JSON.stringify({
     name: m.name ?? null,
     baseColorFactor: m.baseColorFactor ?? null,

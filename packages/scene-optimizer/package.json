@@ -17,6 +17,7 @@
     "@gltf-transform/functions": "^4.0.0",
     "@viewmark/db": "workspace:*",
     "@viewmark/scene": "workspace:*",
+    "@viewmark/shared": "workspace:*",
     "@viewmark/storage": "workspace:*",
     "draco3dgltf": "^1.5.7",
     "meshoptimizer": "^1.1.1"

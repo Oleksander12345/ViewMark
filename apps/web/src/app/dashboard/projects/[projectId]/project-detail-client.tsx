@@ -84,10 +84,10 @@ export function ProjectDetailClient({
     try {
       const [analysis, issuesList] = await Promise.all([
         api.getSceneAnalysis(focusVersionId).catch(() => null),
-        api.listSceneIssues(focusVersionId),
+        api.listSceneIssuesPage(focusVersionId, { limit: 50, offset: 0 }),
       ]);
       setSceneAnalysis(analysis);
-      setIssues(issuesList);
+      setIssues(issuesList.items);
     } finally {
       setIntelligenceLoading(false);
     }

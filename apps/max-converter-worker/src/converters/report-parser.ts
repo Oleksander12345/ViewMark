@@ -103,6 +103,15 @@ export type SanitizedReport = {
   partOutputSizes: number[];
   /** Per-part `exportFile` duration in ms, indexed by `parts`. */
   partDurations: number[];
+  strategyDiagnostics: {
+    requestedStrategy: string;
+    effectiveStrategy: string;
+    reason: string;
+    batchSize: number;
+    sourceObjectCount: number;
+    failedBatchIndices: number[];
+    exporterErrorSignature: string | null;
+  };
   /** Material proxy normalization. `null` if MAXScript didn't run the stage. */
   materialNormalization: MaterialNormalization | null;
   /** Original payload, with paths still present. Kept in-memory only —
@@ -188,6 +197,18 @@ export function sanitizeMaxReport(raw: unknown): SanitizedReport {
   const parts = uniqueBasenames(obj.parts, MAX_PARTS).filter((p) => /\.glb$/i.test(p));
   const partOutputSizes = pickNumberArrayAligned(obj.partOutputSizes, parts.length);
   const partDurations = pickNumberArrayAligned(obj.partDurations, parts.length);
+  const strategyDiagnostics = {
+    requestedStrategy: pickBoundedString(obj.requestedSplitStrategy, 'unknown', 16),
+    effectiveStrategy: splitStrategy,
+    reason: pickBoundedString(obj.strategyReason, 'unspecified', 80),
+    batchSize: pickFiniteNumber(obj.splitBatchNodes) ?? 0,
+    sourceObjectCount: pickFiniteNumber(obj.sourceObjectCount) ?? objectCount ?? 0,
+    failedBatchIndices: pickNonNegativeIntegerArray(obj.failedBatchIndices, 500),
+    exporterErrorSignature:
+      typeof obj.exporterErrorSignature === 'string' && obj.exporterErrorSignature.length > 0
+        ? obj.exporterErrorSignature.slice(0, 80)
+        : null,
+  };
 
   return {
     success,
@@ -199,6 +220,7 @@ export function sanitizeMaxReport(raw: unknown): SanitizedReport {
     parts,
     partOutputSizes,
     partDurations,
+    strategyDiagnostics,
     materialNormalization,
     textureDiagnostics: {
       bitmapTextureCount,
@@ -213,6 +235,17 @@ export function sanitizeMaxReport(raw: unknown): SanitizedReport {
     },
     rawReport: obj as Record<string, unknown>,
   };
+}
+
+function pickBoundedString(value: unknown, fallback: string, maxLength: number): string {
+  return typeof value === 'string' && value.length > 0 ? value.slice(0, maxLength) : fallback;
+}
+
+function pickNonNegativeIntegerArray(value: unknown, cap: number): number[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((item): item is number => Number.isInteger(item) && (item as number) >= 0)
+    .slice(0, cap);
 }
 
 /** Pull the texture-relink block out of a raw report, returning null

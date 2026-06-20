@@ -3,6 +3,7 @@ import type {
   AuthSessionDto,
   CommentDto,
   ModelVersionDto,
+  PaginatedModelVersionsDto,
   ProjectDto,
   ViewerPayloadDto,
 } from '@viewmark/contracts';
@@ -64,6 +65,14 @@ function serializeCookies(): string {
   }
 }
 
+function toQuery(params: { limit?: number; offset?: number }): string {
+  const q = new URLSearchParams();
+  if (params.limit !== undefined) q.set('limit', String(params.limit));
+  if (params.offset !== undefined) q.set('offset', String(params.offset));
+  const s = q.toString();
+  return s ? `?${s}` : '';
+}
+
 export const apiServer = {
   /** Lifts an authenticated session from the cookie. Returns `null` on 401
    * so RSC callers can branch into `redirect('/login')` instead of throwing. */
@@ -79,6 +88,10 @@ export const apiServer = {
   getProject: (id: string) => serverRequest<ProjectDto>(`/projects/${id}`),
   listModelVersions: (projectId: string) =>
     serverRequest<ModelVersionDto[]>(`/projects/${projectId}/model-versions`),
+  listModelVersionsPage: (projectId: string, params: { limit?: number; offset?: number } = {}) =>
+    serverRequest<PaginatedModelVersionsDto>(
+      `/projects/${projectId}/model-versions/page${toQuery(params)}`,
+    ),
   listComments: (modelVersionId: string) =>
     serverRequest<CommentDto[]>(`/model-versions/${modelVersionId}/comments`),
   /** Public — share-link viewer. No auth required, but routed through the

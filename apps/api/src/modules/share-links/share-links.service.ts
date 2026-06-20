@@ -107,6 +107,11 @@ export class ShareLinksService {
     // produced one). Failure here is non-fatal — the viewer will fall
     // back to the GLB path until a fresh package is uploaded.
     const viewerAsset = await this.resolveViewerAsset(modelVersion.metadata);
+    if (!viewerAsset) {
+      throw new ServiceUnavailableException(
+        'Model is marked READY, but the WebGPU scene package is missing or inaccessible. Re-process this model version.',
+      );
+    }
 
     const comments = await this.comments.list(modelVersion.id);
 

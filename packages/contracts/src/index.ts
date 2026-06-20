@@ -55,6 +55,15 @@ export type ProjectDto = {
   updatedAt: string;
 };
 
+export type PaginatedResponseDto<T> = {
+  items: T[];
+  page: {
+    limit: number;
+    offset: number;
+    hasMore: boolean;
+  };
+};
+
 /**
  * Queue-capacity snapshot for upload backpressure. When `accepting` is false
  * the client should pause submitting new uploads until it flips back true.
@@ -82,6 +91,8 @@ export type ModelVersionDto = {
   createdAt: string;
   updatedAt: string;
 };
+
+export type PaginatedModelVersionsDto = PaginatedResponseDto<ModelVersionDto>;
 
 /**
  * Instruction returned by `POST /projects/:id/model-versions/init`. The
@@ -362,6 +373,8 @@ export type SceneIssueDto = {
   updatedAt: string;
   resolvedAt: string | null;
 };
+
+export type PaginatedSceneIssuesDto = PaginatedResponseDto<SceneIssueDto>;
 
 export type SceneIssueSummaryDto = {
   total: number;

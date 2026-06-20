@@ -6,6 +6,8 @@ import type {
   ConversionReportDto,
   InitUploadResponseDto,
   ModelVersionDto,
+  PaginatedModelVersionsDto,
+  PaginatedSceneIssuesDto,
   ProcessingCapacityDto,
   ProjectDto,
   SceneAnalysisResponseDto,
@@ -64,6 +66,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
+}
+
+function toQuery(params: { limit?: number; offset?: number }): string {
+  const q = new URLSearchParams();
+  if (params.limit !== undefined) q.set('limit', String(params.limit));
+  if (params.offset !== undefined) q.set('offset', String(params.offset));
+  const s = q.toString();
+  return s ? `?${s}` : '';
 }
 
 /**
@@ -164,6 +174,10 @@ export const api = {
   // Model versions
   listModelVersions: (projectId: string) =>
     request<ModelVersionDto[]>(`/projects/${projectId}/model-versions`),
+  listModelVersionsPage: (projectId: string, params: { limit?: number; offset?: number } = {}) =>
+    request<PaginatedModelVersionsDto>(
+      `/projects/${projectId}/model-versions/page${toQuery(params)}`,
+    ),
   /**
    * Legacy multipart upload: the file streams through the API process.
    * Kept for compatibility; prefer `uploadModelVersionDirect`.
@@ -255,6 +269,10 @@ export const api = {
   // Scene issues
   listSceneIssues: (modelVersionId: string) =>
     request<SceneIssueDto[]>(`/model-versions/${modelVersionId}/issues`),
+  listSceneIssuesPage: (modelVersionId: string, params: { limit?: number; offset?: number } = {}) =>
+    request<PaginatedSceneIssuesDto>(
+      `/model-versions/${modelVersionId}/issues/page${toQuery(params)}`,
+    ),
   getSceneIssueSummary: (modelVersionId: string) =>
     request<SceneIssueSummaryDto>(`/model-versions/${modelVersionId}/issues/summary`),
   resolveSceneIssue: (issueId: string) =>

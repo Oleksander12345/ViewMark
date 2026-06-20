@@ -1,6 +1,37 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { processModelJob } from '../src/jobs/process-model';
+
+const scenePackageState = vi.hoisted(() => ({
+  result: { ok: true } as { ok: boolean; error?: string },
+  calls: 0,
+}));
+
+vi.mock('@viewmark/scene-analyzer', () => ({
+  runSceneAnalysis: vi.fn(async () => ({ ok: false })),
+}));
+
+vi.mock('@viewmark/scene-optimizer', () => ({
+  runScenePackageBuild: vi.fn(async (input: { prisma: typeof fakePrismaShape; modelVersionId: string }) => {
+    scenePackageState.calls += 1;
+    if (!scenePackageState.result.ok) return scenePackageState.result;
+    await input.prisma.modelVersion.update({
+      where: { id: input.modelVersionId },
+      data: {
+        metadata: {
+          viewerAsset: {
+            type: 'viewmark-scene-package',
+            version: 1,
+            manifestKey: 'projects/p1/versions/mv1/scene/manifest.json',
+          },
+        },
+      },
+    });
+    return scenePackageState.result;
+  }),
+}));
+
+const fakePrismaShape = undefined as never;
 
 type ModelVersion = {
   id: string;
@@ -10,6 +41,7 @@ type ModelVersion = {
   processedKey: string | null;
   originalSize: number;
   errorMessage: string | null;
+  metadata?: unknown;
 };
 type ProcessingJob = {
   id: string;
@@ -36,6 +68,7 @@ function makeFakes(opts: {
   project: Project;
   filesInStorage: Set<string>;
   fileSizes?: Record<string, number>;
+  fileBodies?: Record<string, string>;
 }) {
   const store = {
     modelVersion: { ...opts.modelVersion },
@@ -43,6 +76,7 @@ function makeFakes(opts: {
     project: { ...opts.project },
     files: new Set(opts.filesInStorage),
     sizes: { ...(opts.fileSizes ?? {}) },
+    bodies: { ...(opts.fileBodies ?? {}) },
   };
 
   const prisma = {
@@ -97,7 +131,12 @@ function makeFakes(opts: {
       if (!store.files.has(key)) throw new Error('not found');
       const size = store.sizes[key] ?? 100;
       return {
-        body: { destroy() {} } as unknown as NodeJS.ReadableStream,
+        body: {
+          destroy() {},
+          async *[Symbol.asyncIterator]() {
+            yield Buffer.from(store.bodies[key] ?? '');
+          },
+        } as unknown as NodeJS.ReadableStream,
         size,
       };
     },
@@ -144,10 +183,57 @@ const baseFixtures = {
 };
 
 describe('processModelJob', () => {
-  it('marks the version READY and promotes it to active when the original exists', async () => {
+  beforeEach(() => {
+    scenePackageState.result = { ok: true };
+    scenePackageState.calls = 0;
+  });
+
+  const manifestKey = 'projects/p1/versions/mv1/scene/manifest.json';
+  const chunkKey = 'projects/p1/versions/mv1/scene/chunks/chunk-a.bin';
+  const manifestBody = JSON.stringify({
+    version: 1,
+    generatedAt: '2026-06-14T00:00:00.000Z',
+    units: 'meters',
+    bounds: {
+      min: { x: 0, y: 0, z: 0 },
+      max: { x: 1, y: 1, z: 1 },
+      center: { x: 0.5, y: 0.5, z: 0.5 },
+      size: { x: 1, y: 1, z: 1 },
+      diagonal: 1.732,
+    },
+    chunks: [
+      {
+        id: 'chunk-a',
+        uri: 'chunks/chunk-a.bin',
+        bounds: {
+          min: { x: 0, y: 0, z: 0 },
+          max: { x: 1, y: 1, z: 1 },
+          center: { x: 0.5, y: 0.5, z: 0.5 },
+          size: { x: 1, y: 1, z: 1 },
+          diagonal: 1.732,
+        },
+        vertexCount: 3,
+        triangleCount: 1,
+      },
+    ],
+    materials: [],
+    objects: [],
+    stats: {
+      objectCount: 0,
+      meshCount: 1,
+      triangleCount: 1,
+      vertexCount: 3,
+      materialCount: 0,
+      textureCount: 0,
+    },
+    warnings: [],
+  });
+
+  it('marks the version READY only after scene package artifacts verify', async () => {
     const { prisma, storage, job, store } = makeFakes({
       ...baseFixtures,
-      filesInStorage: new Set([baseFixtures.modelVersion.originalKey]),
+      filesInStorage: new Set([baseFixtures.modelVersion.originalKey, manifestKey, chunkKey]),
+      fileBodies: { [manifestKey]: manifestBody },
     });
 
     const result = await processModelJob({ prisma, storage, job });
@@ -160,6 +246,20 @@ describe('processModelJob', () => {
     expect(store.processingJob.attempts).toBe(1);
     expect(store.processingJob.errorMessage).toBeNull();
     expect(store.project.activeModelVersionId).toBe('mv1');
+  });
+
+  it('fails the job when scene package build fails instead of setting READY', async () => {
+    scenePackageState.result = { ok: false, error: 'packaging failed' };
+    const { prisma, storage, job, store } = makeFakes({
+      ...baseFixtures,
+      filesInStorage: new Set([baseFixtures.modelVersion.originalKey]),
+    });
+
+    await expect(processModelJob({ prisma, storage, job })).rejects.toThrow(/packaging failed/);
+
+    expect(store.modelVersion.status).toBe('FAILED');
+    expect(store.processingJob.status).toBe('FAILED');
+    expect(store.project.activeModelVersionId).toBeNull();
   });
 
   it('marks the version FAILED and stores the error when original is missing', async () => {
@@ -177,15 +277,23 @@ describe('processModelJob', () => {
     expect(store.project.activeModelVersionId).toBeNull();
   });
 
-  it('is idempotent: re-processing an already-READY version is a no-op', async () => {
+  it('is idempotent only when an already-READY version has a valid viewer package', async () => {
     const { prisma, storage, job, store } = makeFakes({
       ...baseFixtures,
       modelVersion: {
         ...baseFixtures.modelVersion,
         status: 'READY',
         processedKey: baseFixtures.modelVersion.originalKey,
+        metadata: {
+          viewerAsset: {
+            type: 'viewmark-scene-package',
+            version: 1,
+            manifestKey,
+          },
+        },
       },
-      filesInStorage: new Set([baseFixtures.modelVersion.originalKey]),
+      filesInStorage: new Set([baseFixtures.modelVersion.originalKey, manifestKey, chunkKey]),
+      fileBodies: { [manifestKey]: manifestBody },
     });
 
     const result = await processModelJob({ prisma, storage, job });
@@ -197,6 +305,25 @@ describe('processModelJob', () => {
     expect(store.processingJob.attempts).toBe(0);
     // Active version is not touched by the no-op path.
     expect(store.project.activeModelVersionId).toBeNull();
+    expect(scenePackageState.calls).toBe(0);
+  });
+
+  it('does not skip READY idempotency when viewer package metadata is missing', async () => {
+    const { prisma, storage, job } = makeFakes({
+      ...baseFixtures,
+      modelVersion: {
+        ...baseFixtures.modelVersion,
+        status: 'READY',
+        processedKey: baseFixtures.modelVersion.originalKey,
+      },
+      filesInStorage: new Set([baseFixtures.modelVersion.originalKey, manifestKey, chunkKey]),
+      fileBodies: { [manifestKey]: manifestBody },
+    });
+
+    const result = await processModelJob({ prisma, storage, job });
+
+    expect(result.status).toBe('READY');
+    expect(scenePackageState.calls).toBe(1);
   });
 
   it('fails a MAX version that has not been converted yet (no processedKey)', async () => {
@@ -225,7 +352,8 @@ describe('processModelJob', () => {
         processedKey,
         conversionProvider: 'MAXSCRIPT_3DSMAXBATCH' as const,
       },
-      filesInStorage: new Set([processedKey]),
+      filesInStorage: new Set([processedKey, manifestKey, chunkKey]),
+      fileBodies: { [manifestKey]: manifestBody },
     });
 
     const result = await processModelJob({ prisma, storage, job });

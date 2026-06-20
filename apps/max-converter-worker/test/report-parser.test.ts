@@ -27,6 +27,29 @@ describe('sanitizeMaxReport — split parts', () => {
     // path collapsed to basename, non-glb + duplicate dropped.
     expect(r.parts).toEqual(['part.000.glb', 'part.001.glb']);
   });
+
+  it('keeps bounded strategy and batch diagnostics', () => {
+    const r = sanitizeMaxReport({
+      success: false,
+      requestedSplitStrategy: 'off',
+      splitStrategy: 'selected',
+      strategyReason: 'high_object_count_monolithic_blocked',
+      splitBatchNodes: 100,
+      sourceObjectCount: 9291,
+      failedBatchIndices: [3, 7, -1, 'bad'],
+      exporterErrorSignature: 'ATF_OUT_OF_MEMORY',
+    });
+
+    expect(r.strategyDiagnostics).toEqual({
+      requestedStrategy: 'off',
+      effectiveStrategy: 'selected',
+      reason: 'high_object_count_monolithic_blocked',
+      batchSize: 100,
+      sourceObjectCount: 9291,
+      failedBatchIndices: [3, 7],
+      exporterErrorSignature: 'ATF_OUT_OF_MEMORY',
+    });
+  });
 });
 
 describe('parseMaxReportJson', () => {

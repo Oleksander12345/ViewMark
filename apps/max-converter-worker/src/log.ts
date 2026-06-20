@@ -15,12 +15,30 @@ export type JobLogFields = {
     | 'job.skipped'
     | 'job.success'
     | 'job.failed'
+    | 'job.attempt'
+    | 'job.attempt-failed'
+    | 'job.warning'
     | 'doctor.run';
   modelVersionId?: string;
   processingJobId?: string;
   sourceFormat?: string;
   conversionProvider?: string;
+  projectId?: string;
+  workerName?: string;
+  queueName?: string;
+  bullmqJobId?: string;
+  step?: string;
+  attempt?: number;
+  status?: string;
+  errorCode?: string;
+  errorMessage?: string;
   mode?: string;
+  // Fidelity-first split policy diagnostics (per-attempt).
+  splitStrategy?: string;
+  effectiveStrategy?: string;
+  batchSize?: number;
+  fallbackTrigger?: string;
+  exitCode?: number;
   originalKey?: string;
   processedKey?: string;
   startedAt?: string;

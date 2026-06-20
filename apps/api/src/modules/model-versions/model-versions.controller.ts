@@ -2,9 +2,12 @@ import {
   BadRequestException,
   Body,
   Controller,
+  DefaultValuePipe,
   Get,
   Param,
+  ParseIntPipe,
   Post,
+  Query,
   UploadedFile,
   UseGuards,
   UseInterceptors,
@@ -42,6 +45,16 @@ export class ModelVersionsController {
   async listByProject(@Param('projectId') projectId: string) {
     const { workspaceId } = await this.auth.resolve();
     return this.modelVersions.listByProject(workspaceId, projectId);
+  }
+
+  @Get('projects/:projectId/model-versions/page')
+  async listByProjectPaginated(
+    @Param('projectId') projectId: string,
+    @Query('limit', new DefaultValuePipe(20), ParseIntPipe) limit: number,
+    @Query('offset', new DefaultValuePipe(0), ParseIntPipe) offset: number,
+  ) {
+    const { workspaceId } = await this.auth.resolve();
+    return this.modelVersions.listByProjectPaginated(workspaceId, projectId, { limit, offset });
   }
 
   /**

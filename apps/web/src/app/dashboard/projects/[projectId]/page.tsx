@@ -21,7 +21,9 @@ export default async function ProjectDetailPage({
     notFound();
   }
 
-  const modelVersions = await apiServer.listModelVersions(project.id).catch(() => []);
+  const modelVersionsPage = await apiServer
+    .listModelVersionsPage(project.id, { limit: 20, offset: 0 })
+    .catch(() => ({ items: [], page: { limit: 20, offset: 0, hasMore: false } }));
   const activeId = project.activeModelVersionId;
   const initialComments = activeId
     ? await apiServer.listComments(activeId).catch(() => [])
@@ -30,7 +32,7 @@ export default async function ProjectDetailPage({
   return (
     <ProjectDetailClient
       project={project}
-      initialModelVersions={modelVersions}
+      initialModelVersions={modelVersionsPage.items}
       initialComments={initialComments}
     />
   );

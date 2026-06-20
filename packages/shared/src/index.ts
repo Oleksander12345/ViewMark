@@ -10,3 +10,5 @@ export * from './routing';
 export * from './zip-inspect';
 export * from './scene-issues';
 export * from './backpressure';
+export * from './scene-processing';
+export * from './queue-job-ids';

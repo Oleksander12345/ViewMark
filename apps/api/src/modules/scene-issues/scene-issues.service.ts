@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import type { SceneIssueDto, SceneIssueSummaryDto } from '@viewmark/contracts';
+import type { PaginatedSceneIssuesDto, SceneIssueDto, SceneIssueSummaryDto } from '@viewmark/contracts';
 import type {
   SceneIssueSeverity,
   SceneIssueSource,
@@ -8,6 +8,7 @@ import type {
 } from '@viewmark/shared';
 
 import { PrismaService } from '../prisma/prisma.service';
+import { normalizePagination, toPaginatedResponse, type PaginationInput } from '../../common/pagination';
 
 @Injectable()
 export class SceneIssuesService {
@@ -20,6 +21,20 @@ export class SceneIssuesService {
       orderBy: [{ status: 'asc' }, { severity: 'desc' }, { createdAt: 'desc' }],
     });
     return rows.map(toDto);
+  }
+
+  async listByModelVersionPaginated(
+    modelVersionId: string,
+    input: PaginationInput,
+  ): Promise<PaginatedSceneIssuesDto> {
+    const page = normalizePagination(input, { defaultLimit: 50, maxLimit: 200 });
+    const rows = await this.prisma.sceneIssue.findMany({
+      where: { modelVersionId },
+      orderBy: [{ status: 'asc' }, { severity: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
+      skip: page.offset,
+      take: page.take,
+    });
+    return toPaginatedResponse(rows.map(toDto), page);
   }
 
   async summarize(modelVersionId: string): Promise<SceneIssueSummaryDto> {

@@ -1,6 +1,6 @@
 import 'dotenv/config';
 
-import { prisma } from '@viewmark/db';
+import { prisma, startProcessingHeartbeat } from '@viewmark/db';
 import { JOB_NAMES, QUEUE_NAMES } from '@viewmark/shared';
 import { createStorageFromEnv } from '@viewmark/storage';
 import { Worker, type Job } from 'bullmq';
@@ -34,6 +34,7 @@ async function main(): Promise<void> {
   });
 
   const timeoutMs = Number(process.env.DCC_CONVERTER_TIMEOUT_MS ?? 10 * 60 * 1000);
+  const heartbeatMs = Number(process.env.PROCESSING_HEARTBEAT_INTERVAL_MS ?? 30_000);
 
   const worker = new Worker<ConversionJobData>(
     QUEUE_NAMES.DCC_CONVERSION,
@@ -42,7 +43,12 @@ async function main(): Promise<void> {
         // Unknown job in this queue — ignore rather than crash.
         return { skipped: true, reason: `unknown job name: ${job.name}` };
       }
-      return runDccConversionJob({ job, prisma, storage, env: process.env });
+      const heartbeat = startProcessingHeartbeat(prisma, job.data.processingJobId, heartbeatMs);
+      try {
+        return await runDccConversionJob({ job, prisma, storage, env: process.env });
+      } finally {
+        heartbeat.stop();
+      }
     },
     {
       connection: {
@@ -59,11 +65,38 @@ async function main(): Promise<void> {
 
   worker.on('completed', (job) => {
     // eslint-disable-next-line no-console
-    console.log(`[dcc-converter] job ${job.id} completed`);
+    console.log(
+      JSON.stringify({
+        ts: new Date().toISOString(),
+        tag: 'dcc-converter',
+        event: 'job.completed',
+        workerName: 'dcc-converter-worker',
+        queueName: QUEUE_NAMES.DCC_CONVERSION,
+        bullmqJobId: job.id ? String(job.id) : null,
+        processingJobId: job.data.processingJobId,
+        modelVersionId: job.data.modelVersionId,
+        attempt: job.attemptsMade,
+        status: 'COMPLETED',
+      }),
+    );
   });
   worker.on('failed', (job, err) => {
     // eslint-disable-next-line no-console
-    console.error(`[dcc-converter] job ${job?.id} failed:`, err.message);
+    console.error(
+      JSON.stringify({
+        ts: new Date().toISOString(),
+        tag: 'dcc-converter',
+        event: 'job.failed',
+        workerName: 'dcc-converter-worker',
+        queueName: QUEUE_NAMES.DCC_CONVERSION,
+        bullmqJobId: job?.id ? String(job.id) : null,
+        processingJobId: job?.data.processingJobId,
+        modelVersionId: job?.data.modelVersionId,
+        attempt: job?.attemptsMade,
+        status: 'FAILED',
+        errorMessage: err.message,
+      }),
+    );
   });
 
   // eslint-disable-next-line no-console

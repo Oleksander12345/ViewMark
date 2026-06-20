@@ -173,6 +173,7 @@ model ModelVersion {
   project          Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
   comments         Comment[]
   processingJobs   ProcessingJob[]
+  processingEvents ProcessingJobEvent[]
   sceneIssues      SceneIssue[]
   activeForProject Project?        @relation("ActiveModelVersion")
 
@@ -315,6 +316,10 @@ enum ProcessingJobStatus {
   RUNNING
   COMPLETED
   FAILED
+  // Reconciler gave up after exhausting the recovery budget. The job neither
+  // completed nor failed cleanly — it needs an operator to look at it. The
+  // associated ModelVersion is set to FAILED with metadata.requiresAttention.
+  REQUIRES_ATTENTION
 }
 
 model ProcessingJob {
@@ -326,6 +331,10 @@ model ProcessingJob {
   attempts       Int                 @default(0)
   startedAt      DateTime?
   finishedAt     DateTime?
+  // Liveness signal written periodically by the worker while a job is RUNNING.
+  // The reconciler uses this (not BullMQ's long lock) to tell "slow but alive"
+  // from "the worker died" when a RUNNING row has no live BullMQ job.
+  lastHeartbeatAt DateTime?
   errorMessage   String?
   // Storage key for captured stdout/stderr (windows-local mode writes these).
   logsKey        String?
@@ -336,7 +345,34 @@ model ProcessingJob {
   updatedAt DateTime @updatedAt
 
   modelVersion ModelVersion @relation(fields: [modelVersionId], references: [id], onDelete: Cascade)
+  events       ProcessingJobEvent[]
 
   @@index([modelVersionId])
   @@index([type, status])
+}
+
+model ProcessingJobEvent {
+  id              String   @id @default(cuid())
+  processingJobId String?
+  modelVersionId  String
+  projectId       String?
+  eventType       String
+  workerName      String?
+  queueName       String?
+  bullmqJobId     String?
+  step            String?
+  attempt         Int?
+  status          String?
+  durationMs      Int?
+  errorCode       String?
+  errorMessage    String?
+  metadata        Json?
+  createdAt       DateTime @default(now())
+
+  processingJob ProcessingJob? @relation(fields: [processingJobId], references: [id], onDelete: SetNull)
+  modelVersion  ModelVersion   @relation(fields: [modelVersionId], references: [id], onDelete: Cascade)
+
+  @@index([modelVersionId, createdAt])
+  @@index([processingJobId, createdAt])
+  @@index([eventType, createdAt])
 }

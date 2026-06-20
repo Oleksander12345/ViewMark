@@ -6,8 +6,18 @@ import { pipeline } from 'node:stream/promises';
 import { gzipSync } from 'node:zlib';
 
 import type { Prisma, PrismaClient } from '@viewmark/db';
+import {
+  buildProcessingPlan,
+  createRuntimeProcessingReport,
+  extractSceneMetadataFacts,
+  type OptimizerFallbackEvent,
+  type ProcessingPlan,
+  type RuntimeProcessingReport,
+  type SceneMetadataFacts,
+} from '@viewmark/shared';
 import type { StorageAdapter } from '@viewmark/storage';
 
+import { ExternalPackageMerger } from './external-merge';
 import { mergeScenePackages } from './merge-packages';
 import { optimizeGlbFile } from './optimize';
 import {
@@ -51,6 +61,10 @@ export type RunScenePackageInput = {
   instance?: boolean;
   /** Opt into per-chunk LOD index buffers (coarser levels for distant geometry). */
   lod?: boolean;
+  metadataFacts?: SceneMetadataFacts;
+  processingPlan?: ProcessingPlan;
+  jobId?: string;
+  attempt?: number;
   /**
    * Streaming (mesh-by-mesh, read-from-disk) collector — caps peak RAM at ~one
    * merge bucket so 2–5 GB scenes don't blow the box. Falls back to the buffered
@@ -62,7 +76,14 @@ export type RunScenePackageInput = {
    * buffered path; only large inputs, where RAM is the constraint, stream.
    */
   streaming?: boolean;
-  onEvent?: (event: 'success' | 'failure', payload: Record<string, unknown>) => void;
+  /**
+   * C3 External Merge (bounded-memory): when true AND the scene is multi-part,
+   * fold parts into the package incrementally (write-as-you-go) instead of
+   * holding every part's OptimizeResult in RAM for `mergeScenePackages`. Driven
+   * by the analyzer's RAM-risk decision (require_external_merge), never by size.
+   */
+  externalMerge?: boolean;
+  onEvent?: (event: 'success' | 'failure' | 'fallback', payload: Record<string, unknown>) => void;
 };
 
 export type RunScenePackageResult =
@@ -70,6 +91,7 @@ export type RunScenePackageResult =
       ok: true;
       viewerAsset: ViewerAssetMetadata;
       warnings: OptimizerWarning[];
+      runtimeReport: RuntimeProcessingReport;
       durationMs: number;
     }
   | { ok: false; error: string };
@@ -90,6 +112,74 @@ export async function runScenePackageBuild(
           ? input.processedKeys
           : [input.processedKey];
       const basePath = input.scenePackageBaseKey ?? defaultScenePackageBase(input.processedKey);
+      const metadataFacts = input.metadataFacts ?? (await readMetadataFacts(input));
+      const processingPlan =
+        input.processingPlan ?? (metadataFacts ? buildProcessingPlan(metadataFacts) : undefined);
+
+      // External Merge (bounded-memory) for multi-part RAM-risky scenes: consume
+      // each part as it's produced and write chunks/textures to storage
+      // incrementally, never holding all parts in RAM. Single-part scenes keep
+      // the streaming onChunk path below (already flat-RAM), so this only
+      // changes the multi-part accumulation that previously OOM'd.
+      if (input.externalMerge && keys.length > 1) {
+        const merger = new ExternalPackageMerger(input.storage, basePath);
+        const externalFallbackEvents: OptimizerFallbackEvent[] = [];
+        let externalStreamedPartCount = 0;
+        for (let i = 0; i < keys.length; i++) {
+          const tmpGlb = join(tmpDir, `input-${i}.glb`);
+          await streamObjectToFile(input.storage, keys[i]!, tmpGlb);
+          const { size } = await stat(tmpGlb);
+          const streaming = resolvePartStreaming(input.streaming, size);
+          if (streaming) externalStreamedPartCount += 1;
+          const part = await optimizeGlbFile(tmpGlb, {
+            instance: input.instance === true,
+            lod: input.lod === true,
+            streaming,
+            metadataFacts,
+            processingPlan,
+            modelVersionId: input.modelVersionId,
+            jobId: input.jobId,
+            attempt: input.attempt,
+            onFallbackEvent: (event) => {
+              externalFallbackEvents.push(event);
+              input.onEvent?.('fallback', event as unknown as Record<string, unknown>);
+            },
+          });
+          await merger.addPart(part);
+          // One part on disk at a time; release it before fetching the next.
+          await rm(tmpGlb, { force: true });
+        }
+        const { manifest, upload } = await merger.finalize({});
+        const viewerAsset = buildViewerAssetMetadata(manifest, upload);
+        const mem = process.memoryUsage();
+        const runtimeReport = createRuntimeProcessingReport({
+          metadataFacts,
+          processingPlan,
+          optimizer: {
+            plannedMode: 'buffered',
+            actualMode: 'buffered',
+            fallbackOccurred: externalFallbackEvents.length > 0,
+            fallbackEvents: externalFallbackEvents,
+          },
+          memory: { heapUsedMb: bytesToMb(mem.heapUsed) },
+          warnings: manifest.warnings.map((w) => `${w.code}: ${w.message}`),
+        });
+        await mergeViewerAsset(input.prisma, input.modelVersionId, viewerAsset, runtimeReport);
+        const durationMs = Date.now() - startedAt;
+        input.onEvent?.('success', {
+          modelVersionId: input.modelVersionId,
+          mode: 'external_merge',
+          chunkCount: manifest.chunks.length,
+          objectCount: manifest.stats.objectCount,
+          bytesWritten: upload.bytesWritten,
+          warningCount: manifest.warnings.length,
+          partCount: keys.length,
+          streamedPartCount: externalStreamedPartCount,
+          optimizerFallbackCount: externalFallbackEvents.length,
+          durationMs,
+        });
+        return { ok: true, viewerAsset, warnings: manifest.warnings, runtimeReport, durationMs };
+      }
 
       // Single-part: stream each encoded chunk straight to storage (gzip +
       // upload) so the output set never accumulates in RAM — the streaming
@@ -121,6 +211,8 @@ export async function runScenePackageBuild(
       };
       const results: OptimizeResult[] = [];
       let streamedPartCount = 0;
+      const fallbackEvents: OptimizerFallbackEvent[] = [];
+      let plannedMode: 'streaming' | 'buffered' | 'unknown' = 'unknown';
       for (let i = 0; i < keys.length; i++) {
         const tmpGlb = join(tmpDir, `input-${i}.glb`);
         await streamObjectToFile(input.storage, keys[i]!, tmpGlb);
@@ -128,8 +220,23 @@ export async function runScenePackageBuild(
         // size — auto mode streams only large parts, where RAM is the constraint.
         const { size } = await stat(tmpGlb);
         const streaming = resolvePartStreaming(input.streaming, size);
+        plannedMode = streaming ? 'streaming' : 'buffered';
         if (streaming) streamedPartCount += 1;
-        results.push(await optimizeGlbFile(tmpGlb, { ...baseOpts, streaming }));
+        results.push(
+          await optimizeGlbFile(tmpGlb, {
+            ...baseOpts,
+            streaming,
+            metadataFacts,
+            processingPlan,
+            modelVersionId: input.modelVersionId,
+            jobId: input.jobId,
+            attempt: input.attempt,
+            onFallbackEvent: (event) => {
+              fallbackEvents.push(event);
+              input.onEvent?.('fallback', event as unknown as Record<string, unknown>);
+            },
+          }),
+        );
         // Free each part's temp GLB as we go (only one part on disk at a time).
         await rm(tmpGlb, { force: true });
       }
@@ -142,8 +249,26 @@ export async function runScenePackageBuild(
       // uploadScenePackage didn't count them) — add their bytes back.
       upload.bytesWritten += streamedChunkBytes;
       const viewerAsset = buildViewerAssetMetadata(optimized.manifest, upload);
+      const mem = process.memoryUsage();
+      const runtimeReport = createRuntimeProcessingReport({
+        metadataFacts,
+        processingPlan,
+        optimizer: {
+          plannedMode,
+          actualMode: fallbackEvents.length > 0 ? 'buffered' : plannedMode,
+          fallbackOccurred: fallbackEvents.length > 0,
+          fallbackEvents,
+        },
+        memory: {
+          heapUsedMb: bytesToMb(mem.heapUsed),
+          bytesBufferedEstimate: metadataFacts?.source?.sizeBytes
+            ? metadataFacts.source.sizeBytes * 6
+            : metadataFacts?.geometry?.estimatedDecodedGeometryBytes,
+        },
+        warnings: optimized.warnings.map((w) => `${w.code}: ${w.message}`),
+      });
 
-      await mergeViewerAsset(input.prisma, input.modelVersionId, viewerAsset);
+      await mergeViewerAsset(input.prisma, input.modelVersionId, viewerAsset, runtimeReport);
 
       const durationMs = Date.now() - startedAt;
       input.onEvent?.('success', {
@@ -157,9 +282,10 @@ export async function runScenePackageBuild(
         // Ops visibility: how many parts took the flat-RAM streaming path.
         partCount: results.length,
         streamedPartCount,
+        optimizerFallbackCount: fallbackEvents.length,
         durationMs,
       });
-      return { ok: true, viewerAsset, warnings: optimized.warnings, durationMs };
+      return { ok: true, viewerAsset, warnings: optimized.warnings, runtimeReport, durationMs };
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
     }
@@ -172,6 +298,25 @@ export async function runScenePackageBuild(
       // best-effort; never throw out of the worker hook
     }
     return { ok: false, error: message };
+  }
+}
+
+async function readMetadataFacts(
+  input: RunScenePackageInput,
+): Promise<SceneMetadataFacts | undefined> {
+  try {
+    const obj = await input.storage.get(input.processedKey);
+    obj.body.destroy();
+    return await extractSceneMetadataFacts({
+      getRange: (start, length) => input.storage.getRange(input.processedKey, start, length),
+      source: {
+        storageKey: input.processedKey,
+        sizeBytes: obj.size,
+        format: 'glb',
+      },
+    });
+  } catch {
+    return undefined;
   }
 }
 
@@ -242,15 +387,20 @@ async function mergeViewerAsset(
   prisma: PrismaClient,
   modelVersionId: string,
   viewerAsset: ViewerAssetMetadata,
+  runtimeProcessingReport: RuntimeProcessingReport,
 ): Promise<void> {
   const existing = await readMetadata(prisma, modelVersionId);
   const { viewerAssetError: _drop, ...rest } = existing;
   void _drop;
-  const next = { ...rest, viewerAsset };
+  const next = { ...rest, viewerAsset, runtimeProcessingReport };
   await prisma.modelVersion.update({
     where: { id: modelVersionId },
     data: { metadata: next as Prisma.InputJsonValue },
   });
+}
+
+function bytesToMb(bytes: number): number {
+  return Math.round((bytes / 1024 / 1024) * 10) / 10;
 }
 
 async function mergeViewerAssetError(

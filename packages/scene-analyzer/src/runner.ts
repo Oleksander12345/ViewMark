@@ -1,4 +1,11 @@
 import type { PrismaClient } from '@viewmark/db';
+import {
+  buildProcessingPlan,
+  extractSceneMetadataFacts,
+  type AnalyzerDepth,
+  type ProcessingPlan,
+  type SceneMetadataFacts,
+} from '@viewmark/shared';
 import type { StorageAdapter } from '@viewmark/storage';
 
 import { analyzeBuffer } from './analyzer';
@@ -15,6 +22,8 @@ export type RunSceneAnalysisInput = {
   processedKey: string;
   /** GLB for converted assets and most native uploads; GLTF for .gltf passthroughs. */
   format: 'GLB' | 'GLTF';
+  metadataFacts?: SceneMetadataFacts;
+  processingPlan?: ProcessingPlan;
   /**
    * Optional callback for structured logging from the calling worker.
    * Receives a short event name plus a payload — never secrets.
@@ -73,6 +82,15 @@ export async function runSceneAnalysis(
     // Size gate BEFORE buffering: the GLB lands fully in RAM below (plus a
     // gltf-transform Document on top), so for very large scenes skipping is
     // the difference between "no QA report" and "the host runs out of memory".
+    const metadataFacts = input.metadataFacts ?? (await readMetadataFacts(input));
+    const processingPlan =
+      input.processingPlan ?? (metadataFacts ? buildProcessingPlan(metadataFacts) : undefined);
+    if (processingPlan && processingPlan.analyzerDepth !== 'full') {
+      const obj = await input.storage.get(input.processedKey);
+      obj.body.destroy();
+      return await skipPlannedDegradedAnalysis(input, obj.size, processingPlan, metadataFacts);
+    }
+
     const limitBytes = analysisSizeLimitBytes();
     const obj = await input.storage.get(input.processedKey);
     if (limitBytes > 0 && obj.size > limitBytes) {
@@ -151,6 +169,25 @@ export async function runSceneAnalysis(
   }
 }
 
+async function readMetadataFacts(
+  input: RunSceneAnalysisInput,
+): Promise<SceneMetadataFacts | undefined> {
+  try {
+    const head = await input.storage.get(input.processedKey);
+    head.body.destroy();
+    return await extractSceneMetadataFacts({
+      getRange: (start, length) => input.storage.getRange(input.processedKey, start, length),
+      source: {
+        storageKey: input.processedKey,
+        sizeBytes: head.size,
+        format: input.format === 'GLTF' ? 'gltf' : 'glb',
+      },
+    });
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Record a size-gated skip: one INFO issue so the dashboard explains why
  * there is no QA report, a structured `skipped` event for worker logs, and
@@ -188,6 +225,62 @@ async function skipOversizedAnalysis(
     limitBytes,
   });
   return { ok: false, error: message, skipped: true };
+}
+
+async function skipPlannedDegradedAnalysis(
+  input: RunSceneAnalysisInput,
+  sizeBytes: number,
+  processingPlan: ProcessingPlan,
+  metadataFacts: SceneMetadataFacts | undefined,
+): Promise<RunSceneAnalysisResult> {
+  const skippedChecks = skippedChecksForDepth(processingPlan.analyzerDepth);
+  const skipReasons =
+    processingPlan.reasonCodes.length > 0
+      ? processingPlan.reasonCodes
+      : ['processing-plan.degraded-analysis'];
+  const message =
+    `Scene analysis ran in ${processingPlan.analyzerDepth} mode; skipped ${skippedChecks.join(', ')}.`;
+  const metadata = {
+    plannedAnalyzerDepth: processingPlan.analyzerDepth,
+    actualAnalyzerDepth: processingPlan.analyzerDepth,
+    skippedChecks,
+    skipReasons,
+    sizeBytes,
+    metadataSummary: {
+      estimateConfidence: metadataFacts?.estimateConfidence ?? 'low',
+      riskSignals: metadataFacts?.riskSignals ?? [],
+    },
+  };
+  try {
+    await persistRuleIssues(input.prisma, input.modelVersionId, [
+      {
+        type: 'scene.analysis.degraded',
+        severity: 'INFO',
+        title: 'Scene analysis ran in degraded mode',
+        description: message,
+        metadata,
+      },
+    ]);
+  } catch {
+    // Best effort — degraded analysis must not become a processing failure.
+  }
+  input.onEvent?.('skipped', {
+    modelVersionId: input.modelVersionId,
+    processedKey: input.processedKey,
+    plannedAnalyzerDepth: processingPlan.analyzerDepth,
+    actualAnalyzerDepth: processingPlan.analyzerDepth,
+    skippedChecks,
+    skipReasons,
+    metadataSummary: metadata.metadataSummary,
+  });
+  return { ok: false, error: message, skipped: true };
+}
+
+function skippedChecksForDepth(depth: AnalyzerDepth): string[] {
+  if (depth === 'full') return [];
+  if (depth === 'lightweight') return ['expensive-geometry-checks'];
+  if (depth === 'skip_expensive_geometry_checks') return ['expensive-geometry-checks'];
+  return ['full-gltf-transform-analysis'];
 }
 
 async function collectBody(body: AsyncIterable<unknown>): Promise<Uint8Array> {

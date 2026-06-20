@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import type { InitUploadResponseDto, ModelVersionDto } from '@viewmark/contracts';
+import type { InitUploadResponseDto, ModelVersionDto, PaginatedModelVersionsDto } from '@viewmark/contracts';
 import type {
   ConversionProvider,
   InitUploadInput,
@@ -8,6 +8,7 @@ import type {
 } from '@viewmark/shared';
 
 import { FilesService, type UploadedModelFile } from '../files/files.service';
+import { normalizePagination, toPaginatedResponse, type PaginationInput } from '../../common/pagination';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProcessingService } from '../processing/processing.service';
 import { ProjectsService } from '../projects/projects.service';
@@ -28,6 +29,22 @@ export class ModelVersionsService {
       orderBy: { version: 'desc' },
     });
     return rows.map(toDto);
+  }
+
+  async listByProjectPaginated(
+    workspaceId: string,
+    projectId: string,
+    input: PaginationInput,
+  ): Promise<PaginatedModelVersionsDto> {
+    await this.projects.get(workspaceId, projectId);
+    const page = normalizePagination(input, { defaultLimit: 20, maxLimit: 100 });
+    const rows = await this.prisma.modelVersion.findMany({
+      where: { projectId },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      skip: page.offset,
+      take: page.take,
+    });
+    return toPaginatedResponse(rows.map(toDto), page);
   }
 
   async getById(modelVersionId: string): Promise<ModelVersionDto> {
@@ -198,6 +215,7 @@ export class ModelVersionsService {
       }
     }
 
+    await this.processing.assertCapacityAvailable();
     await this.processing.enqueueForModelVersion(mv.id, sourceFormat);
 
     const final = await this.prisma.modelVersion.findUnique({ where: { id: mv.id } });
@@ -205,6 +223,7 @@ export class ModelVersionsService {
   }
 
   async reprocess(modelVersionId: string): Promise<{ processingJobId: string }> {
+    await this.processing.assertCapacityAvailable();
     const mv = await this.prisma.modelVersion.findUnique({ where: { id: modelVersionId } });
     if (!mv) throw new NotFoundException('Model version not found');
 

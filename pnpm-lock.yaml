@@ -273,6 +273,9 @@ importers:
       '@viewmark/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@viewmark/scene':
+        specifier: workspace:*
+        version: link:../../packages/viewmark-scene
       '@viewmark/scene-analyzer':
         specifier: workspace:*
         version: link:../../packages/scene-analyzer
@@ -473,6 +476,9 @@ importers:
       '@viewmark/scene':
         specifier: workspace:*
         version: link:../viewmark-scene
+      '@viewmark/shared':
+        specifier: workspace:*
+        version: link:../shared
       '@viewmark/storage':
         specifier: workspace:*
         version: link:../storage

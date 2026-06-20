@@ -1,4 +1,4 @@
-import type { PrismaClient } from '@viewmark/db';
+import { recordProcessingEvent, type PrismaClient } from '@viewmark/db';
 import type { ConversionProvider } from '@viewmark/shared';
 
 /**
@@ -83,6 +83,15 @@ export async function markConverting(
       },
     }),
   ]);
+  await recordProcessingEvent(prisma, {
+    processingJobId,
+    modelVersionId,
+    eventType: 'conversion_started',
+    workerName: 'dcc-converter-worker',
+    queueName: 'dcc-conversion',
+    step: 'conversion',
+    status: 'RUNNING',
+  });
 }
 
 /**
@@ -141,6 +150,16 @@ export async function markConverted(
       },
     }),
   ]);
+  await recordProcessingEvent(prisma, {
+    processingJobId: args.processingJobId,
+    modelVersionId: args.modelVersionId,
+    eventType: 'conversion_completed',
+    workerName: 'dcc-converter-worker',
+    queueName: 'dcc-conversion',
+    step: 'conversion',
+    status: 'COMPLETED',
+    durationMs,
+  });
 }
 
 export async function markFailed(
@@ -185,4 +204,15 @@ export async function markFailed(
       },
     }),
   ]);
+  await recordProcessingEvent(prisma, {
+    processingJobId: args.processingJobId,
+    modelVersionId: args.modelVersionId,
+    eventType: 'conversion_failed',
+    workerName: 'dcc-converter-worker',
+    queueName: 'dcc-conversion',
+    step: 'conversion',
+    status: 'FAILED',
+    durationMs,
+    errorMessage: args.message,
+  });
 }

@@ -1,9 +1,7 @@
 import 'dotenv/config';
 
-import { createAiSummaryProvider, runAiSummary } from '@viewmark/ai-summary';
-import { prisma } from '@viewmark/db';
-import { runSceneAnalysis } from '@viewmark/scene-analyzer';
-import { runScenePackageBuild } from '@viewmark/scene-optimizer';
+import { createAiSummaryProvider } from '@viewmark/ai-summary';
+import { prisma, startProcessingHeartbeat } from '@viewmark/db';
 import { JOB_NAMES, QUEUE_NAMES, type ConversionMode } from '@viewmark/shared';
 import { createStorageFromEnv } from '@viewmark/storage';
 import { Worker, type Job } from 'bullmq';
@@ -38,7 +36,6 @@ async function main(): Promise<void> {
       ...(aiSummary.disabledReason ? { disabledReason: aiSummary.disabledReason } : {}),
     }),
   );
-  const conversionProviderTag = mode === 'mock' ? 'MAX_MOCK' : 'MAX_WINDOWS_LOCAL';
   const storage = createStorageFromEnv({
     STORAGE_PROVIDER: process.env.STORAGE_PROVIDER,
     LOCAL_STORAGE_DIR: process.env.LOCAL_STORAGE_DIR
@@ -54,6 +51,8 @@ async function main(): Promise<void> {
     S3_PUBLIC_BASE_URL: process.env.S3_PUBLIC_BASE_URL,
   });
 
+  const heartbeatMs = Number(process.env.PROCESSING_HEARTBEAT_INTERVAL_MS ?? 30_000);
+
   const worker = new Worker<MaxConversionJobData>(
     QUEUE_NAMES.MAX_CONVERSION,
     async (job: Job<MaxConversionJobData>) => {
@@ -61,84 +60,17 @@ async function main(): Promise<void> {
         // Unknown job in this queue — ignore rather than crash.
         return { skipped: true, reason: `unknown job name: ${job.name}` };
       }
-      const result: ConversionResult =
-        mode === 'mock'
-          ? await convertMockJob({ job, prisma, storage, env: process.env })
-          : await convertWindowsLocalJob({ job, prisma, storage, env: process.env });
+      const heartbeat = startProcessingHeartbeat(prisma, job.data.processingJobId, heartbeatMs);
+      try {
+        const result: ConversionResult =
+          mode === 'mock'
+            ? await convertMockJob({ job, prisma, storage, env: process.env })
+            : await convertWindowsLocalJob({ job, prisma, storage, env: process.env });
 
-      // Non-fatal scene analysis after a successful conversion. Both mock
-      // and windows-local produce a .glb at processedKey, so the analyzer
-      // doesn't need to care which path produced it.
-      if (result.status === 'READY') {
-        const sceneResult = await runSceneAnalysis({
-          prisma,
-          storage,
-          modelVersionId: job.data.modelVersionId,
-          processedKey: result.processedKey,
-          format: 'GLB',
-          onEvent: (event, payload) => {
-            // eslint-disable-next-line no-console
-            console.log(
-              JSON.stringify({
-                ts: new Date().toISOString(),
-                tag: 'max-converter',
-                event: `scene-analysis.${event}`,
-                ...payload,
-              }),
-            );
-          },
-        });
-
-        if (sceneResult.ok) {
-          // Build the WebGPU-native scene package (manifest + chunks)
-          // before AI. Best-effort: failures leave `viewerAssetError`
-          // on the version and never block READY.
-          await runScenePackageBuild({
-            prisma,
-            storage,
-            modelVersionId: job.data.modelVersionId,
-            processedKey: result.processedKey,
-            onEvent: (event, payload) => {
-              // eslint-disable-next-line no-console
-              console.log(
-                JSON.stringify({
-                  ts: new Date().toISOString(),
-                  tag: 'max-converter',
-                  event: `scene-package.${event}`,
-                  ...payload,
-                }),
-              );
-            },
-          });
-
-          await runAiSummary({
-            prisma,
-            provider: aiSummary,
-            modelVersionId: job.data.modelVersionId,
-            sourceFormat: 'MAX',
-            conversionProvider: conversionProviderTag,
-            conversionErrorMessage: null,
-            analysis: sceneResult.persistable,
-            issues: sceneResult.issues,
-            missingTextureSamples: sceneResult.missingTextures ?? [],
-            missingTextureCount: sceneResult.missingTextures?.length ?? null,
-            onEvent: (event) => {
-              // eslint-disable-next-line no-console
-              console.log(
-                JSON.stringify({
-                  ts: new Date().toISOString(),
-                  tag: 'max-converter',
-                  event: `ai-summary.${event.kind}`,
-                  modelVersionId: job.data.modelVersionId,
-                  ...event,
-                }),
-              );
-            },
-          });
-        }
+        return result;
+      } finally {
+        heartbeat.stop();
       }
-
-      return result;
     },
     {
       connection: {
@@ -158,11 +90,38 @@ async function main(): Promise<void> {
 
   worker.on('completed', (job) => {
     // eslint-disable-next-line no-console
-    console.log(`[max-converter] job ${job.id} completed`);
+    console.log(
+      JSON.stringify({
+        ts: new Date().toISOString(),
+        tag: 'max-converter',
+        event: 'job.completed',
+        workerName: 'max-converter-worker',
+        queueName: QUEUE_NAMES.MAX_CONVERSION,
+        bullmqJobId: job.id ? String(job.id) : null,
+        processingJobId: job.data.processingJobId,
+        modelVersionId: job.data.modelVersionId,
+        attempt: job.attemptsMade,
+        status: 'COMPLETED',
+      }),
+    );
   });
   worker.on('failed', (job, err) => {
     // eslint-disable-next-line no-console
-    console.error(`[max-converter] job ${job?.id} failed:`, err.message);
+    console.error(
+      JSON.stringify({
+        ts: new Date().toISOString(),
+        tag: 'max-converter',
+        event: 'job.failed',
+        workerName: 'max-converter-worker',
+        queueName: QUEUE_NAMES.MAX_CONVERSION,
+        bullmqJobId: job?.id ? String(job.id) : null,
+        processingJobId: job?.data.processingJobId,
+        modelVersionId: job?.data.modelVersionId,
+        attempt: job?.attemptsMade,
+        status: 'FAILED',
+        errorMessage: err.message,
+      }),
+    );
   });
 
   // eslint-disable-next-line no-console
