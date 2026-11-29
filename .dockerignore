@@ -1,0 +1,21 @@
+.git
+.next
+node_modules
+**/node_modules
+**/dist
+**/.next
+.storage
+.env
+**/.env
+*.log
+coverage
+test-results
+playwright-report
+VIEWMARK_*.md
+
+# Exclude every local environment variant and conversation evidence.
+.env*
+**/.env*
+ai
+.vscode
+.codex-dev.pid
