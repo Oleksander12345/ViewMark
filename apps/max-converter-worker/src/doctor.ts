@@ -1,7 +1,11 @@
 import 'dotenv/config';
 
 import { prisma } from '@viewmark/db';
-import { QUEUE_NAMES } from '@viewmark/shared';
+import {
+  buildRedisConnectionOptions,
+  describeRedisConnection,
+  QUEUE_NAMES,
+} from '@viewmark/shared';
 import { createStorageFromEnv } from '@viewmark/storage';
 import { Queue } from 'bullmq';
 import { accessSync, constants, statSync } from 'node:fs';
@@ -90,10 +94,9 @@ async function checkDatabase(timeoutMs = 3000): Promise<Row> {
 }
 
 async function checkRedis(timeoutMs = 3000): Promise<Row> {
-  const host = process.env.REDIS_HOST ?? 'localhost';
-  const port = Number(process.env.REDIS_PORT ?? 6379);
+  const target = describeRedisConnection(process.env);
   const queue = new Queue('doctor-probe', {
-    connection: { host, port, password: process.env.REDIS_PASSWORD || undefined },
+    connection: buildRedisConnectionOptions(process.env),
   });
   try {
     await Promise.race([
@@ -105,12 +108,12 @@ async function checkRedis(timeoutMs = 3000): Promise<Row> {
         ),
       ),
     ]);
-    return { name: 'redis', status: 'PASS', detail: `connected to ${host}:${port}` };
+    return { name: 'redis', status: 'PASS', detail: `connected to ${target}` };
   } catch (err) {
     return {
       name: 'redis',
       status: 'FAIL',
-      detail: `${host}:${port}: ${err instanceof Error ? err.message : String(err)}`,
+      detail: `${target}: ${err instanceof Error ? err.message : String(err)}`,
     };
   } finally {
     await queue.close().catch(() => {});
@@ -469,7 +472,6 @@ function renderRow(r: Row): string {
 }
 
 async function main(): Promise<void> {
-  // eslint-disable-next-line no-console
   console.log('ViewMark max-converter-worker doctor\n');
 
   const { mode } = checkMode();
@@ -493,13 +495,12 @@ async function main(): Promise<void> {
   }
 
   for (const r of rows) {
-    // eslint-disable-next-line no-console
     console.log(renderRow(r));
   }
 
   const failed = rows.filter((r) => r.status === 'FAIL').length;
   const warned = rows.filter((r) => r.status === 'WARN').length;
-  // eslint-disable-next-line no-console
+
   console.log(
     `\nSummary: ${rows.length - failed - warned} OK, ${warned} warning(s), ${failed} failure(s)`,
   );

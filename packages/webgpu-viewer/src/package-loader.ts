@@ -183,7 +183,10 @@ export async function loadSceneManifest(
 export async function fetchSceneChunk(
   manifestUrl: string,
   chunk: { id: string; uri: string },
-  options: { signal?: AbortSignal; resolveChunkUrl?: (manifestUrl: string, chunkUri: string) => string } = {},
+  options: {
+    signal?: AbortSignal;
+    resolveChunkUrl?: (manifestUrl: string, chunkUri: string) => string;
+  } = {},
 ): Promise<LoadedChunk> {
   const resolve = options.resolveChunkUrl ?? defaultResolve;
   return fetchChunk(resolve(manifestUrl, chunk.uri), chunk.id, options.signal);
@@ -235,7 +238,9 @@ export async function loadObjectsTable(
     // transfer can't detach the cached entry.
     const buf = isBinary ? await maybeGunzip(cached) : cached;
     const objects = isBinary
-      ? (workerFactory ? await decodeInWorker(buf, true, workerFactory) : decodeObjectsTable(buf))
+      ? workerFactory
+        ? await decodeInWorker(buf, true, workerFactory)
+        : decodeObjectsTable(buf)
       : parseObjectsTable(JSON.parse(new TextDecoder().decode(buf)));
     const tParse = nowMs();
     return {
@@ -315,11 +320,17 @@ function decodeInWorker(
       worker = factory();
     } catch {
       // Worker instantiation failed (SSR, unsupported env) → fall back inline.
-      resolve(isBinary ? decodeObjectsTable(buffer) : parseObjectsTable(JSON.parse(new TextDecoder().decode(buffer))));
+      resolve(
+        isBinary
+          ? decodeObjectsTable(buffer)
+          : parseObjectsTable(JSON.parse(new TextDecoder().decode(buffer))),
+      );
       return;
     }
     const id = ++_workerCallId;
-    const handler = (e: MessageEvent<{ id: number; objects: SceneObjectsTable; error?: string }>) => {
+    const handler = (
+      e: MessageEvent<{ id: number; objects: SceneObjectsTable; error?: string }>,
+    ) => {
       if (e.data.id !== id) return;
       worker.removeEventListener('message', handler);
       worker.terminate();
@@ -339,9 +350,9 @@ function decodeInWorker(
 // Minimal IndexedDB wrapper (browser-only, silently no-ops in non-browser)
 // ---------------------------------------------------------------------------
 
-const IDB_DB_NAME    = 'viewmark-scene-cache';
+const IDB_DB_NAME = 'viewmark-scene-cache';
 const IDB_STORE_NAME = 'objects-tables';
-const IDB_VERSION    = 1;
+const IDB_VERSION = 1;
 
 let _idb: IDBDatabase | null | false = null; // null = not opened yet, false = failed
 
@@ -354,8 +365,14 @@ async function openIdb(): Promise<IDBDatabase | null> {
     req.onupgradeneeded = () => {
       req.result.createObjectStore(IDB_STORE_NAME);
     };
-    req.onsuccess = () => { _idb = req.result; resolve(_idb); };
-    req.onerror   = () => { _idb = false; resolve(null); };
+    req.onsuccess = () => {
+      _idb = req.result;
+      resolve(_idb);
+    };
+    req.onerror = () => {
+      _idb = false;
+      resolve(null);
+    };
   });
 }
 
@@ -363,10 +380,10 @@ async function idbGet(key: string): Promise<ArrayBuffer | null> {
   const db = await openIdb();
   if (!db) return null;
   return new Promise((resolve) => {
-    const tx  = db.transaction(IDB_STORE_NAME, 'readonly');
+    const tx = db.transaction(IDB_STORE_NAME, 'readonly');
     const req = tx.objectStore(IDB_STORE_NAME).get(key);
     req.onsuccess = () => resolve((req.result as ArrayBuffer) ?? null);
-    req.onerror   = () => resolve(null);
+    req.onerror = () => resolve(null);
   });
 }
 
@@ -374,18 +391,14 @@ async function idbSet(key: string, value: ArrayBuffer): Promise<void> {
   const db = await openIdb();
   if (!db) return;
   return new Promise((resolve) => {
-    const tx  = db.transaction(IDB_STORE_NAME, 'readwrite');
+    const tx = db.transaction(IDB_STORE_NAME, 'readwrite');
     const req = tx.objectStore(IDB_STORE_NAME).put(value, key);
     req.onsuccess = () => resolve();
-    req.onerror   = () => resolve(); // non-fatal
+    req.onerror = () => resolve(); // non-fatal
   });
 }
 
-async function fetchChunk(
-  url: string,
-  id: string,
-  signal?: AbortSignal,
-): Promise<LoadedChunk> {
+async function fetchChunk(url: string, id: string, signal?: AbortSignal): Promise<LoadedChunk> {
   let resp: Response;
   try {
     resp = await fetch(url, { signal });
@@ -394,7 +407,7 @@ async function fetchChunk(
     // carries no chunk context on its own — attach the id + URL so the
     // viewer can show which chunk died instead of a bare message.
     const reason = err instanceof Error ? err.message : String(err);
-    throw new Error(`Chunk fetch failed for ${id} (${url}): ${reason}`);
+    throw new Error(`Chunk fetch failed for ${id} (${url}): ${reason}`, { cause: err });
   }
   if (!resp.ok) {
     throw new Error(
@@ -416,7 +429,9 @@ export async function maybeGunzip(buf: ArrayBuffer): Promise<ArrayBuffer> {
   const head = new Uint8Array(buf, 0, 2);
   if (head[0] !== 0x1f || head[1] !== 0x8b) return buf;
   if (typeof DecompressionStream === 'undefined') {
-    throw new Error('Chunk is gzip-compressed but DecompressionStream is unavailable in this environment');
+    throw new Error(
+      'Chunk is gzip-compressed but DecompressionStream is unavailable in this environment',
+    );
   }
   const stream = new Response(buf).body!.pipeThrough(new DecompressionStream('gzip'));
   return new Response(stream).arrayBuffer();

@@ -4,7 +4,7 @@ import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 
-import { enqueueModelProcessing } from '../queue';
+import { enqueueModelProcessing, queueConnectionFromEnv } from '../queue';
 import { logJob } from '../log';
 import {
   ArchiveError,
@@ -275,7 +275,7 @@ export async function convertWindowsLocalJob({
         archive = await extractMaxArchive(archivePath, tempDir, readArchiveLimits(env));
       } catch (e) {
         if (e instanceof ArchiveError) {
-          throw new Error(`Archive rejected: ${e.message}`);
+          throw new Error(`Archive rejected: ${e.message}`, { cause: e });
         }
         throw e;
       }
@@ -474,10 +474,7 @@ export async function convertWindowsLocalJob({
           ? existsSync(outcome.outputPath) && statSync(outcome.outputPath).size > 0
           : producedParts > 0;
       const attemptOk =
-        !outcome.thrownMessage &&
-        outcome.exitCode === 0 &&
-        reportSuccess !== false &&
-        outputExists;
+        !outcome.thrownMessage && outcome.exitCode === 0 && reportSuccess !== false && outputExists;
 
       const record: AttemptRecord = {
         attemptNumber: attemptIndex,
@@ -649,9 +646,7 @@ export async function convertWindowsLocalJob({
       contextPatch: {
         outputFileSize: size,
         command: commandStr,
-        ...(sanitizedReport
-          ? { textureDiagnostics: sanitizedReport.textureDiagnostics }
-          : {}),
+        ...(sanitizedReport ? { textureDiagnostics: sanitizedReport.textureDiagnostics } : {}),
         ...(archive
           ? {
               archive: archive.archiveDiagnostics,
@@ -673,15 +668,7 @@ export async function convertWindowsLocalJob({
     // Hand off to the model-processing pipeline (optimize → scene package →
     // analyze → READY) — the same path native GLB uploads take. Without this,
     // converted MAX versions reached READY with no viewable scene package.
-    await enqueueModelProcessing(
-      prisma,
-      {
-        host: env.REDIS_HOST ?? 'localhost',
-        port: Number(env.REDIS_PORT ?? 6379),
-        password: env.REDIS_PASSWORD || undefined,
-      },
-      modelVersionId,
-    );
+    await enqueueModelProcessing(prisma, queueConnectionFromEnv(env), modelVersionId);
 
     const finishedAt = new Date();
     logJob({

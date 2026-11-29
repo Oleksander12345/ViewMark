@@ -1,12 +1,12 @@
 import 'dotenv/config';
 
-import {
-  createAiSummaryProvider,
-  runAiSummary,
-  type AiSummaryEvent,
-} from '@viewmark/ai-summary';
+import { createAiSummaryProvider, runAiSummary, type AiSummaryEvent } from '@viewmark/ai-summary';
 import { prisma } from '@viewmark/db';
-import { readMissingTextures, type PersistedSceneAnalysis, type RuleIssueCandidate } from '@viewmark/scene-analyzer';
+import {
+  readMissingTextures,
+  type PersistedSceneAnalysis,
+  type RuleIssueCandidate,
+} from '@viewmark/scene-analyzer';
 
 /**
  * Manual smoke-test for the AI summary pipeline.
@@ -80,7 +80,6 @@ async function main(): Promise<void> {
     missingTextureSamples: missingTextures ?? [],
     missingTextureCount: missingTextures?.length ?? null,
     onEvent: (event: AiSummaryEvent) => {
-      // eslint-disable-next-line no-console
       console.error(
         JSON.stringify({
           ts: new Date().toISOString(),
@@ -120,33 +119,35 @@ async function loadRuleIssues(modelVersionId: string): Promise<RuleIssueCandidat
   const rows = await prisma.sceneIssue.findMany({
     where: { modelVersionId, source: 'RULE', status: 'OPEN' },
   });
-  return rows.map((r): RuleIssueCandidate => ({
-    type: r.type as RuleIssueCandidate['type'],
-    severity: r.severity as RuleIssueCandidate['severity'],
-    title: r.title,
-    description: r.description,
-    ...(r.meshName ? { meshName: r.meshName } : {}),
-    ...(r.metadata && typeof r.metadata === 'object' && !Array.isArray(r.metadata)
-      ? { metadata: r.metadata as Record<string, unknown> }
-      : {}),
-  }));
+  return rows.map(
+    (r): RuleIssueCandidate => ({
+      type: r.type as RuleIssueCandidate['type'],
+      severity: r.severity as RuleIssueCandidate['severity'],
+      title: r.title,
+      description: r.description,
+      ...(r.meshName ? { meshName: r.meshName } : {}),
+      ...(r.metadata && typeof r.metadata === 'object' && !Array.isArray(r.metadata)
+        ? { metadata: r.metadata as Record<string, unknown> }
+        : {}),
+    }),
+  );
 }
 
 function print(value: unknown): void {
-  // eslint-disable-next-line no-console
   console.log(JSON.stringify(value, null, 2));
 }
 
 function fail(message: string): never {
-  // eslint-disable-next-line no-console
   console.error(message);
   process.exit(1);
 }
 
 main()
   .catch((err) => {
-    // eslint-disable-next-line no-console
-    console.error('[ai-summary] unexpected error:', err instanceof Error ? err.stack ?? err.message : err);
+    console.error(
+      '[ai-summary] unexpected error:',
+      err instanceof Error ? (err.stack ?? err.message) : err,
+    );
     process.exit(1);
   })
   .finally(() => {

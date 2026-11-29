@@ -138,8 +138,10 @@ export type WebGpuPickHit = {
   objectId: string;
   chunkId: string;
   meshName?: string;
-  /** Distance from ray origin to first AABB intersection. */
+  /** Distance from ray origin to the first AABB intersection. */
   distance: number;
+  /** World-space point at the first AABB intersection. */
+  position: { x: number; y: number; z: number };
 };
 
 export type WebGpuViewerStats = {
@@ -225,7 +227,8 @@ export class WebGpuViewer {
   private format: GPUTextureFormat = 'bgra8unorm';
   private depthTexture: GPUTexture | null = null;
   private depthView: GPUTextureView | null = null;
-  private pipeline: GPURenderPipeline | null = null;
+  private pipelines: { singleSided: GPURenderPipeline; doubleSided: GPURenderPipeline } | null =
+    null;
   private cameraLayout: GPUBindGroupLayout | null = null;
   private materialLayout: GPUBindGroupLayout | null = null;
   private cameraBuffer: GPUBuffer | null = null;
@@ -436,7 +439,8 @@ export class WebGpuViewer {
 
   async loadScenePackage(
     manifestUrl: string,
-    options?: Pick<LoadOptions, 'signal' | 'concurrency' | 'onChunkProgress'> & StreamingLoadOptions,
+    options?: Pick<LoadOptions, 'signal' | 'concurrency' | 'onChunkProgress'> &
+      StreamingLoadOptions,
   ): Promise<SceneManifest> {
     if (options?.streaming) {
       return this.loadScenePackageStreaming(manifestUrl, options);
@@ -476,7 +480,7 @@ export class WebGpuViewer {
       this.statsState.objectCount = res.objects.length;
       if (this.opts.logTimings && typeof console !== 'undefined') {
         const src = res.fromCache ? '(IndexedDB cache)' : '(network)';
-        // eslint-disable-next-line no-console
+
         console.log(
           `[ViewMark perf] objects sidecar ${src}: fetch ${res.fetchMs.toFixed(1)} ms · decode ${res.parseMs.toFixed(1)} ms · ${(res.bytes / 1_048_576).toFixed(2)} MB · ${res.objects.length} objects (off first-frame path)`,
         );
@@ -484,7 +488,6 @@ export class WebGpuViewer {
     } catch (err) {
       // Non-fatal: rendering is unaffected; picking/anchoring stay disabled.
       if (typeof console !== 'undefined') {
-        // eslint-disable-next-line no-console
         console.warn('[ViewMark] objects sidecar load failed:', err);
       }
     }
@@ -595,7 +598,11 @@ export class WebGpuViewer {
 
     this.streamChunkRefs = new Map(manifest.chunks.map((c) => [c.id, c]));
     this.scheduler = new StreamingScheduler(
-      manifest.chunks.map((c) => ({ id: c.id, bounds: c.bounds, bytes: estimateChunkVramBytes(c) })),
+      manifest.chunks.map((c) => ({
+        id: c.id,
+        bounds: c.bounds,
+        bytes: estimateChunkVramBytes(c),
+      })),
       {
         maxInflight: Math.max(1, options.maxInflightChunks ?? DEFAULT_STREAM_INFLIGHT),
         maxLoadedBytes: options.vramBudgetBytes ?? 0,
@@ -675,7 +682,6 @@ export class WebGpuViewer {
       if (abort?.signal.aborted) return; // expected on teardown, not a failure
       this.scheduler?.markFailed(id);
       if (typeof console !== 'undefined') {
-        // eslint-disable-next-line no-console
         console.warn(`[ViewMark] streaming chunk ${id} failed:`, err);
       }
     }
@@ -692,7 +698,7 @@ export class WebGpuViewer {
     return {
       eyeWorld: [eye[0], eye[1], eye[2]],
       forwardWorld: [dx / len, dy / len, dz / len],
-      halfFovRadians: ((this.camera.fovYDeg * Math.PI) / 180) / 2,
+      halfFovRadians: (this.camera.fovYDeg * Math.PI) / 180 / 2,
     };
   }
 
@@ -772,8 +778,10 @@ export class WebGpuViewer {
 
   /**
    * Bounding-box picking via a BVH over object AABBs — O(log n) instead of
-   * walking all 12k objects per click. v1 is precise enough for "click →
-   * create comment / select issue" UX; exact triangle picking will land in v2.
+   * walking all 12k objects per click. The returned point is the ray's entry
+   * point on the object bounds; exact triangle picking remains a separate
+   * enhancement because retaining full CPU geometry breaks the streaming RAM
+   * budget for large scenes.
    */
   pick(screenX: number, screenY: number): WebGpuPickHit | null {
     if (!this.canvas || !this.scene) return null;
@@ -805,6 +813,11 @@ export class WebGpuViewer {
       chunkId: obj.chunkId,
       ...(obj.meshName ? { meshName: obj.meshName } : {}),
       distance: hit.t,
+      position: {
+        x: ray.origin[0] + ray.direction[0] * hit.t,
+        y: ray.origin[1] + ray.direction[1] * hit.t,
+        z: ray.origin[2] + ray.direction[2] * hit.t,
+      },
     };
   }
 
@@ -871,7 +884,7 @@ export class WebGpuViewer {
   // -------------------------------------------------------------------------
 
   private renderOnce(): void {
-    if (!this.device || !this.context || !this.pipeline || !this.scene || !this.depthView) {
+    if (!this.device || !this.context || !this.pipelines || !this.scene || !this.depthView) {
       return;
     }
 
@@ -930,7 +943,8 @@ export class WebGpuViewer {
         : {}),
     });
 
-    pass.setPipeline(this.pipeline);
+    let activePipeline = this.pipelines.singleSided;
+    pass.setPipeline(activePipeline);
     pass.setBindGroup(0, this.cameraBindGroup!);
 
     // World-units → pixels factor for screen-space LOD selection.
@@ -954,6 +968,11 @@ export class WebGpuViewer {
         (chunk.materialId && this.scene.materials.get(chunk.materialId)) ||
         this.scene.materials.get('mat_default');
       if (!mat) continue;
+      const pipeline = mat.doubleSided ? this.pipelines.doubleSided : this.pipelines.singleSided;
+      if (pipeline !== activePipeline) {
+        pass.setPipeline(pipeline);
+        activePipeline = pipeline;
+      }
       pass.setBindGroup(1, mat.bindGroup);
       pass.setVertexBuffer(0, chunk.vbo);
       pass.setVertexBuffer(1, chunk.uvBuffer);
@@ -1046,13 +1065,17 @@ export class WebGpuViewer {
     // Pass 1 — classify each instance into a LOD level (or -1 = culled).
     let visible = 0;
     for (let i = 0; i < n; i++) {
-      const cx = centers[i * 3]!, cy = centers[i * 3 + 1]!, cz = centers[i * 3 + 2]!;
+      const cx = centers[i * 3]!,
+        cy = centers[i * 3 + 1]!,
+        cz = centers[i * 3 + 2]!;
       const r = radii[i]!;
       if (cull && !sphereIntersectsFrustum(cx, cy, cz, r, this.frustum)) {
         level[i] = -1;
         continue;
       }
-      const dx = cx - eye[0], dy = cy - eye[1], dz = cz - eye[2];
+      const dx = cx - eye[0],
+        dy = cy - eye[1],
+        dz = cz - eye[2];
       const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-6;
       const pixelRadius = (r * projScale) / dist;
       let lv = pixelRadius < LOD2_PIXEL_RADIUS ? 2 : pixelRadius < LOD1_PIXEL_RADIUS ? 1 : 0;
@@ -1074,7 +1097,8 @@ export class WebGpuViewer {
     }
 
     // Pass 2 — repack visible matrices grouped by level.
-    if (this.instanceScratch.length < visible * 16) this.instanceScratch = new Float32Array(visible * 16);
+    if (this.instanceScratch.length < visible * 16)
+      this.instanceScratch = new Float32Array(visible * 16);
     const scratch = this.instanceScratch;
     for (let i = 0; i < n; i++) {
       const lv = level[i]!;
@@ -1114,7 +1138,9 @@ export class WebGpuViewer {
     if (chunk.lodExtraIbos.length === 0) return base;
     const c = chunk.ref.bounds.center;
     const r = chunk.ref.bounds.diagonal * 0.5;
-    const dx = c.x - eye[0], dy = c.y - eye[1], dz = c.z - eye[2];
+    const dx = c.x - eye[0],
+      dy = c.y - eye[1],
+      dz = c.z - eye[2];
     const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-6;
     const pixelRadius = (r * projScale) / dist;
     const last = chunk.lodExtraIbos.length; // level index of coarsest
@@ -1195,10 +1221,10 @@ export class WebGpuViewer {
       `  chunks ${s.chunkCount} · verts ${s.vertexCount.toLocaleString('en-US')} · tris ${s.triangleCount.toLocaleString('en-US')} · textures ${s.textureCount}`,
       `  adapter ${s.adapterName ?? '—'} / ${s.deviceName ?? '—'}`,
     ];
-    // eslint-disable-next-line no-console
+
     console.log(lines.join('\n'));
     // Structured copy for those who prefer the object form.
-    // eslint-disable-next-line no-console
+
     console.log('[ViewMark perf] raw:', {
       manifestFetchMs: s.manifestFetchMs,
       manifestParseMs: s.manifestParseMs,
@@ -1247,7 +1273,11 @@ export class WebGpuViewer {
 
     this.cameraLayout = this.device.createBindGroupLayout({
       entries: [
-        { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+        {
+          binding: 0,
+          visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
+          buffer: { type: 'uniform' },
+        },
       ],
     });
     this.materialLayout = this.device.createBindGroupLayout({
@@ -1263,7 +1293,7 @@ export class WebGpuViewer {
     });
 
     const module = this.device.createShaderModule({ code: VIEWER_SHADER_WGSL });
-    this.pipeline = this.device.createRenderPipeline({
+    const descriptor: GPURenderPipelineDescriptor = {
       layout: this.device.createPipelineLayout({
         bindGroupLayouts: [this.cameraLayout, this.materialLayout],
       }),
@@ -1272,7 +1302,7 @@ export class WebGpuViewer {
         entryPoint: 'vs',
         // Three vertex buffers — positions, UVs, and per-instance world
         // matrices. UVs come in their own buffer (real or the shared zero-UV)
-        // so the layout stays single-pipeline. The instance buffer (stepMode
+        // so both pipelines share the layout. The instance buffer (stepMode
         // 'instance') carries a column-major mat4 as four vec4 columns; it is
         // a single identity for non-instanced chunks (drawn instanceCount=1).
         buffers: [
@@ -1307,7 +1337,14 @@ export class WebGpuViewer {
         depthCompare: 'less',
         depthWriteEnabled: true,
       },
-    });
+    };
+    this.pipelines = {
+      singleSided: this.device.createRenderPipeline(descriptor),
+      doubleSided: this.device.createRenderPipeline({
+        ...descriptor,
+        primitive: { topology: 'triangle-list', cullMode: 'none' },
+      }),
+    };
 
     this.cameraBuffer = this.device.createBuffer({
       size: 80, // mat4 (64) + vec3 (12) + pad (4) → aligned
@@ -1396,8 +1433,12 @@ function createStatsState(): StatsState {
 
 function unionObjectBounds(objects: Array<{ bounds: Bounds }>): Bounds | null {
   if (objects.length === 0) return null;
-  let minX = Infinity, minY = Infinity, minZ = Infinity;
-  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  let minX = Infinity,
+    minY = Infinity,
+    minZ = Infinity;
+  let maxX = -Infinity,
+    maxY = -Infinity,
+    maxZ = -Infinity;
   for (const o of objects) {
     if (o.bounds.min.x < minX) minX = o.bounds.min.x;
     if (o.bounds.min.y < minY) minY = o.bounds.min.y;
@@ -1406,7 +1447,9 @@ function unionObjectBounds(objects: Array<{ bounds: Bounds }>): Bounds | null {
     if (o.bounds.max.y > maxY) maxY = o.bounds.max.y;
     if (o.bounds.max.z > maxZ) maxZ = o.bounds.max.z;
   }
-  const sx = maxX - minX, sy = maxY - minY, sz = maxZ - minZ;
+  const sx = maxX - minX,
+    sy = maxY - minY,
+    sz = maxZ - minZ;
   return {
     min: { x: minX, y: minY, z: minZ },
     max: { x: maxX, y: maxY, z: maxZ },

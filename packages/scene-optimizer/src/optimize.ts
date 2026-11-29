@@ -20,11 +20,7 @@ import {
   type SceneManifest,
   type SceneObject,
 } from '@viewmark/scene';
-import type {
-  OptimizerFallbackEvent,
-  ProcessingPlan,
-  SceneMetadataFacts,
-} from '@viewmark/shared';
+import type { OptimizerFallbackEvent, ProcessingPlan, SceneMetadataFacts } from '@viewmark/shared';
 
 import { createGlbReadIO } from './glb-io';
 
@@ -283,7 +279,9 @@ export async function optimizeGlbFile(
       const event = createBufferedFallbackEvent(options, err.message);
       options.onFallbackEvent?.(event);
       if (event.actionTaken !== 'continued_buffered') {
-        throw new Error(`Buffered fallback blocked by processing policy: ${err.message}`);
+        throw new Error(`Buffered fallback blocked by processing policy: ${err.message}`, {
+          cause: err,
+        });
       }
       // Geometry the streaming reader can't handle → buffered path below, but
       // now the fallback is visible to worker logs / runtime reports.
@@ -326,9 +324,10 @@ function createBufferedFallbackEvent(
     fallbackExpected: false,
     fallbackReason,
     triggeringFeature: inferFallbackFeature(fallbackReason),
-    fallbackType: actionTaken === 'blocked_by_policy'
-      ? 'blocked_buffered_fallback'
-      : 'unexpected_buffered_fallback',
+    fallbackType:
+      actionTaken === 'blocked_by_policy'
+        ? 'blocked_buffered_fallback'
+        : 'unexpected_buffered_fallback',
     ...(policy ? { optimizerPolicy: policy } : {}),
     ...(estimatedBufferedBytes !== undefined ? { estimatedBufferedBytes } : {}),
     ...(memoryBudgetMb !== undefined ? { memoryBudgetMb } : {}),
@@ -387,10 +386,7 @@ export async function optimizeDocument(
       const ratio = Math.max(MIN_DECIMATION_RATIO, target / totalTriangles);
       try {
         await MeshoptSimplifier.ready;
-        await doc.transform(
-          weld(),
-          simplify({ simplifier: MeshoptSimplifier, ratio, error }),
-        );
+        await doc.transform(weld(), simplify({ simplifier: MeshoptSimplifier, ratio, error }));
         decimation = {
           fromTriangles: totalTriangles,
           toTriangles: countDocumentTriangles(root),
@@ -496,6 +492,7 @@ export async function optimizeDocument(
     materials.push({
       id,
       name: gMat.getName() || undefined,
+      ...(gMat.getDoubleSided() ? { doubleSided: true } : {}),
       ...(baseColorFactor ? { baseColorFactor } : {}),
       ...textureFields,
     });
@@ -581,7 +578,7 @@ export async function optimizeDocument(
     }
 
     const materialId = primitive.getMaterial()
-      ? materialIndex.get(primitive.getMaterial()!) ?? defaultMaterialId
+      ? (materialIndex.get(primitive.getMaterial()!) ?? defaultMaterialId)
       : defaultMaterialId;
 
     const finalUvs = uvs && uvs.length === vertexCount * 2 ? uvs : null;
@@ -665,7 +662,9 @@ function hashGeometry(
   uvs: Float32Array | null,
 ): string {
   const h = createHash('sha1');
-  h.update(Buffer.from(localPositions.buffer, localPositions.byteOffset, localPositions.byteLength));
+  h.update(
+    Buffer.from(localPositions.buffer, localPositions.byteOffset, localPositions.byteLength),
+  );
   h.update(Buffer.from(indices.buffer, indices.byteOffset, indices.byteLength));
   if (uvs) h.update(Buffer.from(uvs.buffer, uvs.byteOffset, uvs.byteLength));
   else h.update(Buffer.from('no-uv'));
@@ -686,7 +685,9 @@ export function transformPositions(positions: Float32Array, m: number[]): Float3
 }
 
 /** Sum triangles across every mesh primitive in the document. */
-function countDocumentTriangles(root: ReturnType<import('@gltf-transform/core').Document['getRoot']>): number {
+function countDocumentTriangles(
+  root: ReturnType<import('@gltf-transform/core').Document['getRoot']>,
+): number {
   let total = 0;
   for (const mesh of root.listMeshes()) {
     for (const prim of mesh.listPrimitives()) {

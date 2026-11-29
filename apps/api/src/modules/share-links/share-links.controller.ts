@@ -1,4 +1,17 @@
-import { Body, Controller, DefaultValuePipe, Get, Param, ParseIntPipe, Post, Query, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  DefaultValuePipe,
+  Get,
+  Header,
+  HttpCode,
+  Param,
+  ParseIntPipe,
+  Patch,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { createShareLinkSchema, type CreateShareLinkInput } from '@viewmark/shared';
 
 import { ZodValidationPipe } from '../../common/zod.pipe';
@@ -20,6 +33,22 @@ export class ShareLinksController {
     private readonly auth: CurrentUserService,
   ) {}
 
+  @Get('projects/:projectId/share-links')
+  @UseGuards(AuthGuard)
+  @Header('Cache-Control', 'private, no-store')
+  async list(@Param('projectId') projectId: string) {
+    const { workspaceId } = await this.auth.resolve();
+    return this.shareLinks.list(workspaceId, projectId);
+  }
+
+  @Patch('projects/:projectId/share-links/:shareId/revoke')
+  @UseGuards(AuthGuard)
+  @HttpCode(204)
+  async revoke(@Param('projectId') projectId: string, @Param('shareId') shareId: string) {
+    const { workspaceId } = await this.auth.resolve();
+    await this.shareLinks.revoke(workspaceId, projectId, shareId);
+  }
+
   @Post('projects/:projectId/share-links')
   @UseGuards(AuthGuard)
   async create(
@@ -33,8 +62,20 @@ export class ShareLinksController {
   // Public endpoint: resolves a share link into the payload the viewer needs.
   // No auth check — this is the whole point of the share link.
   @Get('share-links/:shareId')
+  @Header('Cache-Control', 'private, no-store')
   async resolve(@Param('shareId') shareId: string) {
     return this.shareLinks.resolveForViewer(shareId);
+  }
+
+  @Get('share-links/:shareId/assets/:modelVersionId/*')
+  @Header('Cache-Control', 'private, no-store')
+  @Header('X-Content-Type-Options', 'nosniff')
+  async readAsset(
+    @Param('shareId') shareId: string,
+    @Param('modelVersionId') modelVersionId: string,
+    @Param('0') path: string,
+  ) {
+    return this.shareLinks.readShareAsset(shareId, modelVersionId, path);
   }
 
   /**
@@ -43,11 +84,16 @@ export class ShareLinksController {
    * GET /share-links/:shareId/issues?page=1&pageSize=100
    */
   @Get('share-links/:shareId/issues')
+  @Header('Cache-Control', 'private, no-store')
   async getIssues(
     @Param('shareId') shareId: string,
     @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
     @Query('pageSize', new DefaultValuePipe(100), ParseIntPipe) pageSize: number,
   ) {
-    return this.shareLinks.getIssuesPage(shareId, Math.max(1, page), Math.min(500, pageSize));
+    return this.shareLinks.getIssuesPage(
+      shareId,
+      Math.max(1, page),
+      Math.max(1, Math.min(500, pageSize)),
+    );
   }
 }

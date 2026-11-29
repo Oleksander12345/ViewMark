@@ -1,5 +1,10 @@
 import { createAiSummaryProvider } from '@viewmark/ai-summary';
 import { prisma, startProcessingHeartbeat } from '@viewmark/db';
+import {
+  buildRedisConnectionOptions,
+  describeRedisConnection,
+  type RedisConnectionOptions,
+} from '@viewmark/shared';
 import { Worker, type Job } from 'bullmq';
 import { createStorageFromEnv } from '@viewmark/storage';
 import { resolve } from 'node:path';
@@ -27,12 +32,13 @@ export type StartWorkerOptions = {
   enqueueToHeavyLane?: (data: ModelProcessingJobData) => Promise<void>;
 };
 
-export function redisConnection(): { host: string; port: number; password?: string } {
-  return {
-    host: process.env.REDIS_HOST ?? 'localhost',
-    port: Number(process.env.REDIS_PORT ?? 6379),
-    password: process.env.REDIS_PASSWORD || undefined,
-  };
+/**
+ * Worker Redis connection — standalone or Sentinel, from the shared factory.
+ * Used by both the worker itself and the heavy-lane producer in main.ts so the
+ * two never drift.
+ */
+export function redisConnection(): RedisConnectionOptions {
+  return buildRedisConnectionOptions(process.env);
 }
 
 function buildStorage(): ReturnType<typeof createStorageFromEnv> {
@@ -58,10 +64,12 @@ function buildStorage(): ReturnType<typeof createStorageFromEnv> {
  * (`heavy-main.ts`, concurrency 1, runs External Merge inline). Keeping one
  * factory means the two lanes can't drift in storage/heartbeat/lock behavior.
  */
-export function startModelProcessingWorker(opts: StartWorkerOptions): Worker<ModelProcessingJobData> {
+export function startModelProcessingWorker(
+  opts: StartWorkerOptions,
+): Worker<ModelProcessingJobData> {
   const storage = buildStorage();
   const aiSummary = createAiSummaryProvider(process.env);
-  // eslint-disable-next-line no-console
+
   console.log(
     JSON.stringify({
       ts: new Date().toISOString(),
@@ -106,7 +114,7 @@ export function startModelProcessingWorker(opts: StartWorkerOptions): Worker<Mod
     // to the heavy lane) or REQUIRES_ATTENTION — don't mislabel those COMPLETED.
     const outcome = result?.status;
     const status = outcome && outcome !== 'READY' ? outcome : 'COMPLETED';
-    // eslint-disable-next-line no-console
+
     console.log(
       JSON.stringify({
         ts: new Date().toISOString(),
@@ -124,7 +132,6 @@ export function startModelProcessingWorker(opts: StartWorkerOptions): Worker<Mod
   });
 
   worker.on('failed', (job, err) => {
-    // eslint-disable-next-line no-console
     console.error(
       JSON.stringify({
         ts: new Date().toISOString(),
@@ -142,11 +149,11 @@ export function startModelProcessingWorker(opts: StartWorkerOptions): Worker<Mod
     );
   });
 
-  // eslint-disable-next-line no-console
-  console.log(`[${opts.tag}] started on "${opts.queueName}" (concurrency ${opts.concurrency})`);
+  console.log(
+    `[${opts.tag}] started on "${opts.queueName}" (concurrency ${opts.concurrency}) redis=${describeRedisConnection(process.env)}`,
+  );
 
   const shutdown = async () => {
-    // eslint-disable-next-line no-console
     console.log(`[${opts.tag}] shutting down...`);
     await worker.close();
     await prisma.$disconnect();

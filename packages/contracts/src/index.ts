@@ -108,6 +108,8 @@ export type SignedUploadDto = {
   url: string;
   method: 'PUT';
   headers?: Record<string, string>;
+  /** Only the local API proxy needs the browser session cookie. */
+  credentials?: 'include';
 };
 
 /**
@@ -538,12 +540,10 @@ export type ViewerAssetDto = {
   manifestUrl: string;
 };
 
-/** Public viewer payload — everything the share link needs, nothing more. */
-export type ViewerPayloadDto = {
-  shareId: string;
+export type ViewerSceneDto = {
   projectName: string;
   allowComments: boolean;
-  modelVersion: ModelVersionDto & {
+  modelVersion: Pick<ModelVersionDto, 'id' | 'version' | 'sourceFormat'> & {
     /** Processed GLB — fallback / dev-only Babylon engine path. */
     modelUrl: string;
     /** New WebGPU-native scene package. Null when the worker hasn't packaged this version yet. */
@@ -560,3 +560,6 @@ export type ViewerPayloadDto = {
    * badge without loading the full list. */
   issueCount: number;
 };
+
+export type ViewerPayloadDto = ViewerSceneDto & { shareId: string };
+export type PreviewPayloadDto = ViewerSceneDto & { shareId: null };

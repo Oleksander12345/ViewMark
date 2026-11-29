@@ -10,6 +10,7 @@ import type { ProcessingCapacityDto } from '@viewmark/contracts';
 import { recordProcessingEvent } from '@viewmark/db';
 import {
   ALL_QUEUE_NAMES,
+  buildRedisConnectionOptions,
   computeQueueAccepting,
   DEFAULT_QUEUE_HIGH_WATER,
   DEFAULT_QUEUE_LOW_WATER,
@@ -17,9 +18,10 @@ import {
   routeForFormat,
   type ModelSourceFormat,
   type ProcessingJobType,
+  type RedisConnectionOptions,
 } from '@viewmark/shared';
 
-import { getQueue, type ProcessingQueueJobData } from '../../common/queue';
+import { getModelProcessingQueue, getQueue, type ProcessingQueueJobData } from '../../common/queue';
 import { PrismaService } from '../prisma/prisma.service';
 
 @Injectable()
@@ -28,7 +30,7 @@ export class ProcessingService implements OnModuleInit, OnModuleDestroy {
   private static readonly DEFAULT_EVALUATOR_INTERVAL_MS = 5_000;
   private static readonly DEFAULT_DECISION_TTL_SECONDS = 15;
 
-  private readonly conn: { host: string; port: number; password?: string };
+  private readonly conn: RedisConnectionOptions;
   private readonly highWater: number;
   private readonly lowWater: number;
   private readonly evaluatorIntervalMs: number;
@@ -39,11 +41,9 @@ export class ProcessingService implements OnModuleInit, OnModuleDestroy {
     private readonly prisma: PrismaService,
     config: ConfigService,
   ) {
-    this.conn = {
-      host: config.get<string>('REDIS_HOST') ?? 'localhost',
-      port: Number(config.get<string>('REDIS_PORT') ?? 6379),
-      password: config.get<string>('REDIS_PASSWORD') || undefined,
-    };
+    // Standalone or Sentinel — resolved once from env via the shared factory so
+    // the API enqueue path, workers and reconciler all connect identically.
+    this.conn = buildRedisConnectionOptions(process.env);
     this.highWater = Number(
       config.get<string>('PROCESSING_QUEUE_HIGH_WATER') ?? DEFAULT_QUEUE_HIGH_WATER,
     );
@@ -71,6 +71,11 @@ export class ProcessingService implements OnModuleInit, OnModuleDestroy {
     if (this.evaluator) clearInterval(this.evaluator);
   }
 
+  async pingQueue(): Promise<void> {
+    const client = await getModelProcessingQueue(this.conn).client;
+    await client.ping();
+  }
+
   async getCapacity(): Promise<ProcessingCapacityDto> {
     const cached = await this.readCachedDecision().catch(() => null);
     if (cached && !isDecisionStale(cached)) {
@@ -90,7 +95,8 @@ export class ProcessingService implements OnModuleInit, OnModuleDestroy {
     throw new HttpException(
       {
         statusCode: status,
-        error: status === HttpStatus.SERVICE_UNAVAILABLE ? 'Service Unavailable' : 'Too Many Requests',
+        error:
+          status === HttpStatus.SERVICE_UNAVAILABLE ? 'Service Unavailable' : 'Too Many Requests',
         message:
           status === HttpStatus.SERVICE_UNAVAILABLE
             ? 'Processing queue capacity cannot be verified. Retry shortly.'
@@ -195,20 +201,23 @@ export class ProcessingService implements OnModuleInit, OnModuleDestroy {
       throw err;
     }
 
-    await this.prisma.modelVersion.update({
-      where: { id: modelVersionId },
+    // A worker can advance the model while BullMQ is acknowledging the add.
+    await this.prisma.modelVersion.updateMany({
+      where: { id: modelVersionId, status: 'UPLOADING' },
       data: { status: 'QUEUED' },
     });
 
     return { processingJobId: job.id, queueJobId, type };
   }
 
-  private async recalculateCapacity(previous?: BackpressureDecision | null): Promise<BackpressureDecision> {
+  private async recalculateCapacity(
+    previous?: BackpressureDecision | null,
+  ): Promise<BackpressureDecision> {
     const states = ['waiting', 'active', 'delayed', 'prioritized'] as const;
     const sum = (c: Record<string, number>): number =>
       states.reduce((acc, s) => acc + (c[s] ?? 0), 0);
     const queues: Record<string, Record<string, number>> = {};
-    let depth = 0;
+    let depth: number;
 
     try {
       const counts = await Promise.all(
@@ -309,9 +318,7 @@ function isDecisionStale(decision: BackpressureDecision): boolean {
 
 /** Prisma unique-constraint violation (P2002) — used as the active-job guard. */
 function isUniqueViolation(err: unknown): boolean {
-  return (
-    !!err && typeof err === 'object' && (err as { code?: unknown }).code === 'P2002'
-  );
+  return !!err && typeof err === 'object' && (err as { code?: unknown }).code === 'P2002';
 }
 
 function isBackpressureDecision(value: unknown): value is BackpressureDecision {

@@ -1,4 +1,9 @@
-import { JOB_NAMES, JOB_TYPE_ROUTES, MODEL_PROCESSING_HEAVY_QUEUE, processingQueueJobId } from '@viewmark/shared';
+import {
+  JOB_NAMES,
+  JOB_TYPE_ROUTES,
+  MODEL_PROCESSING_HEAVY_QUEUE,
+  processingQueueJobId,
+} from '@viewmark/shared';
 import { Queue, Worker } from 'bullmq';
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -50,15 +55,23 @@ afterEach(async () => {
 describe('heavy lane round-trip (requires Redis)', () => {
   it('hands a job to model-processing-heavy and a concurrency-1 worker consumes it', async (ctx) => {
     if (!(await redisUp())) {
+      if (process.env.CI === 'true') throw new Error('CI requires the isolated Redis service');
       ctx.skip();
       return;
     }
 
     const prefix = `vmtest-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
     const route = JOB_TYPE_ROUTES.MODEL_PROCESSING;
-    const queue = new Queue<ModelProcessingJobData>(MODEL_PROCESSING_HEAVY_QUEUE, { connection, prefix });
+    const queue = new Queue<ModelProcessingJobData>(MODEL_PROCESSING_HEAVY_QUEUE, {
+      connection,
+      prefix,
+    });
 
-    const received: Array<{ id: string | undefined; data: ModelProcessingJobData; concurrency: number }> = [];
+    const received: Array<{
+      id: string | undefined;
+      data: ModelProcessingJobData;
+      concurrency: number;
+    }> = [];
     const worker = new Worker<ModelProcessingJobData>(
       MODEL_PROCESSING_HEAVY_QUEUE,
       async (job) => {
@@ -76,7 +89,10 @@ describe('heavy lane round-trip (requires Redis)', () => {
     const done = new Promise<void>((resolve) => worker.on('completed', () => resolve()));
 
     // Mirror main.ts makeHeavyLaneProducer().
-    const data: ModelProcessingJobData = { modelVersionId: 'mv-smoke', processingJobId: 'pj-smoke' };
+    const data: ModelProcessingJobData = {
+      modelVersionId: 'mv-smoke',
+      processingJobId: 'pj-smoke',
+    };
     await queue.add(JOB_NAMES.PROCESS_MODEL, data, {
       jobId: processingQueueJobId('MODEL_PROCESSING', data.modelVersionId),
       attempts: route.attempts,
@@ -87,7 +103,9 @@ describe('heavy lane round-trip (requires Redis)', () => {
 
     await Promise.race([
       done,
-      new Promise((_, rej) => setTimeout(() => rej(new Error('heavy worker did not consume in time')), 10_000)),
+      new Promise((_, rej) =>
+        setTimeout(() => rej(new Error('heavy worker did not consume in time')), 10_000),
+      ),
     ]);
 
     expect(received).toHaveLength(1);

@@ -4,6 +4,7 @@ import type {
   CommentDto,
   ModelVersionDto,
   PaginatedModelVersionsDto,
+  PreviewPayloadDto,
   ProjectDto,
   ViewerPayloadDto,
 } from '@viewmark/contracts';
@@ -25,9 +26,7 @@ import { ApiError } from './api';
  * server component and a client component look interchangeable.
  */
 const API_URL =
-  process.env.VIEWMARK_API_URL ??
-  process.env.NEXT_PUBLIC_API_URL ??
-  'http://localhost:4000';
+  process.env.VIEWMARK_API_URL ?? process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 
 async function serverRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const cookieHeader = serializeCookies();
@@ -94,8 +93,11 @@ export const apiServer = {
     ),
   listComments: (modelVersionId: string) =>
     serverRequest<CommentDto[]>(`/model-versions/${modelVersionId}/comments`),
+  resolvePreview: (projectId: string, version?: string) =>
+    serverRequest<PreviewPayloadDto>(
+      `/projects/${projectId}/preview${version ? `?version=${encodeURIComponent(version)}` : ''}`,
+    ),
   /** Public — share-link viewer. No auth required, but routed through the
    *  same API so a logged-in operator's cookie is still forwarded harmlessly. */
-  resolveShare: (shareId: string) =>
-    serverRequest<ViewerPayloadDto>(`/share-links/${shareId}`),
+  resolveShare: (shareId: string) => serverRequest<ViewerPayloadDto>(`/share-links/${shareId}`),
 };

@@ -3,10 +3,12 @@ import { ConfigService } from '@nestjs/config';
 import { recordProcessingEvent } from '@viewmark/db';
 import {
   ALL_QUEUE_NAMES,
+  buildRedisConnectionOptions,
   JOB_TYPE_ROUTES,
   MODEL_PROCESSING_HEAVY_QUEUE,
   processingQueueJobId,
   type ProcessingJobType,
+  type RedisConnectionOptions,
 } from '@viewmark/shared';
 
 import { getQueue, type ProcessingQueueJobData } from '../../common/queue';
@@ -70,7 +72,14 @@ function readPersistedQueueName(metadata: unknown): string | undefined {
  */
 
 /** BullMQ states that mean "a live job still owns this row" — leave them alone. */
-const LIVE_BULL_STATES = new Set(['waiting', 'active', 'delayed', 'prioritized', 'waiting-children', 'paused']);
+const LIVE_BULL_STATES = new Set([
+  'waiting',
+  'active',
+  'delayed',
+  'prioritized',
+  'waiting-children',
+  'paused',
+]);
 
 type SweepRow = {
   id: string;
@@ -100,7 +109,7 @@ export class ReconcilerService implements OnModuleInit, OnModuleDestroy {
   private static readonly LOCK_KEY = 'viewmark:processing:reconciler:lock';
   private readonly logger = new Logger(ReconcilerService.name);
 
-  private readonly conn: { host: string; port: number; password?: string };
+  private readonly conn: RedisConnectionOptions;
   private readonly enabled: boolean;
   private readonly intervalMs: number;
   private readonly staleRunningMs: number;
@@ -115,15 +124,17 @@ export class ReconcilerService implements OnModuleInit, OnModuleDestroy {
     private readonly prisma: PrismaService,
     config: ConfigService,
   ) {
-    this.conn = {
-      host: config.get<string>('REDIS_HOST') ?? 'localhost',
-      port: Number(config.get<string>('REDIS_PORT') ?? 6379),
-      password: config.get<string>('REDIS_PASSWORD') || undefined,
-    };
+    // Same standalone/Sentinel connection the API and workers use — so the
+    // reconciler's BullMQ reads see the exact queue state the producers wrote.
+    this.conn = buildRedisConnectionOptions(process.env);
     this.enabled = (config.get<string>('PROCESSING_RECONCILER_ENABLED') ?? 'true') !== 'false';
     this.intervalMs = Number(config.get<string>('PROCESSING_RECONCILER_INTERVAL_MS') ?? 30_000);
-    this.staleRunningMs = Number(config.get<string>('PROCESSING_RECONCILER_STALE_RUNNING_MS') ?? 300_000);
-    this.staleUploadingMs = Number(config.get<string>('PROCESSING_RECONCILER_STALE_UPLOADING_MS') ?? 3_600_000);
+    this.staleRunningMs = Number(
+      config.get<string>('PROCESSING_RECONCILER_STALE_RUNNING_MS') ?? 300_000,
+    );
+    this.staleUploadingMs = Number(
+      config.get<string>('PROCESSING_RECONCILER_STALE_UPLOADING_MS') ?? 3_600_000,
+    );
     this.maxRecoveries = Number(config.get<string>('PROCESSING_RECONCILER_MAX_RECOVERIES') ?? 5);
     this.batchSize = Number(config.get<string>('PROCESSING_RECONCILER_BATCH_SIZE') ?? 500);
     // Hold the leader lock a little longer than a tick so an overrun doesn't
@@ -136,6 +147,11 @@ export class ReconcilerService implements OnModuleInit, OnModuleDestroy {
       this.logger.log('reconciler disabled (PROCESSING_RECONCILER_ENABLED=false)');
       return;
     }
+    // Startup pass: run one tick immediately so recovery after a deploy /
+    // Redis restart / Sentinel failover doesn't wait a full interval. Same
+    // leader-locked, idempotent path as the periodic tick — safe on every
+    // instance and a no-op if another instance already holds the lock.
+    void this.tick();
     this.timer = setInterval(() => {
       void this.tick();
     }, this.intervalMs);
@@ -151,11 +167,16 @@ export class ReconcilerService implements OnModuleInit, OnModuleDestroy {
     this.running = true;
     try {
       const summary = await this.runOnce();
-      if (!summary.skipped && (summary.requeued || summary.recoveredRunning || summary.gaveUp || summary.failedUploading)) {
+      if (
+        !summary.skipped &&
+        (summary.requeued || summary.recoveredRunning || summary.gaveUp || summary.failedUploading)
+      ) {
         this.logger.log(`reconcile ${JSON.stringify(summary)}`);
       }
     } catch (err) {
-      this.logger.error(`reconcile tick failed: ${err instanceof Error ? err.message : String(err)}`);
+      this.logger.error(
+        `reconcile tick failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       this.running = false;
     }
@@ -301,7 +322,10 @@ export class ReconcilerService implements OnModuleInit, OnModuleDestroy {
     }
     await getQueue(this.conn, lane.queueName).add(
       lane.jobName,
-      { modelVersionId: row.modelVersionId, processingJobId: row.id } satisfies ProcessingQueueJobData,
+      {
+        modelVersionId: row.modelVersionId,
+        processingJobId: row.id,
+      } satisfies ProcessingQueueJobData,
       {
         jobId,
         attempts: lane.attempts,
@@ -338,7 +362,12 @@ export class ReconcilerService implements OnModuleInit, OnModuleDestroy {
     await this.prisma.$transaction([
       this.prisma.processingJob.update({
         where: { id: row.id },
-        data: { status: 'REQUIRES_ATTENTION', finishedAt: new Date(), errorMessage: message, jobId: null },
+        data: {
+          status: 'REQUIRES_ATTENTION',
+          finishedAt: new Date(),
+          errorMessage: message,
+          jobId: null,
+        },
       }),
       this.prisma.modelVersion.update({
         where: { id: row.modelVersionId },
@@ -392,7 +421,13 @@ export class ReconcilerService implements OnModuleInit, OnModuleDestroy {
 }
 
 type ReconcilerRedis = {
-  set(key: string, value: string, mode: 'PX', ttlMs: number, condition: 'NX'): Promise<string | null>;
+  set(
+    key: string,
+    value: string,
+    mode: 'PX',
+    ttlMs: number,
+    condition: 'NX',
+  ): Promise<string | null>;
   eval(script: string, numKeys: number, ...args: string[]): Promise<unknown>;
 };
 

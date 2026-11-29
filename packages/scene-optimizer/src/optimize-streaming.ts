@@ -70,8 +70,6 @@ import {
   type OptimizerWarning,
 } from './optimize';
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
-
 /** Thrown when the streaming reader can't handle a GLB; caller falls back. */
 export class StreamingUnsupportedError extends Error {
   constructor(reason: string) {
@@ -80,7 +78,10 @@ export class StreamingUnsupportedError extends Error {
   }
 }
 
-const SUPPORTED_MIME: Record<string, { mime: 'image/png' | 'image/jpeg' | 'image/webp'; ext: string }> = {
+const SUPPORTED_MIME: Record<
+  string,
+  { mime: 'image/png' | 'image/jpeg' | 'image/webp'; ext: string }
+> = {
   'image/png': { mime: 'image/png', ext: 'png' },
   'image/jpeg': { mime: 'image/jpeg', ext: 'jpg' },
   'image/webp': { mime: 'image/webp', ext: 'webp' },
@@ -166,10 +167,16 @@ export async function optimizeGlbFileStreaming(
     const warnings: OptimizerWarning[] = [];
 
     if (json.animations?.length) {
-      warnings.push({ code: 'animation.unsupported', message: `${json.animations.length} animation(s) dropped — v1 viewer is static.` });
+      warnings.push({
+        code: 'animation.unsupported',
+        message: `${json.animations.length} animation(s) dropped — v1 viewer is static.`,
+      });
     }
     if (json.skins?.length) {
-      warnings.push({ code: 'skinning.unsupported', message: `${json.skins.length} skin(s) dropped — v1 viewer has no skeleton support.` });
+      warnings.push({
+        code: 'skinning.unsupported',
+        message: `${json.skins.length} skin(s) dropped — v1 viewer has no skeleton support.`,
+      });
     }
 
     // ── Material + texture registry (from JSON; texture bytes read via fd) ──
@@ -183,7 +190,10 @@ export async function optimizeGlbFileStreaming(
       if (!mesh) continue;
       for (const prim of mesh.primitives ?? []) {
         if (prim.attributes?.POSITION == null) {
-          warnings.push({ code: 'geometry.skipped', message: 'Primitive without POSITION attribute skipped.' });
+          warnings.push({
+            code: 'geometry.skipped',
+            message: 'Primitive without POSITION attribute skipped.',
+          });
           continue;
         }
         if (!isStreamablePrimitive(json, prim)) {
@@ -194,14 +204,17 @@ export async function optimizeGlbFileStreaming(
           warnings.push({ code: 'geometry.skipped', message: 'Empty primitive skipped.' });
           continue;
         }
-        const idxCount =
-          prim.indices != null ? json.accessors[prim.indices].count : vertexCount;
+        const idxCount = prim.indices != null ? json.accessors[prim.indices].count : vertexCount;
         const mm = positionMinMax(json, prim);
         const worldBounds = mm
           ? worldBoundsFromLocalMinMax(mm.min, mm.max, inst.worldMatrix)
-          : computeBoundsFromPositions(transformPositions(await readPositions(fd, view, prim), inst.worldMatrix));
+          : computeBoundsFromPositions(
+              transformPositions(await readPositions(fd, view, prim), inst.worldMatrix),
+            );
         const materialId =
-          prim.material != null ? materialIdByIndex.get(prim.material) ?? defaultMaterialId : defaultMaterialId;
+          prim.material != null
+            ? (materialIdByIndex.get(prim.material) ?? defaultMaterialId)
+            : defaultMaterialId;
         descs.push({
           prim,
           worldMatrix: inst.worldMatrix,
@@ -219,8 +232,8 @@ export async function optimizeGlbFileStreaming(
     const decimateTarget =
       options.decimate === false
         ? Infinity
-        : options.decimate?.targetTriangles ?? DEFAULT_DECIMATION_TARGET;
-    const decimateError = options.decimate === false ? 0 : options.decimate?.error ?? 0.05;
+        : (options.decimate?.targetTriangles ?? DEFAULT_DECIMATION_TARGET);
+    const decimateError = options.decimate === false ? 0 : (options.decimate?.error ?? 0.05);
     // Per-bucket decimation toward a global ratio, so the whole scene lands near
     // the triangle budget. Unlike the buffered path's global weld+simplify, the
     // buckets concatenate primitives without welding, so it's a touch less
@@ -280,7 +293,9 @@ export async function optimizeGlbFileStreaming(
         uvs: geom.uvs,
         indices: geom.indices,
         quantize: true,
-        lodIndices: lodConfig ? buildLodIndices(geom.positions, geom.indices, lodConfig) : undefined,
+        lodIndices: lodConfig
+          ? buildLodIndices(geom.positions, geom.indices, lodConfig)
+          : undefined,
       });
       // Stream the chunk straight to the caller's sink when provided so the
       // output set never accumulates in RAM (flat peak); otherwise retain it.
@@ -328,7 +343,8 @@ export async function optimizeGlbFileStreaming(
       await flush(bucket, materialId);
     }
 
-    const bounds = chunkRefs.length > 0 ? unionBounds(chunkRefs.map((c) => c.bounds)) : unionBounds([]);
+    const bounds =
+      chunkRefs.length > 0 ? unionBounds(chunkRefs.map((c) => c.bounds)) : unionBounds([]);
     const manifest: SceneManifest = {
       version: CURRENT_MANIFEST_VERSION,
       generator: options.generator ?? '@viewmark/scene-optimizer@0.1.0',
@@ -383,27 +399,52 @@ async function buildRegistry(
 ): Promise<{
   materials: VmMaterial[];
   materialIdByIndex: Map<number, string>;
-  textures: Map<string, { id: string; bytes: Uint8Array; mimeType: 'image/png' | 'image/jpeg' | 'image/webp'; ext: string }>;
+  textures: Map<
+    string,
+    {
+      id: string;
+      bytes: Uint8Array;
+      mimeType: 'image/png' | 'image/jpeg' | 'image/webp';
+      ext: string;
+    }
+  >;
 }> {
   const json: GltfJson = view.json;
   const materials: VmMaterial[] = [{ id: 'mat_default', baseColorFactor: [0.8, 0.8, 0.8, 1] }];
   const materialIdByIndex = new Map<number, string>();
-  const textures = new Map<string, { id: string; bytes: Uint8Array; mimeType: 'image/png' | 'image/jpeg' | 'image/webp'; ext: string }>();
+  const textures = new Map<
+    string,
+    {
+      id: string;
+      bytes: Uint8Array;
+      mimeType: 'image/png' | 'image/jpeg' | 'image/webp';
+      ext: string;
+    }
+  >();
   const textureByImage = new Map<number, { id: string; ext: string }>();
   let nextTexIdx = 0;
 
-  const extractTexture = async (imageIdx: number, label: string): Promise<{ id: string; ext: string } | null> => {
+  const extractTexture = async (
+    imageIdx: number,
+    label: string,
+  ): Promise<{ id: string; ext: string } | null> => {
     const cached = textureByImage.get(imageIdx);
     if (cached) return cached;
     const image = json.images?.[imageIdx];
     if (!image) return null;
     const support = SUPPORTED_MIME[image.mimeType];
     if (!support) {
-      warnings.push({ code: 'texture.unsupported-mime', message: `Material "${label}" base-color texture skipped: unsupported MIME "${image.mimeType || 'unknown'}".` });
+      warnings.push({
+        code: 'texture.unsupported-mime',
+        message: `Material "${label}" base-color texture skipped: unsupported MIME "${image.mimeType || 'unknown'}".`,
+      });
       return null;
     }
     if (image.bufferView == null) {
-      warnings.push({ code: 'texture.missing-image', message: `Material "${label}" base-color texture had no embedded image data.` });
+      warnings.push({
+        code: 'texture.missing-image',
+        message: `Material "${label}" base-color texture had no embedded image data.`,
+      });
       return null;
     }
     const bv = json.bufferViews[image.bufferView];
@@ -426,7 +467,9 @@ async function buildRegistry(
     const label = gMat.name || id;
     const pbr = gMat.pbrMetallicRoughness ?? {};
     const bc = pbr.baseColorFactor as number[] | undefined;
-    const baseColorFactor: VmMaterial['baseColorFactor'] = bc ? [bc[0]!, bc[1]!, bc[2]!, bc[3]!] : undefined;
+    const baseColorFactor: VmMaterial['baseColorFactor'] = bc
+      ? [bc[0]!, bc[1]!, bc[2]!, bc[3]!]
+      : undefined;
 
     let textureFields = {};
     const bct = pbr.baseColorTexture;
@@ -443,7 +486,13 @@ async function buildRegistry(
         }
       }
     }
-    materials.push({ id, name: gMat.name || undefined, ...(baseColorFactor ? { baseColorFactor } : {}), ...textureFields });
+    materials.push({
+      id,
+      name: gMat.name || undefined,
+      ...(gMat.doubleSided === true ? { doubleSided: true } : {}),
+      ...(baseColorFactor ? { baseColorFactor } : {}),
+      ...textureFields,
+    });
   }
 
   return { materials, materialIdByIndex, textures };

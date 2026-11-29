@@ -6,21 +6,51 @@ import { Document, NodeIO } from '@gltf-transform/core';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { mergeScenePackages, optimizeGlbFile } from '../src';
+import { materialKey } from '../src/merge-packages';
 
 /** GLB with `count` unit cubes of one material at spread-out translations. */
-async function makeBoxesGlb(matName: string, color: [number, number, number, number], count: number): Promise<Uint8Array> {
+async function makeBoxesGlb(
+  matName: string,
+  color: [number, number, number, number],
+  count: number,
+): Promise<Uint8Array> {
   const doc = new Document();
   const buffer = doc.createBuffer();
   doc.createScene('scene');
   const material = doc.createMaterial(matName).setBaseColorFactor(color);
-  const p = new Float32Array([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1]);
-  const idx = new Uint16Array([0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1, 3, 2, 6, 3, 6, 7, 1, 5, 6, 1, 6, 2, 0, 3, 7, 0, 7, 4]);
+  const p = new Float32Array([
+    0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1,
+  ]);
+  const idx = new Uint16Array([
+    0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1, 3, 2, 6, 3, 6, 7, 1, 5, 6, 1, 6, 2, 0, 3,
+    7, 0, 7, 4,
+  ]);
   for (let n = 0; n < count; n++) {
-    const position = doc.createAccessor(`p${n}`).setBuffer(buffer).setType('VEC3').setArray(new Float32Array(p));
-    const indices = doc.createAccessor(`i${n}`).setBuffer(buffer).setType('SCALAR').setArray(new Uint16Array(idx));
-    const prim = doc.createPrimitive().setAttribute('POSITION', position).setIndices(indices).setMaterial(material);
+    const position = doc
+      .createAccessor(`p${n}`)
+      .setBuffer(buffer)
+      .setType('VEC3')
+      .setArray(new Float32Array(p));
+    const indices = doc
+      .createAccessor(`i${n}`)
+      .setBuffer(buffer)
+      .setType('SCALAR')
+      .setArray(new Uint16Array(idx));
+    const prim = doc
+      .createPrimitive()
+      .setAttribute('POSITION', position)
+      .setIndices(indices)
+      .setMaterial(material);
     const mesh = doc.createMesh(`m${n}`).addPrimitive(prim);
-    doc.getRoot().listScenes()[0]!.addChild(doc.createNode(`n${n}`).setMesh(mesh).setTranslation([n * 5, 0, 0]));
+    doc
+      .getRoot()
+      .listScenes()[0]!
+      .addChild(
+        doc
+          .createNode(`n${n}`)
+          .setMesh(mesh)
+          .setTranslation([n * 5, 0, 0]),
+      );
   }
   return new NodeIO().writeBinary(doc);
 }
@@ -28,6 +58,12 @@ async function makeBoxesGlb(matName: string, color: [number, number, number, num
 describe('mergeScenePackages', () => {
   const dir = mkdtempSync(join(tmpdir(), 'vm-merge-test-'));
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  it('deduplicates default and explicit single-sided materials but preserves double-sided ones', () => {
+    const material = { id: 'mat', name: 'Shared material' };
+    expect(materialKey(material)).toBe(materialKey({ ...material, doubleSided: false }));
+    expect(materialKey(material)).not.toBe(materialKey({ ...material, doubleSided: true }));
+  });
 
   it('unions parts, renumbers ids, and de-dups shared materials', async () => {
     const aPath = join(dir, 'a.glb');

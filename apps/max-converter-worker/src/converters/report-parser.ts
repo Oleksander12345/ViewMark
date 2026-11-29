@@ -370,17 +370,12 @@ export function pickEmbeddingAttempts(input: unknown): EmbeddingAttempt[] {
   for (const raw of input) {
     if (!isPlainObject(raw)) continue;
     const labelRaw =
-      typeof raw.label === 'string'
-        ? raw.label
-        : typeof raw.key === 'string'
-          ? raw.key
-          : null;
+      typeof raw.label === 'string' ? raw.label : typeof raw.key === 'string' ? raw.key : null;
     if (!labelRaw) continue;
     const label = stripPathSuffix(labelRaw).slice(0, 120);
     const ok = typeof raw.ok === 'boolean' ? raw.ok : false;
     const detailRaw = typeof raw.detail === 'string' ? raw.detail : '';
-    const detail =
-      detailRaw.length > 0 ? detailRaw.slice(0, MAX_EMBEDDING_DETAIL) : undefined;
+    const detail = detailRaw.length > 0 ? detailRaw.slice(0, MAX_EMBEDDING_DETAIL) : undefined;
     out.push(detail !== undefined ? { label, ok, detail } : { label, ok });
     if (out.length >= MAX_EMBEDDING_ATTEMPTS) break;
   }
@@ -393,7 +388,7 @@ function stripPathSuffix(label: string): string {
   const open = label.indexOf(' (');
   if (open < 0) return label;
   const tail = label.slice(open + 2);
-  if (!/[\\\/:]/.test(tail)) return label; // not a path; keep the parens
+  if (!/[\\/:]/.test(tail)) return label; // not a path; keep the parens
   return label.slice(0, open);
 }
 

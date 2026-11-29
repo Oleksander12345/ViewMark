@@ -37,6 +37,7 @@ export function materialKey(m: VmMaterial): string {
   return JSON.stringify({
     name: m.name ?? null,
     baseColorFactor: m.baseColorFactor ?? null,
+    doubleSided: m.doubleSided ?? false,
     baseColorTextureUri: m.baseColorTextureUri ?? null,
     baseColorTextureMimeType: m.baseColorTextureMimeType ?? null,
     baseColorTextureColorSpace: m.baseColorTextureColorSpace ?? null,
@@ -132,7 +133,8 @@ export function mergeScenePackages(
     for (const w of part.warnings) warnings.push(w);
   }
 
-  const bounds = chunkRefs.length > 0 ? unionBounds(chunkRefs.map((c) => c.bounds)) : unionBounds([]);
+  const bounds =
+    chunkRefs.length > 0 ? unionBounds(chunkRefs.map((c) => c.bounds)) : unionBounds([]);
 
   const manifest: SceneManifest = {
     version: CURRENT_MANIFEST_VERSION,

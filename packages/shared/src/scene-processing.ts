@@ -179,11 +179,7 @@ export type OptimizerFallbackEvent = {
   rssBeforeMb?: number;
   rssAfterMb?: number;
   heapUsedMb?: number;
-  actionTaken:
-    | 'continued_buffered'
-    | 'blocked_by_policy'
-    | 'failed_safe'
-    | 'reroute_required';
+  actionTaken: 'continued_buffered' | 'blocked_by_policy' | 'failed_safe' | 'reroute_required';
   metadataEstimateConfidence?: SceneMetadataFacts['estimateConfidence'];
   metadataRiskSignals?: SceneMetadataFacts['riskSignals'];
 };
@@ -322,9 +318,7 @@ export async function extractSceneMetadataFacts(
     },
     integrity: {
       ...base.integrity,
-      ...(declaredLengthMatchesActual !== undefined
-        ? { declaredLengthMatchesActual }
-        : {}),
+      ...(declaredLengthMatchesActual !== undefined ? { declaredLengthMatchesActual } : {}),
     },
     estimateConfidence: 'medium',
   };
@@ -383,7 +377,7 @@ export async function extractSceneMetadataFacts(
     );
   }
 
-  let json: GltfRoot | null = null;
+  let json: GltfRoot;
   try {
     const jsonBytes = Buffer.from(await input.getRange(20, jsonChunkLength));
     json = JSON.parse(jsonBytes.toString('utf8').trim()) as GltfRoot;
@@ -407,7 +401,11 @@ export async function extractSceneMetadataFacts(
     );
   }
 
-  const chunkInfo = await readGlbChunkSummary(input, 20 + jsonChunkLength, sourceSize ?? declaredLength);
+  const chunkInfo = await readGlbChunkSummary(
+    input,
+    20 + jsonChunkLength,
+    sourceSize ?? declaredLength,
+  );
   const withChunks: SceneMetadataFacts = {
     ...facts,
     glb: {
@@ -462,7 +460,9 @@ function extractGltfFacts(
           integrity: {
             ...base.integrity,
             validJsonChunk: false,
-            errors: [`Could not parse GLTF JSON: ${err instanceof Error ? err.message : String(err)}`],
+            errors: [
+              `Could not parse GLTF JSON: ${err instanceof Error ? err.message : String(err)}`,
+            ],
           },
         },
         'gltf.invalid_json',
@@ -535,7 +535,10 @@ function summarizeGltfJson(json: GltfRoot, facts: SceneMetadataFacts): SceneMeta
     for (const primitive of asArray(mesh.primitives)) {
       if (!isRecord(primitive)) continue;
       primitivesCount += 1;
-      if (isRecord(primitive.extensions) && isRecord(primitive.extensions.KHR_draco_mesh_compression)) {
+      if (
+        isRecord(primitive.extensions) &&
+        isRecord(primitive.extensions.KHR_draco_mesh_compression)
+      ) {
         hasDracoCompression = true;
       }
       const attributes = isRecord(primitive.attributes) ? primitive.attributes : {};
@@ -555,7 +558,8 @@ function summarizeGltfJson(json: GltfRoot, facts: SceneMetadataFacts): SceneMeta
   const hasMeshoptCompression =
     extensionsUsed.includes('EXT_meshopt_compression') ||
     bufferViews.some(
-      (bv) => isRecord(bv) && isRecord(bv.extensions) && isRecord(bv.extensions.EXT_meshopt_compression),
+      (bv) =>
+        isRecord(bv) && isRecord(bv.extensions) && isRecord(bv.extensions.EXT_meshopt_compression),
     );
   const hasQuantization = extensionsUsed.includes('KHR_mesh_quantization');
   const hasInterleavedBufferViews = bufferViews.some((bv) => {
@@ -569,8 +573,12 @@ function summarizeGltfJson(json: GltfRoot, facts: SceneMetadataFacts): SceneMeta
     maxBufferViewByteLength = Math.max(maxBufferViewByteLength, len);
   }
 
-  const embeddedImageCount = images.filter((image) => isRecord(image) && numberValue(image.bufferView) !== undefined).length;
-  const externalImageCount = images.filter((image) => isRecord(image) && typeof image.uri === 'string').length;
+  const embeddedImageCount = images.filter(
+    (image) => isRecord(image) && numberValue(image.bufferView) !== undefined,
+  ).length;
+  const externalImageCount = images.filter(
+    (image) => isRecord(image) && typeof image.uri === 'string',
+  ).length;
   let estimatedCompressedImageBytes = 0;
   for (const image of images) {
     if (!isRecord(image)) continue;
@@ -581,10 +589,20 @@ function summarizeGltfJson(json: GltfRoot, facts: SceneMetadataFacts): SceneMeta
   }
   const missingExternalResources = [
     ...buffers
-      .filter((buffer) => isRecord(buffer) && typeof buffer.uri === 'string' && !String(buffer.uri).startsWith('data:'))
+      .filter(
+        (buffer) =>
+          isRecord(buffer) &&
+          typeof buffer.uri === 'string' &&
+          !String(buffer.uri).startsWith('data:'),
+      )
       .map((buffer) => String((buffer as Record<string, unknown>).uri)),
     ...images
-      .filter((image) => isRecord(image) && typeof image.uri === 'string' && !String(image.uri).startsWith('data:'))
+      .filter(
+        (image) =>
+          isRecord(image) &&
+          typeof image.uri === 'string' &&
+          !String(image.uri).startsWith('data:'),
+      )
       .map((image) => String((image as Record<string, unknown>).uri)),
   ];
 
@@ -730,7 +748,10 @@ export function buildProcessingPlan(
     facts.source?.sizeBytes !== undefined
       ? Math.ceil(facts.source.sizeBytes / MB_BYTES)
       : undefined;
-  const maxSupportedMb = positiveOr(opts.maxSupportedSceneSizeMb, DEFAULT_MAX_SUPPORTED_SCENE_SIZE_MB);
+  const maxSupportedMb = positiveOr(
+    opts.maxSupportedSceneSizeMb,
+    DEFAULT_MAX_SUPPORTED_SCENE_SIZE_MB,
+  );
   if (sizeMb !== undefined && sizeMb > maxSupportedMb) {
     reasonCodes.add('scene.over_supported_size');
     return finalizePlan(
@@ -1080,7 +1101,8 @@ export function checkRuntimeMemorySafety(
   const floor = positiveOr(opts.systemFloorMb, DEFAULT_SYSTEM_FLOOR_MB);
   const ratio = clamp(opts.fastPathSafetyRatio ?? DEFAULT_FAST_PATH_SAFETY_RATIO, 0.1, 1);
   const candidates: number[] = [];
-  if (opts.memoryBudgetMb !== undefined && opts.memoryBudgetMb > 0) candidates.push(opts.memoryBudgetMb);
+  if (opts.memoryBudgetMb !== undefined && opts.memoryBudgetMb > 0)
+    candidates.push(opts.memoryBudgetMb);
   if (opts.totalMemoryMb !== undefined && opts.totalMemoryMb > 0) {
     candidates.push(Math.max(0, opts.totalMemoryMb - floor));
   }

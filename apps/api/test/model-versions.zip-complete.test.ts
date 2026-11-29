@@ -39,7 +39,7 @@ function makeService(kind: ArchiveKind) {
     },
   };
   const files = {
-    exists: vi.fn(async () => true),
+    getUploadedSize: vi.fn(async (): Promise<number | null> => 1024),
     classifyUploadedArchive: vi.fn(async () => kind),
   };
   const processing = {
@@ -55,12 +55,27 @@ function makeService(kind: ArchiveKind) {
     files as never,
     processing as never,
     projects as never,
+    {} as never,
   );
 
   return { service, prisma, files, processing };
 }
 
 describe('ModelVersionsService.completeUpload ZIP classification', () => {
+  it.each([null, 64, 2048])(
+    'rejects a stored size of %s before archive parsing or enqueue',
+    async (size) => {
+      const { service, files, processing } = makeService('gltf');
+      files.getUploadedSize.mockResolvedValueOnce(size);
+
+      await expect(
+        service.completeUpload('workspace_zip', 'project_zip', 'mv_zip'),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(files.classifyUploadedArchive).not.toHaveBeenCalled();
+      expect(processing.enqueueForModelVersion).not.toHaveBeenCalled();
+    },
+  );
+
   it('keeps a max zip as MAX_ARCHIVE and enqueues max conversion', async () => {
     const { service, prisma, files, processing } = makeService('max');
 

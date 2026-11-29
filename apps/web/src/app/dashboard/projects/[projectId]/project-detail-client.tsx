@@ -8,6 +8,7 @@ import type {
   SceneIssueDto,
 } from '@viewmark/contracts';
 import { IN_PROGRESS_STATUSES, type ModelVersionStatus } from '@viewmark/shared';
+import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { api } from '@/lib/api';
@@ -18,6 +19,8 @@ import { DemoChecklist } from './demo-checklist';
 import { IntelligenceOverview } from './intelligence-overview';
 import { SceneIssuesSection } from './scene-issues';
 import { SceneMetadataSection } from './scene-metadata';
+import { ReviewInbox } from './review-inbox';
+import { ShareManagement } from './share-management';
 
 type Props = {
   project: ProjectDto;
@@ -62,12 +65,11 @@ export function ProjectDetailClient({
   const [uploading, setUploading] = useState(false);
   const [uploadPct, setUploadPct] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [shareUrl, setShareUrl] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const commentRequestRevisionRef = useRef(0);
 
   const latest = modelVersions[0];
-  const activeVersion =
-    modelVersions.find((m) => m.id === project.activeModelVersionId) ?? null;
+  const activeVersion = modelVersions.find((m) => m.id === project.activeModelVersionId) ?? null;
   // Show the active version first, fall back to the latest upload so designers
   // can watch the first conversion progress before it becomes active.
   const focusVersionId = project.activeModelVersionId ?? latest?.id ?? null;
@@ -127,6 +129,41 @@ export function ProjectDetailClient({
     return () => clearInterval(id);
   }, [latest, project.id]);
 
+  // Comments are shared review state. Refresh an active project's thread list
+  // on focus and periodically while the tab is visible.
+  useEffect(() => {
+    if (!focusVersionId) {
+      setComments([]);
+      return;
+    }
+    let cancelled = false;
+    const refreshComments = async () => {
+      if (document.visibilityState === 'hidden') return;
+      const requestRevision = ++commentRequestRevisionRef.current;
+      try {
+        const freshComments = await api.listComments(focusVersionId);
+        if (!cancelled && requestRevision === commentRequestRevisionRef.current) {
+          setComments(freshComments);
+        }
+      } catch {
+        // Preserve current review state through a transient failed refresh.
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') void refreshComments();
+    };
+    void refreshComments();
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('focus', onVisibilityChange);
+    const intervalId = window.setInterval(() => void refreshComments(), 8_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('focus', onVisibilityChange);
+    };
+  }, [focusVersionId]);
+
   async function onUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -147,20 +184,11 @@ export function ProjectDetailClient({
     }
   }
 
-  async function onCreateShareLink() {
-    try {
-      const link = await api.createShareLink(project.id, { allowComments: true });
-      const url = `${window.location.origin}/viewer/${link.shareId}`;
-      setShareUrl(url);
-      await navigator.clipboard.writeText(url).catch(() => {});
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create share link');
-    }
-  }
-
-  async function onResolveComment(commentId: string) {
-    const updated = await api.resolveComment(commentId);
-    setComments((prev) => prev.map((c) => (c.id === commentId ? updated : c)));
+  function onCommentUpdated(updated: CommentDto) {
+    // Invalidate a list request that started before this confirmed mutation;
+    // otherwise its stale response could erase a just-posted reply locally.
+    commentRequestRevisionRef.current += 1;
+    setComments((prev) => prev.map((comment) => (comment.id === updated.id ? updated : comment)));
   }
 
   const showMockNotice = activeVersion?.conversionProvider === 'MOCK';
@@ -174,27 +202,32 @@ export function ProjectDetailClient({
             <span aria-hidden className="h-px w-6 bg-ink-200/30" />
             Project review
           </div>
-          <h1 className="mt-1 text-3xl font-semibold tracking-tight text-ink-50">
-            {project.name}
-          </h1>
+          <h1 className="mt-1 text-3xl font-semibold tracking-tight text-ink-50">{project.name}</h1>
           {project.description ? (
-            <p className="mt-1.5 max-w-2xl text-sm text-ink-200/65">
-              {project.description}
-            </p>
+            <p className="mt-1.5 max-w-2xl text-sm text-ink-200/65">{project.description}</p>
           ) : null}
           <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-ink-200/70">
             {activeVersion ? (
               <>
                 <span className="inline-flex items-center gap-1.5">
-                  <span aria-hidden className="text-ink-200/40">Active</span>
+                  <span aria-hidden className="text-ink-200/40">
+                    Active
+                  </span>
                   <span className="font-mono text-ink-100">v{activeVersion.version}</span>
                 </span>
-                <span aria-hidden className="text-ink-200/25">•</span>
+                <span aria-hidden className="text-ink-200/25">
+                  •
+                </span>
                 <span className="rounded border border-ink-700 bg-ink-800/60 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-ink-100">
                   {activeVersion.sourceFormat}
                 </span>
-                <span aria-hidden className="text-ink-200/25">•</span>
-                <StatusBadge status={activeVersion.status} sourceFormat={activeVersion.sourceFormat} />
+                <span aria-hidden className="text-ink-200/25">
+                  •
+                </span>
+                <StatusBadge
+                  status={activeVersion.status}
+                  sourceFormat={activeVersion.sourceFormat}
+                />
               </>
             ) : (
               <span className="rounded border border-ink-700 bg-ink-800/40 px-2 py-1 text-ink-200/55">
@@ -204,11 +237,17 @@ export function ProjectDetailClient({
           </div>
         </div>
 
-        <ShareLinkCallout
-          activeVersionId={project.activeModelVersionId}
-          shareUrl={shareUrl}
-          onCreate={onCreateShareLink}
-        />
+        <div className="flex flex-wrap gap-2">
+          <Link
+            className="vm-btn-secondary min-h-11"
+            href={'/dashboard/projects/' + project.id + '/preview'}
+          >
+            Preview
+          </Link>
+          <a href="#share-management" className="vm-btn-secondary min-h-11">
+            Share
+          </a>
+        </div>
       </header>
 
       {/* ────────── 2. Model & uploads ────────── */}
@@ -221,7 +260,10 @@ export function ProjectDetailClient({
               <span className="text-ink-100">GLTF</span>,{' '}
               <span className="text-ink-100">ZIP (MAX/glTF/OBJ)</span>,{' '}
               <span className="text-ink-100">
-                MAX <span className="ml-0.5 rounded bg-accent-500/15 px-1 text-[9px] font-semibold uppercase tracking-wide text-accent-200">beta</span>
+                MAX{' '}
+                <span className="ml-0.5 rounded bg-accent-500/15 px-1 text-[9px] font-semibold uppercase tracking-wide text-accent-200">
+                  beta
+                </span>
               </span>
             </p>
           </div>
@@ -244,10 +286,12 @@ export function ProjectDetailClient({
 
         {showMockNotice ? (
           <div className="mt-3 flex items-start gap-2 rounded-md border border-accent-500/20 bg-accent-500/10 px-3 py-2 text-xs text-accent-50">
-            <span aria-hidden className="mt-0.5 text-accent-200">ⓘ</span>
+            <span aria-hidden className="mt-0.5 text-accent-200">
+              ⓘ
+            </span>
             <span>
-              Dev only: this project is using a mocked .max conversion result.
-              Real conversion needs a Windows host with 3ds Max.
+              Dev only: this project is using a mocked .max conversion result. Real conversion needs
+              a Windows host with 3ds Max.
             </span>
           </div>
         ) : null}
@@ -320,6 +364,14 @@ export function ProjectDetailClient({
         </div>
       </section>
 
+      <ShareManagement projectId={project.id} ready={activeVersion?.status === 'READY'} />
+
+      <ReviewInbox
+        projectId={project.id}
+        comments={comments.filter((comment) => comment.modelVersionId === focusVersionId)}
+        onCommentUpdated={onCommentUpdated}
+      />
+
       {/* ────────── 3. Intelligence Overview (single-glance status) ────────── */}
       <IntelligenceOverview
         project={project}
@@ -353,116 +405,6 @@ export function ProjectDetailClient({
         refreshKey={`${focusVersionId ?? ''}|${latest?.status ?? ''}|${latest?.updatedAt ?? ''}`}
       />
 
-      {/* ────────── 8. Client Review Link details ────────── */}
-      <section className="vm-card vm-card-body">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="vm-section-title">Client Review Link</h2>
-            <p className="vm-section-hint">
-              A public viewer URL clients can open without an account.
-              Available once the model is ready.
-            </p>
-          </div>
-          <button
-            onClick={onCreateShareLink}
-            disabled={!project.activeModelVersionId}
-            className="vm-btn-secondary"
-          >
-            {shareUrl ? 'Recreate link' : 'Create share link'}
-          </button>
-        </div>
-        {shareUrl ? (
-          <div className="mt-3 flex flex-wrap items-center gap-2 rounded-md border border-status-ready-500/20 bg-status-ready-900/30 px-3 py-2 text-xs">
-            <span aria-hidden className="text-status-ready-300">↗</span>
-            <a
-              href={shareUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="break-all font-mono text-status-ready-100 hover:underline"
-            >
-              {shareUrl}
-            </a>
-            <span className="text-status-ready-300/65">copied to clipboard</span>
-          </div>
-        ) : !project.activeModelVersionId ? (
-          <p className="mt-3 text-xs text-ink-200/55">
-            Becomes available once the first model finishes processing.
-          </p>
-        ) : null}
-      </section>
-
-      {/* ────────── 9. Comments from the viewer ────────── */}
-      <section className="vm-card vm-card-body">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <h2 className="vm-section-title">Client comments</h2>
-            <p className="vm-section-hint">
-              Notes left on the model in the viewer. Each comment is pinned to
-              a mesh + 3D position.
-            </p>
-          </div>
-          {comments.length > 0 ? (
-            <span className="rounded-md border border-ink-700 bg-ink-800/40 px-2 py-1 text-[11px] text-ink-200/70">
-              {comments.length} {comments.length === 1 ? 'comment' : 'comments'}
-            </span>
-          ) : null}
-        </div>
-        {comments.length === 0 ? (
-          <div className="vm-card-empty mt-3 px-4 py-6 text-center">
-            <p className="text-sm font-medium text-ink-100">No comments yet</p>
-            <p className="mx-auto mt-1 max-w-md text-xs text-ink-200/60">
-              Comments appear here as clients drop pins in the viewer. Open the
-              Client Review Link above and click anywhere on the model.
-            </p>
-          </div>
-        ) : (
-          <ul className="vm-row-divider mt-3">
-            {comments.map((c) => (
-              <li key={c.id} className="flex items-start justify-between gap-4 py-3">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2 text-sm">
-                    <span
-                      aria-hidden
-                      className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold ${
-                        c.resolved
-                          ? 'bg-status-ready-500/80 text-white'
-                          : 'bg-status-processing-400/95 text-ink-950'
-                      }`}
-                    >
-                      {(c.authorName ?? 'A').slice(0, 1).toUpperCase()}
-                    </span>
-                    <span className="font-medium text-ink-100">
-                      {c.authorName ?? 'Anonymous'}
-                    </span>
-                    <span className="text-xs text-ink-200/45">
-                      {new Date(c.createdAt).toLocaleString()}
-                    </span>
-                    {c.resolved ? (
-                      <span className="rounded border border-status-ready-500/30 bg-status-ready-900/40 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-status-ready-300">
-                        resolved
-                      </span>
-                    ) : null}
-                  </div>
-                  <p className="mt-1 text-sm text-ink-100/95">{c.body}</p>
-                  <p className="mt-1 text-[11px] text-ink-200/40">
-                    {c.meshName ? `mesh: ${c.meshName} · ` : ''}
-                    <span className="font-mono">
-                      {c.position.x.toFixed(2)}, {c.position.y.toFixed(2)},{' '}
-                      {c.position.z.toFixed(2)}
-                    </span>
-                  </p>
-                </div>
-                {!c.resolved ? (
-                  <button onClick={() => onResolveComment(c.id)} className="vm-btn-ghost">
-                    Resolve
-                  </button>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
       {/* Dev-only: only visible with ?dev=1 */}
       <DemoChecklist
         project={project}
@@ -480,7 +422,6 @@ export function ProjectDetailClient({
     </div>
   );
 }
-
 // ---------------------------------------------------------------------------
 
 /**
@@ -520,8 +461,7 @@ const STATUS_STYLES: Record<
     dot: 'bg-status-ready-400',
   },
   FAILED: {
-    wrapper:
-      'bg-status-failed-900/40 text-status-failed-300 border-status-failed-500/30',
+    wrapper: 'bg-status-failed-900/40 text-status-failed-300 border-status-failed-500/30',
     dot: 'bg-status-failed-400',
   },
 };
@@ -559,33 +499,5 @@ function StatusBadge({
       ) : null}
       {statusLabel(status, sourceFormat)}
     </span>
-  );
-}
-
-function ShareLinkCallout({
-  activeVersionId,
-  shareUrl,
-  onCreate,
-}: {
-  activeVersionId: string | null;
-  shareUrl: string | null;
-  onCreate: () => Promise<void>;
-}) {
-  if (!activeVersionId) {
-    return (
-      <span className="inline-flex items-center gap-2 rounded-md border border-ink-700 bg-ink-800/40 px-3 py-1.5 text-xs text-ink-200/60">
-        <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-status-disabled-400" />
-        Client Review Link available when ready
-      </span>
-    );
-  }
-  return (
-    <button
-      onClick={onCreate}
-      className="inline-flex items-center gap-1.5 rounded-md bg-status-ready-500 px-3 py-1.5 text-xs font-semibold tracking-tight text-ink-950 shadow-card transition hover:bg-status-ready-400"
-    >
-      <span aria-hidden>↗</span>
-      {shareUrl ? 'Recreate Client Review Link' : 'Create Client Review Link'}
-    </button>
   );
 }

@@ -2,7 +2,13 @@ import 'dotenv/config';
 
 import { createAiSummaryProvider } from '@viewmark/ai-summary';
 import { prisma, startProcessingHeartbeat } from '@viewmark/db';
-import { JOB_NAMES, QUEUE_NAMES, type ConversionMode } from '@viewmark/shared';
+import {
+  buildRedisConnectionOptions,
+  describeRedisConnection,
+  JOB_NAMES,
+  QUEUE_NAMES,
+  type ConversionMode,
+} from '@viewmark/shared';
 import { createStorageFromEnv } from '@viewmark/storage';
 import { Worker, type Job } from 'bullmq';
 import { resolve } from 'node:path';
@@ -15,9 +21,7 @@ function resolveMode(): ConversionMode {
   const raw = (process.env.MAX_CONVERTER_MODE ?? 'mock').toLowerCase();
   if (raw === 'windows-local') return 'windows-local';
   if (raw === 'mock') return 'mock';
-  throw new Error(
-    `Unknown MAX_CONVERTER_MODE="${raw}". Use "mock" or "windows-local".`,
-  );
+  throw new Error(`Unknown MAX_CONVERTER_MODE="${raw}". Use "mock" or "windows-local".`);
 }
 
 async function main(): Promise<void> {
@@ -25,7 +29,7 @@ async function main(): Promise<void> {
   // Provider built once at startup. Falls back to noop when no key /
   // AI_SUMMARY_DISABLED=true so we never crash a converter on an env mismatch.
   const aiSummary = createAiSummaryProvider(process.env);
-  // eslint-disable-next-line no-console
+
   console.log(
     JSON.stringify({
       ts: new Date().toISOString(),
@@ -73,11 +77,7 @@ async function main(): Promise<void> {
       }
     },
     {
-      connection: {
-        host: process.env.REDIS_HOST ?? 'localhost',
-        port: Number(process.env.REDIS_PORT ?? 6379),
-        password: process.env.REDIS_PASSWORD || undefined,
-      },
+      connection: buildRedisConnectionOptions(process.env),
       concurrency: Number(process.env.MAX_CONVERTER_CONCURRENCY ?? 1),
       // A 3ds Max conversion of a large .max can take many minutes (the 1GB
       // stress file took ~11 min) and, under memory pressure, the BullMQ
@@ -89,7 +89,6 @@ async function main(): Promise<void> {
   );
 
   worker.on('completed', (job) => {
-    // eslint-disable-next-line no-console
     console.log(
       JSON.stringify({
         ts: new Date().toISOString(),
@@ -106,7 +105,6 @@ async function main(): Promise<void> {
     );
   });
   worker.on('failed', (job, err) => {
-    // eslint-disable-next-line no-console
     console.error(
       JSON.stringify({
         ts: new Date().toISOString(),
@@ -124,11 +122,11 @@ async function main(): Promise<void> {
     );
   });
 
-  // eslint-disable-next-line no-console
-  console.log(`[max-converter] started in mode="${mode}", waiting for jobs...`);
+  console.log(
+    `[max-converter] started in mode="${mode}" redis=${describeRedisConnection(process.env)}, waiting for jobs...`,
+  );
 
   const shutdown = async () => {
-    // eslint-disable-next-line no-console
     console.log('[max-converter] shutting down...');
     await worker.close();
     await prisma.$disconnect();

@@ -2,7 +2,7 @@ import { createReadStream, statSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 
 import { logJob } from '../log';
-import { enqueueModelProcessing } from '../queue';
+import { enqueueModelProcessing, queueConnectionFromEnv } from '../queue';
 import { markConverted, markConverting, markFailed } from './state';
 import type { ConversionResult, ConverterDeps } from './types';
 
@@ -118,15 +118,7 @@ export async function convertMockJob({
       runResult,
       contextPatch: { outputFileSize: sampleSize },
     });
-    await enqueueModelProcessing(
-      prisma,
-      {
-        host: env.REDIS_HOST ?? 'localhost',
-        port: Number(env.REDIS_PORT ?? 6379),
-        password: env.REDIS_PASSWORD || undefined,
-      },
-      modelVersionId,
-    );
+    await enqueueModelProcessing(prisma, queueConnectionFromEnv(env), modelVersionId);
 
     const finishedAt = new Date();
     logJob({

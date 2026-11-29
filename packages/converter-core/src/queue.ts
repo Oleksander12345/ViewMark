@@ -1,5 +1,10 @@
 import type { PrismaClient } from '@viewmark/db';
-import { JOB_TYPE_ROUTES, modelProcessingQueueJobId } from '@viewmark/shared';
+import {
+  buildRedisConnectionOptions,
+  JOB_TYPE_ROUTES,
+  modelProcessingQueueJobId,
+  type RedisConnectionOptions,
+} from '@viewmark/shared';
 import { Queue } from 'bullmq';
 
 import type { ConversionJobData } from './types';
@@ -10,15 +15,11 @@ import type { ConversionJobData } from './types';
  * (optimize → scene package → analyze → READY) — converters never finalize
  * a version themselves.
  */
-export type QueueConnection = { host: string; port: number; password?: string };
+export type QueueConnection = RedisConnectionOptions;
 
-/** Read the worker's Redis connection from env (same knobs as every worker). */
+/** Read the worker's Redis connection from env (standalone or Sentinel). */
 export function queueConnectionFromEnv(env: NodeJS.ProcessEnv): QueueConnection {
-  return {
-    host: env.REDIS_HOST ?? 'localhost',
-    port: Number(env.REDIS_PORT ?? 6379),
-    password: env.REDIS_PASSWORD || undefined,
-  };
+  return buildRedisConnectionOptions(env);
 }
 
 let _queue: Queue<ConversionJobData> | undefined;

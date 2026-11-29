@@ -47,7 +47,9 @@ export function RegisterForm() {
   return (
     <div className="space-y-6">
       <div className="text-center">
-        <h1 className="text-2xl font-semibold tracking-tight text-ink-50">Create a ViewMark account</h1>
+        <h1 className="text-2xl font-semibold tracking-tight text-ink-50">
+          Create a ViewMark account
+        </h1>
         <p className="mt-1 text-sm text-ink-200/60">
           Already have one?{' '}
           <Link href="/login" className="text-accent-300 hover:text-accent-200">

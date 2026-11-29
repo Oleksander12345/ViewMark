@@ -68,6 +68,7 @@ const IDENTITY_MAT4 = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0
 
 export type GpuMaterial = {
   id: string;
+  doubleSided: boolean;
   /** Uniform buffer (vec4 baseColor + u32 hasTexture + pad → 32 bytes). */
   uniformBuffer: GPUBuffer;
   bindGroup: GPUBindGroup;
@@ -192,7 +193,8 @@ export function buildGpuChunk(device: GPUDevice, src: ChunkSource): GpuChunk {
       const o = i * 16;
       instanceCenters[i * 3] = m[o]! * lcx + m[o + 4]! * lcy + m[o + 8]! * lcz + m[o + 12]!;
       instanceCenters[i * 3 + 1] = m[o + 1]! * lcx + m[o + 5]! * lcy + m[o + 9]! * lcz + m[o + 13]!;
-      instanceCenters[i * 3 + 2] = m[o + 2]! * lcx + m[o + 6]! * lcy + m[o + 10]! * lcz + m[o + 14]!;
+      instanceCenters[i * 3 + 2] =
+        m[o + 2]! * lcx + m[o + 6]! * lcy + m[o + 10]! * lcz + m[o + 14]!;
       const s0 = Math.hypot(m[o]!, m[o + 1]!, m[o + 2]!);
       const s1 = Math.hypot(m[o + 4]!, m[o + 5]!, m[o + 6]!);
       const s2 = Math.hypot(m[o + 8]!, m[o + 9]!, m[o + 10]!);
@@ -319,6 +321,7 @@ export function createMaterial(
 
   return {
     id: material.id,
+    doubleSided: material.doubleSided ?? false,
     uniformBuffer,
     bindGroup,
     textureUri,
@@ -460,13 +463,22 @@ function makeIndexBuffer(
 
 /** Local-space bounding sphere [cx, cy, cz, radius] from a positions array. */
 function localSphere(positions: Float32Array): [number, number, number, number] {
-  let mnx = Infinity, mny = Infinity, mnz = Infinity;
-  let mxx = -Infinity, mxy = -Infinity, mxz = -Infinity;
+  let mnx = Infinity,
+    mny = Infinity,
+    mnz = Infinity;
+  let mxx = -Infinity,
+    mxy = -Infinity,
+    mxz = -Infinity;
   for (let i = 0; i < positions.length; i += 3) {
-    const x = positions[i]!, y = positions[i + 1]!, z = positions[i + 2]!;
-    if (x < mnx) mnx = x; if (x > mxx) mxx = x;
-    if (y < mny) mny = y; if (y > mxy) mxy = y;
-    if (z < mnz) mnz = z; if (z > mxz) mxz = z;
+    const x = positions[i]!,
+      y = positions[i + 1]!,
+      z = positions[i + 2]!;
+    if (x < mnx) mnx = x;
+    if (x > mxx) mxx = x;
+    if (y < mny) mny = y;
+    if (y > mxy) mxy = y;
+    if (z < mnz) mnz = z;
+    if (z > mxz) mxz = z;
   }
   return [
     (mnx + mxx) / 2,

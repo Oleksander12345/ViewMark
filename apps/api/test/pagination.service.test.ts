@@ -47,7 +47,11 @@ describe('paginated dashboard lists', () => {
   it('uses default model-version pagination and hasMore via limit plus one', async () => {
     const prisma = {
       modelVersion: {
-        findMany: vi.fn(async () => [modelVersion('mv1', 3), modelVersion('mv2', 2), modelVersion('mv3', 1)]),
+        findMany: vi.fn(async () => [
+          modelVersion('mv1', 3),
+          modelVersion('mv2', 2),
+          modelVersion('mv3', 1),
+        ]),
       },
     };
     const projects = { get: vi.fn(async () => ({ id: 'p1' })) };
@@ -56,6 +60,7 @@ describe('paginated dashboard lists', () => {
       {} as never,
       {} as never,
       projects as never,
+      {} as never,
     );
 
     const page = await service.listByProjectPaginated('w1', 'p1', { limit: 2, offset: 0 });
@@ -76,6 +81,7 @@ describe('paginated dashboard lists', () => {
       {} as never,
       {} as never,
       { get: vi.fn(async () => ({ id: 'p1' })) } as never,
+      {} as never,
     );
 
     await expect(

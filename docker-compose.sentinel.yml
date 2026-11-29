@@ -1,0 +1,91 @@
+# =============================================================================
+# ViewMark — Redis Sentinel dev/staging example (H1 Redis SPOF baseline).
+#
+#   1 master + 2 replicas + 3 sentinels.
+#
+# Standalone Redis (docker-compose.yml) stays the default for local dev. Use
+# THIS file to exercise/validate failover. NO secrets are committed here; add a
+# requirepass/masterauth + sentinel auth before any shared/staging use.
+#
+#   Run:   docker compose -f docker-compose.sentinel.yml up -d
+#   App:   REDIS_MODE=sentinel
+#          REDIS_SENTINEL_MASTER_NAME=viewmark-master
+#          REDIS_SENTINELS=localhost:26379,localhost:26380,localhost:26381
+#
+# See docs/redis-sentinel.md for the full run path, the host-networking caveat,
+# and the kill-the-master failover drill.
+# =============================================================================
+
+services:
+  redis-master:
+    image: redis:7-alpine
+    container_name: viewmark-redis-master
+    command: ['redis-server', '--appendonly', 'yes']
+    ports:
+      - '6379:6379'
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis-replica-1:
+    image: redis:7-alpine
+    container_name: viewmark-redis-replica-1
+    command: ['redis-server', '--replicaof', 'redis-master', '6379', '--appendonly', 'yes']
+    depends_on:
+      redis-master:
+        condition: service_healthy
+    ports:
+      - '6380:6379'
+
+  redis-replica-2:
+    image: redis:7-alpine
+    container_name: viewmark-redis-replica-2
+    command: ['redis-server', '--replicaof', 'redis-master', '6379', '--appendonly', 'yes']
+    depends_on:
+      redis-master:
+        condition: service_healthy
+    ports:
+      - '6381:6379'
+
+  # Sentinels copy the read-only mounted config to a writable path first, since
+  # Sentinel rewrites its own config file as it discovers replicas/failover.
+  redis-sentinel-1:
+    image: redis:7-alpine
+    container_name: viewmark-redis-sentinel-1
+    command: sh -c "cp /etc/redis/sentinel.conf /tmp/sentinel.conf && redis-sentinel /tmp/sentinel.conf"
+    volumes:
+      - ./docker/redis-sentinel/sentinel.conf:/etc/redis/sentinel.conf:ro
+    depends_on:
+      - redis-master
+      - redis-replica-1
+      - redis-replica-2
+    ports:
+      - '26379:26379'
+
+  redis-sentinel-2:
+    image: redis:7-alpine
+    container_name: viewmark-redis-sentinel-2
+    command: sh -c "cp /etc/redis/sentinel.conf /tmp/sentinel.conf && redis-sentinel /tmp/sentinel.conf"
+    volumes:
+      - ./docker/redis-sentinel/sentinel.conf:/etc/redis/sentinel.conf:ro
+    depends_on:
+      - redis-master
+      - redis-replica-1
+      - redis-replica-2
+    ports:
+      - '26380:26379'
+
+  redis-sentinel-3:
+    image: redis:7-alpine
+    container_name: viewmark-redis-sentinel-3
+    command: sh -c "cp /etc/redis/sentinel.conf /tmp/sentinel.conf && redis-sentinel /tmp/sentinel.conf"
+    volumes:
+      - ./docker/redis-sentinel/sentinel.conf:/etc/redis/sentinel.conf:ro
+    depends_on:
+      - redis-master
+      - redis-replica-1
+      - redis-replica-2
+    ports:
+      - '26381:26379'

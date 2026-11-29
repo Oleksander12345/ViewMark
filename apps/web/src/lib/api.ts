@@ -55,7 +55,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
     credentials: 'include',
     headers: {
-      ...(init?.body && !(init.body instanceof FormData) ? { 'content-type': 'application/json' } : {}),
+      ...(init?.body && !(init.body instanceof FormData)
+        ? { 'content-type': 'application/json' }
+        : {}),
       ...(init?.headers ?? {}),
     },
     cache: 'no-store',
@@ -91,7 +93,9 @@ async function requestWithStatus<T>(
     ...init,
     credentials: 'include',
     headers: {
-      ...(init?.body && !(init.body instanceof FormData) ? { 'content-type': 'application/json' } : {}),
+      ...(init?.body && !(init.body instanceof FormData)
+        ? { 'content-type': 'application/json' }
+        : {}),
       ...(init?.headers ?? {}),
     },
     cache: 'no-store',
@@ -123,6 +127,7 @@ function putFileToSignedUrl(
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open(upload.method, upload.url);
+    xhr.withCredentials = upload.credentials === 'include';
     for (const [key, value] of Object.entries(upload.headers ?? {})) {
       xhr.setRequestHeader(key, value);
     }
@@ -154,8 +159,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(input),
     }),
-  logout: () =>
-    request<void>('/auth/logout', { method: 'POST' }),
+  logout: () => request<void>('/auth/logout', { method: 'POST' }),
   /** Returns the authenticated session; throws ApiError(401) for anon. */
   me: () => request<AuthSessionDto>('/auth/me'),
 
@@ -216,10 +220,10 @@ export const api = {
     const MAX_WAITS = 240; // ~20 min ceiling, then surface the error
     for (let attempt = 0; ; attempt++) {
       try {
-        init = await request<InitUploadResponseDto>(
-          `/projects/${projectId}/model-versions/init`,
-          { method: 'POST', body: initBody },
-        );
+        init = await request<InitUploadResponseDto>(`/projects/${projectId}/model-versions/init`, {
+          method: 'POST',
+          body: initBody,
+        });
         break;
       } catch (e) {
         if (e instanceof ApiError && e.status === 429 && attempt < MAX_WAITS) {
@@ -288,9 +292,15 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(input),
     }),
+  listShareLinks: (projectId: string) =>
+    request<ShareLinkDto[]>(`/projects/${projectId}/share-links`),
+  revokeShareLink: (projectId: string, shareId: string) =>
+    request<void>(`/projects/${projectId}/share-links/${shareId}/revoke`, { method: 'PATCH' }),
   resolveShare: (shareId: string) => request<ViewerPayloadDto>(`/share-links/${shareId}`),
   getShareIssuesPage: (shareId: string, page = 1, pageSize = 100) =>
-    request<ViewerIssuesPageDto>(`/share-links/${shareId}/issues?page=${page}&pageSize=${pageSize}`),
+    request<ViewerIssuesPageDto>(
+      `/share-links/${shareId}/issues?page=${page}&pageSize=${pageSize}`,
+    ),
 
   // Comments
   listComments: (modelVersionId: string) =>
@@ -300,6 +310,18 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(input),
     }),
+  listShareComments: (shareId: string, modelVersionId: string) =>
+    request<CommentDto[]>(
+      `/share-links/${shareId}/comments?modelVersionId=${encodeURIComponent(modelVersionId)}`,
+    ),
+  createShareComment: (shareId: string, modelVersionId: string, input: CreateCommentInput) =>
+    request<CommentDto>(
+      `/share-links/${shareId}/comments?modelVersionId=${encodeURIComponent(modelVersionId)}`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      },
+    ),
   updateComment: (commentId: string, input: UpdateCommentInput) =>
     request<CommentDto>(`/comments/${commentId}`, {
       method: 'PATCH',
@@ -309,6 +331,11 @@ export const api = {
     request<CommentDto>(`/comments/${commentId}/resolve`, { method: 'PATCH' }),
   addReply: (commentId: string, input: CreateReplyInput) =>
     request<CommentReplyDto>(`/comments/${commentId}/replies`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  addShareReply: (shareId: string, commentId: string, input: CreateReplyInput) =>
+    request<CommentReplyDto>(`/share-links/${shareId}/comments/${commentId}/replies`, {
       method: 'POST',
       body: JSON.stringify(input),
     }),

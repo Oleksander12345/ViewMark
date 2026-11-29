@@ -1,11 +1,7 @@
 'use client';
 
 import type { SceneIssueDto } from '@viewmark/contracts';
-import type {
-  SceneIssueSeverity,
-  SceneIssueSource,
-  SceneIssueStatus,
-} from '@viewmark/shared';
+import type { SceneIssueSeverity, SceneIssueSource, SceneIssueStatus } from '@viewmark/shared';
 import { useMemo, useState } from 'react';
 
 import { api } from '@/lib/api';
@@ -76,10 +72,7 @@ export function SceneIssuesSection({ modelVersionId, issues, onIssuesChanged }: 
     (i) => !(i.source === 'AI' && i.type === 'ai.summary'),
   ).length;
 
-  async function applyAction(
-    action: 'resolve' | 'ignore' | 'reopen',
-    issueId: string,
-  ) {
+  async function applyAction(action: 'resolve' | 'ignore' | 'reopen', issueId: string) {
     const fn =
       action === 'resolve'
         ? api.resolveSceneIssue
@@ -91,16 +84,13 @@ export function SceneIssuesSection({ modelVersionId, issues, onIssuesChanged }: 
   }
 
   return (
-    <section
-      aria-label="Design QA"
-      className="vm-card vm-card-body"
-    >
+    <section aria-label="Design QA" className="vm-card vm-card-body">
       <header className="flex flex-wrap items-baseline justify-between gap-3">
         <div>
           <h2 className="vm-section-title">Design QA</h2>
           <p className="vm-section-hint">
-            Issues detected by the deterministic scene analyzer. The AI
-            Review Summary is shown separately above.
+            Issues detected by the deterministic scene analyzer. The AI Review Summary is shown
+            separately above.
           </p>
         </div>
         {modelVersionId ? (

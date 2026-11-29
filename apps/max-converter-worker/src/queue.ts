@@ -1,5 +1,12 @@
 import type { PrismaClient } from '@viewmark/db';
-import { JOB_NAMES, JOB_TYPE_ROUTES, QUEUE_NAMES, modelProcessingQueueJobId } from '@viewmark/shared';
+import {
+  buildRedisConnectionOptions,
+  JOB_NAMES,
+  JOB_TYPE_ROUTES,
+  QUEUE_NAMES,
+  modelProcessingQueueJobId,
+  type RedisConnectionOptions,
+} from '@viewmark/shared';
 import { Queue } from 'bullmq';
 
 /**
@@ -9,7 +16,12 @@ import { Queue } from 'bullmq';
  * here. This is what closes the gap where converted MAX models reached READY
  * with no scene package.
  */
-export type QueueConnection = { host: string; port: number; password?: string };
+export type QueueConnection = RedisConnectionOptions;
+
+/** Read the Redis connection from env (standalone or Sentinel). */
+export function queueConnectionFromEnv(env: NodeJS.ProcessEnv): QueueConnection {
+  return buildRedisConnectionOptions(env);
+}
 
 type ModelProcessingJobData = { modelVersionId: string; processingJobId: string };
 

@@ -1,10 +1,4 @@
-import {
-  ArcRotateCamera,
-  Engine,
-  Scene,
-  Vector3,
-  WebGPUEngine,
-} from '@babylonjs/core';
+import { ArcRotateCamera, Engine, Scene, Vector3, WebGPUEngine } from '@babylonjs/core';
 
 import { addDefaultLighting } from './lighting';
 import { setStudioBackground } from './helpers';
@@ -24,8 +18,12 @@ export type ViewerEngine = {
  * (target/radius/limits) is set by `frameCameraOnBounds` after the model
  * loads, because we don't know the model's scale until then.
  */
-export async function createViewerEngine(canvas: HTMLCanvasElement): Promise<ViewerEngine> {
+export async function createViewerEngine(
+  canvas: HTMLCanvasElement,
+  options: { preferWebGPU?: boolean } = {},
+): Promise<ViewerEngine> {
   const useWebGPU =
+    options.preferWebGPU !== false &&
     typeof navigator !== 'undefined' &&
     'gpu' in navigator &&
     (await WebGPUEngine.IsSupportedAsync);

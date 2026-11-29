@@ -1,7 +1,12 @@
 import 'dotenv/config';
 
 import { prisma, startProcessingHeartbeat } from '@viewmark/db';
-import { JOB_NAMES, QUEUE_NAMES } from '@viewmark/shared';
+import {
+  buildRedisConnectionOptions,
+  describeRedisConnection,
+  JOB_NAMES,
+  QUEUE_NAMES,
+} from '@viewmark/shared';
 import { createStorageFromEnv } from '@viewmark/storage';
 import { Worker, type Job } from 'bullmq';
 import { resolve } from 'node:path';
@@ -51,11 +56,7 @@ async function main(): Promise<void> {
       }
     },
     {
-      connection: {
-        host: process.env.REDIS_HOST ?? 'localhost',
-        port: Number(process.env.REDIS_PORT ?? 6379),
-        password: process.env.REDIS_PASSWORD || undefined,
-      },
+      connection: buildRedisConnectionOptions(process.env),
       concurrency: Number(process.env.DCC_CONVERTER_CONCURRENCY ?? 1),
       // Hold the lock past the conversion timeout so a long CLI run is never
       // flagged "stalled" and re-run in parallel with itself.
@@ -64,7 +65,6 @@ async function main(): Promise<void> {
   );
 
   worker.on('completed', (job) => {
-    // eslint-disable-next-line no-console
     console.log(
       JSON.stringify({
         ts: new Date().toISOString(),
@@ -81,7 +81,6 @@ async function main(): Promise<void> {
     );
   });
   worker.on('failed', (job, err) => {
-    // eslint-disable-next-line no-console
     console.error(
       JSON.stringify({
         ts: new Date().toISOString(),
@@ -99,13 +98,11 @@ async function main(): Promise<void> {
     );
   });
 
-  // eslint-disable-next-line no-console
   console.log(
-    `[dcc-converter] started in mode="${process.env.DCC_CONVERTER_MODE ?? 'mock'}", waiting for jobs...`,
+    `[dcc-converter] started in mode="${process.env.DCC_CONVERTER_MODE ?? 'mock'}" redis=${describeRedisConnection(process.env)}, waiting for jobs...`,
   );
 
   const shutdown = async () => {
-    // eslint-disable-next-line no-console
     console.log('[dcc-converter] shutting down...');
     await worker.close();
     await prisma.$disconnect();

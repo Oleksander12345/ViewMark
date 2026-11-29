@@ -1,4 +1,9 @@
-import { BadRequestException, Inject, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import {
   ALLOWED_MODEL_EXTENSIONS,
   classifyArchiveEntries,
@@ -161,6 +166,16 @@ export class FilesService {
     return this.storage.exists(key);
   }
 
+  async getUploadedSize(key: string): Promise<number | null> {
+    try {
+      return await this.storage.getSize(key);
+    } catch (cause) {
+      throw new ServiceUnavailableException('Upload storage is temporarily unavailable.', {
+        cause,
+      });
+    }
+  }
+
   /**
    * Classify an uploaded `.zip` without downloading it: read the ZIP's
    * central directory via ranged reads and look at the entry names.
@@ -192,8 +207,8 @@ export class FilesService {
     }
   }
 
-  async getPublicUrl(key: string): Promise<string> {
-    return this.storage.getPublicUrl(key);
+  async read(key: string) {
+    return this.storage.get(key);
   }
 
   /**

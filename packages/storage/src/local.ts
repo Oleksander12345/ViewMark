@@ -1,8 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, rm, stat } from 'node:fs/promises';
+import { mkdir, rename, rm, stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { Readable } from 'node:stream';
+import { Readable, Transform } from 'node:stream';
 
 import type {
   PutObjectInput,
@@ -11,6 +12,8 @@ import type {
   StorageAdapter,
   StorageObject,
 } from './types';
+
+export class UploadSizeLimitError extends Error {}
 
 export type LocalStorageOptions = {
   /** Absolute path where files are stored. */
@@ -58,9 +61,33 @@ export class LocalStorageAdapter implements StorageAdapter {
     return { key: input.key, size: s.size };
   }
 
-  async get(
-    key: string,
-  ): Promise<{ body: Readable; size: number; contentType?: string }> {
+  async putBounded(key: string, body: Readable, maxBytes: number): Promise<StorageObject> {
+    const fullPath = this.resolvePath(key);
+    const temporaryPath = fullPath + '.' + randomUUID() + '.upload';
+    let size = 0;
+    const counter = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        size += chunk.length;
+        if (size > maxBytes) {
+          callback(new UploadSizeLimitError('Upload exceeds its reserved size'));
+          return;
+        }
+        callback(null, chunk);
+      },
+    });
+
+    await mkdir(dirname(fullPath), { recursive: true });
+    try {
+      await pipeline(body, counter, createWriteStream(temporaryPath, { flags: 'wx' }));
+      await rename(temporaryPath, fullPath);
+      return { key, size };
+    } catch (error) {
+      await rm(temporaryPath, { force: true });
+      throw error;
+    }
+  }
+
+  async get(key: string): Promise<{ body: Readable; size: number; contentType?: string }> {
     const fullPath = this.resolvePath(key);
     const s = await stat(fullPath);
     return { body: createReadStream(fullPath), size: s.size };
@@ -89,6 +116,16 @@ export class LocalStorageAdapter implements StorageAdapter {
     }
   }
 
+  async getSize(key: string): Promise<number | null> {
+    try {
+      const entry = await stat(this.resolvePath(key));
+      return entry.isFile() ? entry.size : null;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return null;
+      throw error;
+    }
+  }
+
   async getPublicUrl(key: string): Promise<string> {
     return `${this.publicBaseUrl}/${key.replace(/^\/+/, '')}`;
   }
@@ -105,6 +142,7 @@ export class LocalStorageAdapter implements StorageAdapter {
     return {
       url: `${this.uploadBaseUrl}/${encodedKey}`,
       method: 'PUT',
+      credentials: 'include',
       headers: input.contentType ? { 'content-type': input.contentType } : undefined,
     };
   }

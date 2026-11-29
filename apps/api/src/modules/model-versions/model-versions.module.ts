@@ -10,6 +10,7 @@ import { ModelVersionsController } from './model-versions.controller';
 import { ModelVersionsService } from './model-versions.service';
 import { ProcessingTriggerController } from './processing-trigger.controller';
 import { SceneAnalysisController } from './scene-analysis.controller';
+import { UploadVersionsRepository } from './upload-versions.repository';
 
 @Module({
   imports: [AuthModule, FilesModule, ProcessingModule, ProjectsModule],
@@ -20,7 +21,7 @@ import { SceneAnalysisController } from './scene-analysis.controller';
     SceneAnalysisController,
     LocalUploadController,
   ],
-  providers: [ModelVersionsService],
+  providers: [ModelVersionsService, UploadVersionsRepository],
   exports: [ModelVersionsService],
 })
 export class ModelVersionsModule {}

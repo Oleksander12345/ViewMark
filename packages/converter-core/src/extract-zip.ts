@@ -150,8 +150,8 @@ export async function extractZipArchive(
 
 export function isSafeEntryName(name: string): boolean {
   if (!name) return false;
-  if (/\x00/.test(name)) return false;
-  if (/^[A-Za-z]:[\\\/]/.test(name)) return false;
+  if (name.includes('\0')) return false;
+  if (/^[A-Za-z]:[\\/]/.test(name)) return false;
   if (name.startsWith('/')) return false;
   if (name.includes('\\')) return false;
   const norm = posix.normalize(name);

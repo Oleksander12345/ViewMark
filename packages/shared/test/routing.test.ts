@@ -1,15 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-  ALL_QUEUE_NAMES,
-  FORMAT_JOB_TYPE,
-  JOB_NAMES,
-  JOB_TYPE_ROUTES,
-  MODEL_SOURCE_FORMATS,
-  PROCESSING_JOB_TYPES,
-  QUEUE_NAMES,
-  routeForFormat,
-} from '../src';
+import { JOB_NAMES, MODEL_SOURCE_FORMATS, PROCESSING_JOB_TYPES, QUEUE_NAMES } from '../src/enums';
+import { ALL_QUEUE_NAMES, FORMAT_JOB_TYPE, JOB_TYPE_ROUTES, routeForFormat } from '../src/routing';
 
 /**
  * The routing table is the single source of truth for "which pipeline does a
@@ -39,6 +31,26 @@ describe('conversion routing table', () => {
   it('routes native formats straight to model-processing', () => {
     expect(routeForFormat('GLB').queue).toBe(QUEUE_NAMES.MODEL_PROCESSING);
     expect(routeForFormat('GLTF').queue).toBe(QUEUE_NAMES.MODEL_PROCESSING);
+  });
+
+  it('routes glTF archives to the worker that packs and processes glTF', () => {
+    expect(routeForFormat('GLTF_ARCHIVE')).toMatchObject({
+      jobType: 'MODEL_PROCESSING',
+      queue: QUEUE_NAMES.MODEL_PROCESSING,
+      jobName: JOB_NAMES.PROCESS_MODEL,
+    });
+  });
+
+  it('uses the job name consumed by each worker', () => {
+    expect(JOB_TYPE_ROUTES.MODEL_PROCESSING.jobName).toBe(JOB_NAMES.PROCESS_MODEL);
+    expect(JOB_TYPE_ROUTES.MAX_CONVERSION.jobName).toBe(JOB_NAMES.CONVERT_MAX);
+    expect(JOB_TYPE_ROUTES.DCC_CONVERSION.jobName).toBe(JOB_NAMES.CONVERT_DCC);
+  });
+
+  it('keeps the model and converter retry budgets distinct', () => {
+    expect(JOB_TYPE_ROUTES.MODEL_PROCESSING).toMatchObject({ attempts: 3, backoffDelayMs: 5_000 });
+    expect(JOB_TYPE_ROUTES.MAX_CONVERSION).toMatchObject({ attempts: 2, backoffDelayMs: 15_000 });
+    expect(JOB_TYPE_ROUTES.DCC_CONVERSION).toMatchObject({ attempts: 2, backoffDelayMs: 15_000 });
   });
 
   it('routes MAX formats to the max-conversion queue', () => {

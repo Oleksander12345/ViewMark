@@ -4,16 +4,18 @@ import {
   ForbiddenException,
   Inject,
   NotFoundException,
+  PayloadTooLargeException,
   Put,
   Req,
+  UnauthorizedException,
 } from '@nestjs/common';
-import { LocalStorageAdapter, type StorageAdapter } from '@viewmark/storage';
-import type { Request } from 'express';
+import { LocalStorageAdapter, UploadSizeLimitError, type StorageAdapter } from '@viewmark/storage';
+import { PassThrough } from 'node:stream';
 
+import { LOCAL_UPLOAD_PREFIX } from '../../common/body-parsers';
+import { AuthGuard, type RequestWithUser } from '../auth/auth.guard';
 import { PrismaService } from '../prisma/prisma.service';
 import { STORAGE } from '../storage/storage.module';
-
-const ROUTE_PREFIX = '/local-upload/';
 
 /**
  * Dev-only streaming proxy that backs the local storage adapter's
@@ -21,47 +23,70 @@ const ROUTE_PREFIX = '/local-upload/';
  * bucket and never hits this route; in local mode the adapter points the
  * browser here so bytes still bypass the multipart/in-memory path.
  *
- * Security: writes are only accepted for a key that matches a ModelVersion
- * currently in `UPLOADING` — i.e. one that a prior `init` call legitimately
- * created. There is no blind write-anywhere surface.
+ * A session may write only to a pending reservation in its active workspace.
  */
 @Controller()
 export class LocalUploadController {
   constructor(
     @Inject(STORAGE) private readonly storage: StorageAdapter,
     private readonly prisma: PrismaService,
+    private readonly auth: AuthGuard,
   ) {}
 
   @Put('local-upload/*')
-  async upload(@Req() req: Request): Promise<{ ok: true; key: string; size: number }> {
+  async upload(@Req() req: RequestWithUser): Promise<{ ok: true; key: string; size: number }> {
     // This proxy only makes sense for the local filesystem adapter.
     if (!(this.storage instanceof LocalStorageAdapter)) {
       throw new NotFoundException('Direct upload proxy is only available in local storage mode');
     }
+
+    const session = await this.auth.tryResolve(req);
+    if (!session) throw new UnauthorizedException('Authentication required.');
 
     const key = extractKey(req.path);
     if (!key) {
       throw new BadRequestException('Missing storage key in upload path');
     }
 
-    // Only allow writing to a key that an init call legitimately reserved.
+    const workspaceId = session.activeWorkspaceId;
+    if (!workspaceId) throw new ForbiddenException('No active workspace');
+
     const mv = await this.prisma.modelVersion.findFirst({
-      where: { originalKey: key, status: 'UPLOADING' },
-      select: { id: true },
+      where: { originalKey: key, status: 'UPLOADING', project: { workspaceId } },
+      select: { originalSize: true },
     });
     if (!mv) {
       throw new ForbiddenException('No pending upload matches this key');
     }
 
     const contentLength = Number(req.headers['content-length']);
-    const result = await this.storage.put({
-      key,
-      body: req, // raw request stream — never buffered in memory
-      contentType: req.headers['content-type'],
-      size: Number.isFinite(contentLength) ? contentLength : undefined,
-    });
+    if (contentLength > mv.originalSize) {
+      throw new PayloadTooLargeException('Upload exceeds its reserved size');
+    }
 
-    return { ok: true, key: result.key, size: result.size };
+    // Keep the HTTP socket open for the status response when the storage
+    // pipeline rejects a chunk. Forward client disconnects to that pipeline.
+    const body = new PassThrough();
+    const abort = () => body.destroy(new Error('Upload request aborted'));
+    // The adapter may be awaiting directory creation before attaching pipeline listeners.
+    body.on('error', () => {});
+    req.once('aborted', abort);
+    if (req.destroyed) abort();
+    else req.pipe(body);
+
+    try {
+      const result = await this.storage.putBounded(key, body, mv.originalSize);
+      return { ok: true, ...result };
+    } catch (error) {
+      if (error instanceof UploadSizeLimitError) {
+        throw new PayloadTooLargeException(error.message);
+      }
+      throw error;
+    } finally {
+      req.off('aborted', abort);
+      req.unpipe(body);
+      body.destroy();
+    }
   }
 }
 
@@ -70,9 +95,8 @@ export class LocalUploadController {
  * percent-encodes each path segment, so we decode them individually.
  */
 function extractKey(path: string): string | null {
-  const idx = path.indexOf(ROUTE_PREFIX);
-  if (idx === -1) return null;
-  const encoded = path.slice(idx + ROUTE_PREFIX.length);
+  if (!path.startsWith(LOCAL_UPLOAD_PREFIX)) return null;
+  const encoded = path.slice(LOCAL_UPLOAD_PREFIX.length);
   if (!encoded) return null;
   return encoded
     .split('/')

@@ -3,11 +3,7 @@ import { REQUEST } from '@nestjs/core';
 import type { Request } from 'express';
 
 import { PrismaService } from '../prisma/prisma.service';
-import {
-  AuthService,
-  SESSION_COOKIE_NAME,
-  type AuthenticatedRequestContext,
-} from './auth.service';
+import { AuthService, SESSION_COOKIE_NAME, type AuthenticatedRequestContext } from './auth.service';
 
 export type CurrentUser = {
   userId: string;
@@ -94,10 +90,7 @@ export class CurrentUserService {
   }
 
   private devFallbackEnabled(): boolean {
-    return (
-      process.env.NODE_ENV !== 'production' &&
-      process.env.ENABLE_DEV_AUTH_FALLBACK === 'true'
-    );
+    return process.env.NODE_ENV !== 'production' && process.env.ENABLE_DEV_AUTH_FALLBACK === 'true';
   }
 
   private async devFallback(): Promise<CurrentUser | null> {

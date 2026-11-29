@@ -27,7 +27,7 @@ function makeService() {
       }),
     },
     modelVersion: {
-      update: vi.fn(async (args: Record<string, unknown>) => args),
+      updateMany: vi.fn(async () => ({ count: 0 })),
     },
   };
   const config = {
@@ -74,15 +74,12 @@ describe('ProcessingService backpressure and enqueue safety', () => {
         errorMessage: expect.stringMatching(/bullmq down/),
       }),
     });
-    expect(prisma.modelVersion.update).not.toHaveBeenCalledWith({
-      where: { id: 'mv_1' },
-      data: { status: 'QUEUED' },
-    });
+    expect(prisma.modelVersion.updateMany).not.toHaveBeenCalled();
   });
 
   it('uses a BullMQ-safe custom job id for stable model-processing jobs', async () => {
     queueState.add.mockResolvedValue({ id: 'model-processing-mv_1' });
-    const { service } = makeService();
+    const { service, prisma } = makeService();
 
     await service.enqueueForModelVersion('mv_1', 'GLB');
 
@@ -93,6 +90,10 @@ describe('ProcessingService backpressure and enqueue safety', () => {
         jobId: 'model-processing-mv_1',
       }),
     );
+    expect(prisma.modelVersion.updateMany).toHaveBeenCalledWith({
+      where: { id: 'mv_1', status: 'UPLOADING' },
+      data: { status: 'QUEUED' },
+    });
   });
 
   it('uses a deterministic job id for conversion queues too', async () => {

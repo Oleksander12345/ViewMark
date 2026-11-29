@@ -13,15 +13,19 @@ import { decodeChunk } from '@viewmark/scene';
 import { optimizeGlbFile } from '../src';
 
 /** Unit cube (8 verts, 12 tris) with UVs, baked at `translation`. */
-function addBox(doc: Document, buffer: ReturnType<Document['createBuffer']>, material: ReturnType<Document['createMaterial']>, n: number, translation: [number, number, number]): void {
+function addBox(
+  doc: Document,
+  buffer: ReturnType<Document['createBuffer']>,
+  material: ReturnType<Document['createMaterial']>,
+  n: number,
+  translation: [number, number, number],
+): void {
   const p = new Float32Array([
-    0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0,
-    0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1,
+    0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1,
   ]);
   const idx = new Uint16Array([
-    0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6,
-    0, 4, 5, 0, 5, 1, 3, 2, 6, 3, 6, 7,
-    1, 5, 6, 1, 6, 2, 0, 3, 7, 0, 7, 4,
+    0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1, 3, 2, 6, 3, 6, 7, 1, 5, 6, 1, 6, 2, 0, 3,
+    7, 0, 7, 4,
   ]);
   const uv = new Float32Array([0, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1]);
   const position = doc.createAccessor(`p${n}`).setBuffer(buffer).setType('VEC3').setArray(p);
@@ -45,10 +49,15 @@ function makeScene(): Document {
   const doc = new Document();
   const buffer = doc.createBuffer();
   doc.createScene('scene');
-  const red = doc.createMaterial('red').setBaseColorFactor([1, 0, 0, 1]);
+  const red = doc.createMaterial('red').setBaseColorFactor([1, 0, 0, 1]).setDoubleSided(true);
   const blue = doc.createMaterial('blue').setBaseColorFactor([0, 0, 1, 1]);
   const spots: [number, number, number][] = [
-    [0, 0, 0], [10, 0, 0], [0, 10, 0], [10, 10, 10], [5, 5, 5], [20, 0, 5],
+    [0, 0, 0],
+    [10, 0, 0],
+    [0, 10, 0],
+    [10, 10, 10],
+    [5, 5, 5],
+    [20, 0, 5],
   ];
   spots.forEach((t, n) => addBox(doc, buffer, n % 2 === 0 ? red : blue, n, t));
   return doc;
@@ -72,6 +81,10 @@ describe('optimizeGlbFile — streaming path', () => {
     expect(streamed.manifest.chunks).toEqual(buffered.manifest.chunks);
     // Same materials.
     expect(streamed.manifest.materials).toEqual(buffered.manifest.materials);
+    expect(buffered.manifest.materials.find((mat) => mat.name === 'red')?.doubleSided).toBe(true);
+    expect(
+      streamed.manifest.materials.find((mat) => mat.name === 'blue')?.doubleSided,
+    ).toBeUndefined();
     // Same object table (ids, names, chunkIds, bounds).
     expect(streamed.objects).toEqual(buffered.objects);
 

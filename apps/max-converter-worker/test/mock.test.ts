@@ -10,23 +10,20 @@ const queueState = vi.hoisted(() => ({
 }));
 
 vi.mock('../src/queue', () => ({
-  enqueueModelProcessing: vi.fn(async (_prisma: unknown, _conn: unknown, modelVersionId: string) => {
-    queueState.calls.push(modelVersionId);
-    return `model-processing-${modelVersionId}`;
-  }),
+  enqueueModelProcessing: vi.fn(
+    async (_prisma: unknown, _conn: unknown, modelVersionId: string) => {
+      queueState.calls.push(modelVersionId);
+      return `model-processing-${modelVersionId}`;
+    },
+  ),
+  queueConnectionFromEnv: vi.fn(() => ({ host: 'localhost', port: 6379 })),
 }));
 
 type ModelVersion = {
   id: string;
   projectId: string;
   sourceFormat: 'GLB' | 'GLTF' | 'MAX' | 'FBX' | 'OBJ';
-  status:
-    | 'UPLOADING'
-    | 'QUEUED'
-    | 'CONVERTING'
-    | 'OPTIMIZING'
-    | 'READY'
-    | 'FAILED';
+  status: 'UPLOADING' | 'QUEUED' | 'CONVERTING' | 'OPTIMIZING' | 'READY' | 'FAILED';
   originalKey: string;
   processedKey: string | null;
   originalSize: number;
@@ -117,13 +114,7 @@ function makeFakes() {
       },
     },
     project: {
-      update: async ({
-        where,
-        data,
-      }: {
-        where: { id: string };
-        data: Partial<Project>;
-      }) => {
+      update: async ({ where, data }: { where: { id: string }; data: Partial<Project> }) => {
         if (where.id !== store.project.id) throw new Error('not found');
         store.project = { ...store.project, ...data };
         return store.project;
@@ -159,7 +150,6 @@ function makeFakes() {
     },
   };
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return { prisma, storage, job, store } as any;
 }
 

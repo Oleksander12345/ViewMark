@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "ts-node-dev --respawn --transpile-only --files src/main.ts",
     "build": "tsc -p tsconfig.json",
-    "start": "node dist/main.js",
+    "start": "node --require ts-node/register/transpile-only dist/src/main.js",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
@@ -15,14 +15,14 @@
     "@viewmark/shared": "workspace:*",
     "@viewmark/storage": "workspace:*",
     "bullmq": "^5.8.0",
-    "dotenv": "^16.4.5"
+    "dotenv": "^16.4.5",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.4.5"
   },
   "devDependencies": {
     "@types/node": "^20.11.0",
     "@types/yazl": "^3.3.1",
-    "ts-node": "^10.9.2",
     "ts-node-dev": "^2.0.0",
-    "typescript": "^5.4.5",
     "vitest": "^1.6.0",
     "yazl": "^3.3.1"
   }

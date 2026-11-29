@@ -18,6 +18,7 @@ export type StorageEnv = {
   S3_BUCKET?: string;
   S3_FORCE_PATH_STYLE?: string;
   S3_PUBLIC_BASE_URL?: string;
+  S3_UPLOAD_PUBLIC_ENDPOINT?: string;
 };
 
 export function createStorageFromEnv(env: StorageEnv): StorageAdapter {
@@ -38,6 +39,7 @@ export function createStorageFromEnv(env: StorageEnv): StorageAdapter {
       bucket: env.S3_BUCKET!,
       forcePathStyle: env.S3_FORCE_PATH_STYLE === 'true',
       publicBaseUrl: env.S3_PUBLIC_BASE_URL,
+      uploadEndpoint: env.S3_UPLOAD_PUBLIC_ENDPOINT,
     });
   }
 
