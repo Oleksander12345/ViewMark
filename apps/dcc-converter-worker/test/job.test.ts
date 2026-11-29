@@ -27,7 +27,7 @@ function makeFakes(mv: Row) {
   const jobs = new Map<string, Row>([['pj1', { id: 'pj1', metadata: {} }]]);
   const versions = new Map<string, Row>([[mv.id as string, mv]]);
   const created: Row[] = [];
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+
   const prisma: any = {
     modelVersion: {
       findUnique: async ({ where }: { where: { id: string } }) => versions.get(where.id) ?? null,
@@ -121,10 +121,9 @@ describe('runDccConversionJob', () => {
     const handoffs: string[] = [];
 
     const result = await runDccConversionJob({
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       job: bullJob as any,
       prisma,
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+
       storage: storage as any,
       env: process.env,
       // Injected fake: the real one creates a BullMQ job (needs Redis).
@@ -163,10 +162,9 @@ describe('runDccConversionJob', () => {
     const handoffs: string[] = [];
 
     const result = await runDccConversionJob({
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       job: bullJob as any,
       prisma,
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+
       storage: storage as any,
       env: process.env,
       enqueue: async (_prisma, _conn, modelVersionId) => {
@@ -192,10 +190,9 @@ describe('runDccConversionJob', () => {
 
     await expect(
       runDccConversionJob({
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         job: bullJob as any,
         prisma,
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+
         storage: storage as any,
         env: process.env,
       }),
@@ -212,10 +209,9 @@ describe('runDccConversionJob', () => {
     objects.set('projects/p1/versions/mv1/processed.glb', Buffer.from('existing'));
 
     const result = await runDccConversionJob({
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       job: bullJob as any,
       prisma,
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+
       storage: storage as any,
       env: process.env,
     });

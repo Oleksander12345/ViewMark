@@ -1,5 +1,9 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import type { PaginatedSceneIssuesDto, SceneIssueDto, SceneIssueSummaryDto } from '@viewmark/contracts';
+import type {
+  PaginatedSceneIssuesDto,
+  SceneIssueDto,
+  SceneIssueSummaryDto,
+} from '@viewmark/contracts';
 import type {
   SceneIssueSeverity,
   SceneIssueSource,
@@ -8,7 +12,11 @@ import type {
 } from '@viewmark/shared';
 
 import { PrismaService } from '../prisma/prisma.service';
-import { normalizePagination, toPaginatedResponse, type PaginationInput } from '../../common/pagination';
+import {
+  normalizePagination,
+  toPaginatedResponse,
+  type PaginationInput,
+} from '../../common/pagination';
 
 @Injectable()
 export class SceneIssuesService {

@@ -19,9 +19,7 @@ export type LoadedTexture = {
   format: GPUTextureFormat;
 };
 
-export type TextureLoadResult =
-  | LoadedTexture
-  | { ok: false; reason: string };
+export type TextureLoadResult = LoadedTexture | { ok: false; reason: string };
 
 /**
  * Pick the texture format from the manifest's colour space hint.

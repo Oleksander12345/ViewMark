@@ -58,9 +58,9 @@ describe('pickTextureDiagnostics', () => {
     const r = pickTextureDiagnostics({
       embeddingAttempts: [
         null,
-        { ok: true },                    // no label
-        { label: '', ok: true },         // empty label
-        { label: 'good', ok: 'yes' },    // wrong ok type → false
+        { ok: true }, // no label
+        { label: '', ok: true }, // empty label
+        { label: 'good', ok: 'yes' }, // wrong ok type → false
         { label: 'fine', ok: true, detail: 'set' },
       ],
     });

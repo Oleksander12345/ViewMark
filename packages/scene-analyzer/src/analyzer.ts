@@ -3,12 +3,7 @@ import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import draco3d from 'draco3dgltf';
 import { MeshoptDecoder } from 'meshoptimizer';
 
-import type {
-  PerMeshBounds,
-  PerMeshEntry,
-  SceneAnalysisResult,
-  SceneBoundsApprox,
-} from './types';
+import type { PerMeshBounds, PerMeshEntry, SceneAnalysisResult, SceneBoundsApprox } from './types';
 
 /** Lazily-instantiated, process-cached Draco decoder (WASM setup paid once). */
 let _dracoDecoder: Promise<unknown> | undefined;
@@ -211,10 +206,7 @@ function collectFromNodes(doc: Document): {
         }
       }
 
-      const name =
-        node.getName() ||
-        mesh.getName() ||
-        `mesh-${synthName++}`;
+      const name = node.getName() || mesh.getName() || `mesh-${synthName++}`;
 
       const bounds: PerMeshBounds | undefined = touchedLocal
         ? boundsFromAABB(localMinX, localMinY, localMinZ, localMaxX, localMaxY, localMaxZ)
@@ -325,9 +317,21 @@ function composeTRS(
   const wy = qw * qy;
   const wz = qw * qz;
   return [
-    (1 - 2 * (yy + zz)) * sx, 2 * (xy + wz) * sx, 2 * (xz - wy) * sx, 0,
-    2 * (xy - wz) * sy, (1 - 2 * (xx + zz)) * sy, 2 * (yz + wx) * sy, 0,
-    2 * (xz + wy) * sz, 2 * (yz - wx) * sz, (1 - 2 * (xx + yy)) * sz, 0,
-    t[0]!, t[1]!, t[2]!, 1,
+    (1 - 2 * (yy + zz)) * sx,
+    2 * (xy + wz) * sx,
+    2 * (xz - wy) * sx,
+    0,
+    2 * (xy - wz) * sy,
+    (1 - 2 * (xx + zz)) * sy,
+    2 * (yz + wx) * sy,
+    0,
+    2 * (xz + wy) * sz,
+    2 * (yz - wx) * sz,
+    (1 - 2 * (xx + yy)) * sz,
+    0,
+    t[0]!,
+    t[1]!,
+    t[2]!,
+    1,
   ];
 }

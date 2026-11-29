@@ -7,11 +7,7 @@ import { ProjectDetailClient } from './project-detail-client';
 
 export const dynamic = 'force-dynamic';
 
-export default async function ProjectDetailPage({
-  params,
-}: {
-  params: { projectId: string };
-}) {
+export default async function ProjectDetailPage({ params }: { params: { projectId: string } }) {
   let project;
   try {
     project = await apiServer.getProject(params.projectId);
@@ -25,9 +21,7 @@ export default async function ProjectDetailPage({
     .listModelVersionsPage(project.id, { limit: 20, offset: 0 })
     .catch(() => ({ items: [], page: { limit: 20, offset: 0, hasMore: false } }));
   const activeId = project.activeModelVersionId;
-  const initialComments = activeId
-    ? await apiServer.listComments(activeId).catch(() => [])
-    : [];
+  const initialComments = activeId ? await apiServer.listComments(activeId).catch(() => []) : [];
 
   return (
     <ProjectDetailClient

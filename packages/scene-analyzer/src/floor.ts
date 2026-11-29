@@ -48,8 +48,7 @@ export function detectFloor(
   const sceneMinY = analysis.bounds?.min.y ?? 0;
 
   const bounded = analysis.perMesh.filter(
-    (m): m is PerMeshEntry & { bounds: NonNullable<PerMeshEntry['bounds']> } =>
-      Boolean(m.bounds),
+    (m): m is PerMeshEntry & { bounds: NonNullable<PerMeshEntry['bounds']> } => Boolean(m.bounds),
   );
 
   const candidates = bounded.filter((m) => {

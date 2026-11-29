@@ -19,7 +19,12 @@ function baseAnalysis(overrides: Partial<SceneAnalysisResult> = {}): SceneAnalys
     rootNodeCount: 1,
     sceneCount: 1,
     fileSize: 4_096,
-    bounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 2, y: 2, z: 2 }, size: { x: 2, y: 2, z: 2 }, diagonal: Math.sqrt(12) },
+    bounds: {
+      min: { x: 0, y: 0, z: 0 },
+      max: { x: 2, y: 2, z: 2 },
+      size: { x: 2, y: 2, z: 2 },
+      diagonal: Math.sqrt(12),
+    },
     perMesh: [],
     ...overrides,
   };
@@ -42,7 +47,9 @@ function entry(name: string, triangleCount: number, diagonal = 1): PerMeshEntry 
 
 describe('buildPersistableAnalysis — shape and basics', () => {
   it('emits the versioned shape with summary, source, and limit echo', () => {
-    const p = buildPersistableAnalysis(baseAnalysis(), { analyzedAt: new Date('2026-05-27T12:00:00Z') });
+    const p = buildPersistableAnalysis(baseAnalysis(), {
+      analyzedAt: new Date('2026-05-27T12:00:00Z'),
+    });
     expect(p.version).toBe(SCENE_ANALYSIS_VERSION);
     expect(p.source).toBe('scene-analyzer');
     expect(p.analyzedAt).toBe('2026-05-27T12:00:00.000Z');

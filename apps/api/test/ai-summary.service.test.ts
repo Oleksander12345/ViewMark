@@ -5,7 +5,11 @@ import {
   HttpStatus,
   NotFoundException,
 } from '@nestjs/common';
-import { AI_SUMMARY_ISSUE_TYPE, NoopAiSummaryProvider, type AiSummaryProvider } from '@viewmark/ai-summary';
+import {
+  AI_SUMMARY_ISSUE_TYPE,
+  NoopAiSummaryProvider,
+  type AiSummaryProvider,
+} from '@viewmark/ai-summary';
 import type { AiSummary, AiSummaryInput } from '@viewmark/ai-summary';
 import type { PersistedSceneAnalysis } from '@viewmark/scene-analyzer';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -93,7 +97,7 @@ function makeStore(overrides: Partial<Store> = {}): Store {
  */
 function makePrisma(store: Store) {
   let autoId = 100;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+
   const prisma: any = {
     modelVersion: {
       findUnique: async () => store.modelVersion,
@@ -115,11 +119,7 @@ function makePrisma(store: Store) {
           return true;
         });
       },
-      findFirst: async ({
-        where,
-      }: {
-        where: { source?: string; type?: string };
-      }) => {
+      findFirst: async ({ where }: { where: { source?: string; type?: string } }) => {
         return (
           store.issues
             .filter((r) => {
@@ -130,11 +130,7 @@ function makePrisma(store: Store) {
             .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0] ?? null
         );
       },
-      deleteMany: async ({
-        where,
-      }: {
-        where: { source?: string; type?: string };
-      }) => {
+      deleteMany: async ({ where }: { where: { source?: string; type?: string } }) => {
         const before = store.issues.length;
         for (let i = store.issues.length - 1; i >= 0; i--) {
           const r = store.issues[i]!;
@@ -217,7 +213,7 @@ describe('AiSummaryService.regenerate', () => {
 
   it('returns 404 when the model version does not exist', async () => {
     const empty = makeStore();
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+
     const prisma: any = makePrisma(empty);
     prisma.modelVersion.findUnique = async () => null;
     const service = new AiSummaryService(prisma, new StubProvider(async () => SUMMARY));
@@ -226,10 +222,7 @@ describe('AiSummaryService.regenerate', () => {
 
   it('returns 409 when sceneAnalysis snapshot is missing', async () => {
     store.modelVersion.metadata = {}; // no sceneAnalysis
-    const service = new AiSummaryService(
-      makePrisma(store),
-      new StubProvider(async () => SUMMARY),
-    );
+    const service = new AiSummaryService(makePrisma(store), new StubProvider(async () => SUMMARY));
     await expect(service.regenerate('mv1')).rejects.toBeInstanceOf(ConflictException);
   });
 
@@ -246,10 +239,7 @@ describe('AiSummaryService.regenerate', () => {
         createdAt: new Date(),
       },
     ];
-    const service = new AiSummaryService(
-      makePrisma(store),
-      new StubProvider(async () => SUMMARY),
-    );
+    const service = new AiSummaryService(makePrisma(store), new StubProvider(async () => SUMMARY));
 
     const dto = await service.regenerate('mv1');
 

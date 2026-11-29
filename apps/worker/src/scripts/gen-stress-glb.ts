@@ -16,8 +16,6 @@ import { writeFileSync } from 'node:fs';
 
 import { Document, NodeIO } from '@gltf-transform/core';
 
-/* eslint-disable no-console */
-
 const mb = (b: number): string => `${(b / 1_048_576).toFixed(1)} MB`;
 
 type Geo = { pos: Float32Array; idx: Uint32Array };
@@ -30,7 +28,11 @@ function sphere(stacks: number, slices: number, r: number): Geo {
     const phi = (i / stacks) * Math.PI;
     for (let j = 0; j <= slices; j++) {
       const th = (j / slices) * 2 * Math.PI;
-      pos.push(r * Math.sin(phi) * Math.cos(th), r * Math.cos(phi), r * Math.sin(phi) * Math.sin(th));
+      pos.push(
+        r * Math.sin(phi) * Math.cos(th),
+        r * Math.cos(phi),
+        r * Math.sin(phi) * Math.sin(th),
+      );
     }
   }
   for (let i = 0; i < stacks; i++) {

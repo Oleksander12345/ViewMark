@@ -26,21 +26,29 @@ function makeScene(): Document {
   const mat = doc.createMaterial('m').setBaseColorFactor([1, 0, 0, 1]);
   for (let n = 0; n < 2; n++) {
     const p = new Float32Array([
-      0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0,
-      0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1,
+      0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1,
     ]);
     const idx = new Uint16Array([
-      0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6,
-      0, 4, 5, 0, 5, 1, 3, 2, 6, 3, 6, 7,
-      1, 5, 6, 1, 6, 2, 0, 3, 7, 0, 7, 4,
+      0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1, 3, 2, 6, 3, 6, 7, 1, 5, 6, 1, 6, 2, 0,
+      3, 7, 0, 7, 4,
     ]);
     const position = doc.createAccessor(`p${n}`).setBuffer(buffer).setType('VEC3').setArray(p);
     const indices = doc.createAccessor(`i${n}`).setBuffer(buffer).setType('SCALAR').setArray(idx);
-    const prim = doc.createPrimitive().setAttribute('POSITION', position).setIndices(indices).setMaterial(mat);
+    const prim = doc
+      .createPrimitive()
+      .setAttribute('POSITION', position)
+      .setIndices(indices)
+      .setMaterial(mat);
     const mesh = doc.createMesh(`mesh${n}`).addPrimitive(prim);
-    doc.getRoot().listScenes()[0]!.addChild(
-      doc.createNode(`node${n}`).setMesh(mesh).setTranslation([n * 10, 0, 0]),
-    );
+    doc
+      .getRoot()
+      .listScenes()[0]!
+      .addChild(
+        doc
+          .createNode(`node${n}`)
+          .setMesh(mesh)
+          .setTranslation([n * 10, 0, 0]),
+      );
   }
   return doc;
 }
@@ -48,12 +56,10 @@ function makeScene(): Document {
 async function writeDracoGlb(path: string): Promise<void> {
   const doc = makeScene();
   await doc.transform(draco());
-  const io = new NodeIO()
-    .registerExtensions([KHRDracoMeshCompression])
-    .registerDependencies({
-      'draco3d.encoder': await draco3d.createEncoderModule(),
-      'draco3d.decoder': await draco3d.createDecoderModule(),
-    });
+  const io = new NodeIO().registerExtensions([KHRDracoMeshCompression]).registerDependencies({
+    'draco3d.encoder': await draco3d.createEncoderModule(),
+    'draco3d.decoder': await draco3d.createDecoderModule(),
+  });
   writeFileSync(path, await io.writeBinary(doc));
 }
 

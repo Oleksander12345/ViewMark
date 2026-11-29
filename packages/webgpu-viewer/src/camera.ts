@@ -1,12 +1,6 @@
 import type { Bounds } from '@viewmark/scene';
 
-import {
-  mat4Identity,
-  mat4LookAt,
-  mat4Multiply,
-  mat4Perspective,
-  type Vec3,
-} from './math';
+import { mat4Identity, mat4LookAt, mat4Multiply, mat4Perspective, type Vec3 } from './math';
 
 /**
  * Spherical-orbit camera. Pure state + view/projection builder — no
@@ -126,11 +120,7 @@ export function pan(camera: OrbitCameraState, dxWorld: number, dyWorld: number):
   // Move target along the camera's right + up axes (computed on the fly).
   const sinPhi = Math.sin(camera.phi);
   const cosPhi = Math.cos(camera.phi);
-  const forward: Vec3 = [
-    sinPhi * Math.cos(camera.theta),
-    cosPhi,
-    sinPhi * Math.sin(camera.theta),
-  ];
+  const forward: Vec3 = [sinPhi * Math.cos(camera.theta), cosPhi, sinPhi * Math.sin(camera.theta)];
   // World up = (0,1,0); right = forward × up; recompute up' = right × forward.
   const right: Vec3 = normaliseInline([
     forward[2] * 1 - forward[1] * 0,

@@ -49,7 +49,6 @@ export type JobLogFields = {
 };
 
 export function logJob(fields: JobLogFields): void {
-  // eslint-disable-next-line no-console
   console.log(
     JSON.stringify({
       ts: new Date().toISOString(),

@@ -95,12 +95,7 @@ describe('chunk codec — quantised positions', () => {
   });
 
   it('round-trips positions with relative error < 0.01% of the axis range', () => {
-    const positions = new Float32Array([
-      0, 0, 0,
-      10, 5, -3,
-      -2, 8, 1.5,
-      5, 2.5, -1.5,
-    ]);
+    const positions = new Float32Array([0, 0, 0, 10, 5, -3, -2, 8, 1.5, 5, 2.5, -1.5]);
     const bin = encodeChunk({ positions, quantize: true });
     const out = decodeChunk(bin);
 
@@ -125,10 +120,10 @@ describe('chunk codec — quantised positions', () => {
 
   it('sets POSITIONS_QUANTIZED flag and preserves uvs and indices', () => {
     const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
-    const uvs       = new Float32Array([0, 0, 1, 0, 0, 1]);
-    const indices   = new Uint16Array([0, 1, 2]);
+    const uvs = new Float32Array([0, 0, 1, 0, 0, 1]);
+    const indices = new Uint16Array([0, 1, 2]);
 
-    const bin  = encodeChunk({ positions, uvs, indices, quantize: true });
+    const bin = encodeChunk({ positions, uvs, indices, quantize: true });
     const view = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
     expect(view.getUint16(10, true) & CHUNK_FLAGS.POSITIONS_QUANTIZED).toBeTruthy();
 
@@ -237,7 +232,13 @@ describe('chunk codec — LOD index buffers', () => {
     const instances = new Float32Array([...identity, ...identity, ...identity]);
 
     const out = decodeChunk(
-      encodeChunk({ positions, indices: base, instances, quantize: true, lodIndices: [lod1, lod2] }),
+      encodeChunk({
+        positions,
+        indices: base,
+        instances,
+        quantize: true,
+        lodIndices: [lod1, lod2],
+      }),
     );
     expect(out.instanceCount).toBe(3);
     expect(out.lodIndices).toHaveLength(2);

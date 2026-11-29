@@ -2,11 +2,7 @@
 const nextConfig = {
   reactStrictMode: true,
   // Keep the workspace packages transpiled by Next so source files (ESM/TS) work.
-  transpilePackages: [
-    '@viewmark/contracts',
-    '@viewmark/shared',
-    '@viewmark/viewer-core',
-  ],
+  transpilePackages: ['@viewmark/contracts', '@viewmark/shared', '@viewmark/viewer-core'],
   experimental: {
     // Allow importing from workspace packages outside apps/web during dev.
     externalDir: true,
@@ -26,12 +22,8 @@ const nextConfig = {
    */
   async rewrites() {
     const apiUrl =
-      process.env.VIEWMARK_API_URL ??
-      process.env.NEXT_PUBLIC_API_URL ??
-      'http://localhost:4000';
-    return [
-      { source: '/api/:path*', destination: `${apiUrl}/:path*` },
-    ];
+      process.env.VIEWMARK_API_URL ?? process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
+    return [{ source: '/api/:path*', destination: `${apiUrl}/:path*` }];
   },
 };
 

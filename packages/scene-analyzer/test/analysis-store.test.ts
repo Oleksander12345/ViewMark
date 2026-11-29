@@ -8,7 +8,6 @@ function makeFakePrisma(initialMetadata: unknown = null) {
   const store = { metadata: initialMetadata as unknown };
   const calls: Array<{ data: { metadata: unknown } }> = [];
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const prisma: any = {
     modelVersion: {
       findUnique: async () => ({ metadata: store.metadata }),
@@ -33,7 +32,12 @@ function fakeAnalysis(): SceneAnalysisResult {
     rootNodeCount: 1,
     sceneCount: 1,
     fileSize: 100,
-    bounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 }, size: { x: 1, y: 1, z: 1 }, diagonal: Math.sqrt(3) },
+    bounds: {
+      min: { x: 0, y: 0, z: 0 },
+      max: { x: 1, y: 1, z: 1 },
+      size: { x: 1, y: 1, z: 1 },
+      diagonal: Math.sqrt(3),
+    },
     perMesh: [],
   };
 }
@@ -59,10 +63,17 @@ describe('persistSceneAnalysis', () => {
 
   it('overwrites a previous sceneAnalysis on a fresh successful run', async () => {
     const { prisma, store } = makeFakePrisma({
-      sceneAnalysis: { version: 1, source: 'scene-analyzer', summary: { triangleCount: 99 }, analyzedAt: 'old' },
+      sceneAnalysis: {
+        version: 1,
+        source: 'scene-analyzer',
+        summary: { triangleCount: 99 },
+        analyzedAt: 'old',
+      },
     });
 
-    const fresh = buildPersistableAnalysis(fakeAnalysis(), { analyzedAt: new Date('2026-05-28T12:00:00Z') });
+    const fresh = buildPersistableAnalysis(fakeAnalysis(), {
+      analyzedAt: new Date('2026-05-28T12:00:00Z'),
+    });
     await persistSceneAnalysis(prisma, 'mv1', fresh);
 
     const written = store.metadata as Record<string, unknown>;
@@ -113,9 +124,7 @@ describe('persistSceneAnalysisError', () => {
     expect(written.bytesIn).toBe(99);
     expect(written.sceneAnalysis).toEqual(existingAnalysis);
     expect((written.sceneAnalysisError as { message: string }).message).toBe('something broke');
-    expect(
-      typeof (written.sceneAnalysisError as { analyzedAt: string }).analyzedAt,
-    ).toBe('string');
+    expect(typeof (written.sceneAnalysisError as { analyzedAt: string }).analyzedAt).toBe('string');
   });
 
   it('truncates an oversized error message for safety', async () => {

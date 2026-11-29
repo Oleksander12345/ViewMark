@@ -8,7 +8,7 @@ import { runSceneAnalysis } from '../src/runner';
 
 function makeFakePrisma() {
   const created: Array<Record<string, unknown>> = [];
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+
   const prisma: any = {
     sceneIssue: {
       deleteMany: async () => ({ count: 0 }),
@@ -60,9 +60,8 @@ describe('runSceneAnalysis with processing plan', () => {
     const events: Array<{ event: string; payload: Record<string, unknown> }> = [];
 
     const result = await runSceneAnalysis({
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       prisma: prisma as any,
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+
       storage: storage as any,
       modelVersionId: 'mv-plan',
       processedKey: 'processed.glb',

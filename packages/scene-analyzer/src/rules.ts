@@ -142,15 +142,7 @@ export const RULE_THRESHOLDS = {
      * Room-envelope names that must never participate — walls, floors,
      * ceilings always "intersect" everything inside the room.
      */
-    excludeKeywords: [
-      'wall',
-      'floor',
-      'ceiling',
-      'room',
-      'baseboard',
-      'molding',
-      'envelope',
-    ],
+    excludeKeywords: ['wall', 'floor', 'ceiling', 'room', 'baseboard', 'molding', 'envelope'],
   },
 } as const;
 
@@ -220,8 +212,7 @@ export function runRules(
   // 4. Mobile performance warning, only when no heavier rule already covered it.
   const alreadyHeavy = out.some(
     (i) =>
-      i.type === 'scene.geometry.tri-count-heavy' ||
-      i.type === 'scene.geometry.mesh-count-high',
+      i.type === 'scene.geometry.tri-count-heavy' || i.type === 'scene.geometry.mesh-count-high',
   );
   if (
     !alreadyHeavy &&
@@ -479,8 +470,7 @@ function runFloatingObjectRule(
     // wall envelopes that slipped past the name filter.
     if (!isFurniture && !isMediumSize) continue;
 
-    const severity =
-      isFurniture && heightAboveFloor > cfg.warningHeight ? 'WARNING' : 'INFO';
+    const severity = isFurniture && heightAboveFloor > cfg.warningHeight ? 'WARNING' : 'INFO';
     out.push({
       type: 'scene.geometry.floating-object',
       severity,

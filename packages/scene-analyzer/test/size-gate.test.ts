@@ -38,7 +38,7 @@ describe('analysisSizeLimitBytes', () => {
 /** Prisma fake covering exactly what the skip path touches. */
 function makeFakePrisma() {
   const created: Array<Record<string, unknown>> = [];
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+
   const prisma: any = {
     sceneIssue: {
       deleteMany: async () => ({ count: 0 }),
@@ -81,9 +81,8 @@ describe('runSceneAnalysis — size gate', () => {
     const events: Array<{ event: string; payload: Record<string, unknown> }> = [];
 
     const result = await runSceneAnalysis({
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       prisma: prisma as any,
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+
       storage: storage as any,
       modelVersionId: 'mv1',
       processedKey: 'projects/p/versions/v/processed.glb',
@@ -113,9 +112,8 @@ describe('runSceneAnalysis — size gate', () => {
     const { storage } = makeFakeStorage(2 * 1024 ** 3);
 
     const result = await runSceneAnalysis({
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       prisma: prisma as any,
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+
       storage: storage as any,
       modelVersionId: 'mv1',
       processedKey: 'k',

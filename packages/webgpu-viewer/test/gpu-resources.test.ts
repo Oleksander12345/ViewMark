@@ -22,7 +22,13 @@ import {
  * test (the exact bit values are irrelevant — they're never validated here).
  */
 
-type FakeBuffer = { size: number; destroyed: boolean; getMappedRange(): ArrayBuffer; unmap(): void; destroy(): void };
+type FakeBuffer = {
+  size: number;
+  destroyed: boolean;
+  getMappedRange(): ArrayBuffer;
+  unmap(): void;
+  destroy(): void;
+};
 type FakeTexture = { destroyed: boolean; createView(): object; destroy(): void };
 
 function createFakeDevice() {
@@ -107,7 +113,10 @@ function emptyScene(materialIds: string[] = []): SceneManifest {
   return {
     version: 1,
     chunks: [],
-    materials: materialIds.map((id) => ({ id, baseColorFactor: [1, 1, 1, 1] as [number, number, number, number] })),
+    materials: materialIds.map((id) => ({
+      id,
+      baseColorFactor: [1, 1, 1, 1] as [number, number, number, number],
+    })),
     objects: [],
     bounds: bounds(),
     stats: { objectCount: 0, chunkCount: 0, vertexCount: 0, triangleCount: 0, textureCount: 0 },
@@ -213,7 +222,9 @@ describe('addChunkToScene / removeChunkFromScene', () => {
     expect(scene.chunks.has('c0')).toBe(false);
     expect(chunk.vbo as unknown as { destroyed: boolean }).toMatchObject({ destroyed: true });
     expect(chunk.uvBuffer as unknown as { destroyed: boolean }).toMatchObject({ destroyed: true });
-    expect(chunk.instanceBuffer as unknown as { destroyed: boolean }).toMatchObject({ destroyed: true });
+    expect(chunk.instanceBuffer as unknown as { destroyed: boolean }).toMatchObject({
+      destroyed: true,
+    });
   });
 
   it('is a no-op when evicting an unknown chunk id', () => {
@@ -227,7 +238,10 @@ describe('addChunkToScene / removeChunkFromScene', () => {
 describe('createSceneResources ↔ buildGpuChunk parity (refactor regression)', () => {
   it('builds the same chunk set eagerly as incremental adds would', () => {
     const { device } = createFakeDevice();
-    const sources = [makeChunkSource('c0', { materialId: 'mat_a' }), makeChunkSource('c1', { uvs: true })];
+    const sources = [
+      makeChunkSource('c0', { materialId: 'mat_a' }),
+      makeChunkSource('c1', { uvs: true }),
+    ];
     const scene = createSceneResources(device, emptyScene(['mat_a']), sources, fakeLayout);
 
     expect([...scene.chunks.keys()].sort()).toEqual(['c0', 'c1']);

@@ -28,9 +28,10 @@ function makeTriangleDoc(): Document {
   const position = doc.createAccessor('p').setBuffer(buffer).setType('VEC3').setArray(p);
   const indices = doc.createAccessor('i').setBuffer(buffer).setType('SCALAR').setArray(idx);
   const prim = doc.createPrimitive().setAttribute('POSITION', position).setIndices(indices);
-  doc.getRoot().listScenes()[0]!.addChild(
-    doc.createNode('tri').setMesh(doc.createMesh('tri').addPrimitive(prim)),
-  );
+  doc
+    .getRoot()
+    .listScenes()[0]!
+    .addChild(doc.createNode('tri').setMesh(doc.createMesh('tri').addPrimitive(prim)));
   return doc;
 }
 
@@ -85,7 +86,6 @@ describe('prepareGltfArchive', () => {
     const { objects, storage } = makeFakeStorage({ 'projects/p/versions/mv/original.zip': zip });
 
     const result = await prepareGltfArchive({
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       storage: storage as any,
       originalKey: 'projects/p/versions/mv/original.zip',
       projectId: 'p',
@@ -114,7 +114,6 @@ describe('prepareGltfArchive', () => {
     const { objects, storage } = makeFakeStorage({ 'k/original.zip': zip });
 
     const result = await prepareGltfArchive({
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       storage: storage as any,
       originalKey: 'k/original.zip',
       projectId: 'p2',
@@ -134,7 +133,6 @@ describe('prepareGltfArchive', () => {
 
     await expect(
       prepareGltfArchive({
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         storage: storage as any,
         originalKey: 'k2/original.zip',
         projectId: 'p',

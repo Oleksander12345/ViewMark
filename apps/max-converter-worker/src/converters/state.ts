@@ -50,10 +50,7 @@ export type AttemptContext = {
   durationMs?: number;
 };
 
-function mergeMetadata(
-  current: unknown,
-  patch: Partial<AttemptContext> | undefined,
-): unknown {
+function mergeMetadata(current: unknown, patch: Partial<AttemptContext> | undefined): unknown {
   if (!patch) return current ?? undefined;
   const base = (current && typeof current === 'object' ? (current as object) : {}) as Record<
     string,
@@ -127,8 +124,7 @@ export async function markReady(
     where: { id: args.processingJobId },
     select: { metadata: true, startedAt: true },
   });
-  const durationMs =
-    existing?.startedAt ? now.getTime() - existing.startedAt.getTime() : undefined;
+  const durationMs = existing?.startedAt ? now.getTime() - existing.startedAt.getTime() : undefined;
   const metadata = mergeMetadata(existing?.metadata, {
     ...args.contextPatch,
     finishedAt: now.toISOString(),
@@ -258,8 +254,7 @@ export async function markFailed(
     where: { id: args.processingJobId },
     select: { metadata: true, startedAt: true },
   });
-  const durationMs =
-    existing?.startedAt ? now.getTime() - existing.startedAt.getTime() : undefined;
+  const durationMs = existing?.startedAt ? now.getTime() - existing.startedAt.getTime() : undefined;
   const metadata = mergeMetadata(existing?.metadata, {
     ...args.contextPatch,
     finishedAt: now.toISOString(),

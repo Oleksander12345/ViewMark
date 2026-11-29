@@ -36,11 +36,9 @@ describe('runCliWithTimeout', () => {
   });
 
   it('kills the process on timeout and flags timedOut', async () => {
-    const r = await runCliWithTimeout(
-      process.execPath,
-      ['-e', 'setTimeout(() => {}, 60_000)'],
-      { timeoutMs: 500 },
-    );
+    const r = await runCliWithTimeout(process.execPath, ['-e', 'setTimeout(() => {}, 60_000)'], {
+      timeoutMs: 500,
+    });
     expect(r.timedOut).toBe(true);
     expect(r.exitCode).not.toBe(0);
   });

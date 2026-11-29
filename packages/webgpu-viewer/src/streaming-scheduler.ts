@@ -18,11 +18,7 @@
  */
 import type { Bounds } from '@viewmark/scene';
 
-import {
-  prioritizeChunks,
-  type ChunkLoadState,
-  type ViewerCameraState,
-} from './chunk-priority';
+import { prioritizeChunks, type ChunkLoadState, type ViewerCameraState } from './chunk-priority';
 
 /** A chunk the scheduler manages: world bounds drive priority, bytes drive the budget. */
 export type SchedulerChunk = {
@@ -162,7 +158,14 @@ export class StreamingScheduler {
       else if (s === 'loaded') loaded += 1;
       else failed += 1;
     }
-    return { total: this.state.size, pending, inflight, loaded, failed, loadedBytes: this.loadedBytes };
+    return {
+      total: this.state.size,
+      pending,
+      inflight,
+      loaded,
+      failed,
+      loadedBytes: this.loadedBytes,
+    };
   }
 }
 

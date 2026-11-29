@@ -32,13 +32,21 @@ export function evaluateMemoryBreach(
   sample: MemorySample,
   thresholds: WatchdogThresholds,
 ): BreachResult {
-  if (thresholds.maxRssMb && thresholds.maxRssMb > 0 && sample.rssBytes > thresholds.maxRssMb * MB) {
+  if (
+    thresholds.maxRssMb &&
+    thresholds.maxRssMb > 0 &&
+    sample.rssBytes > thresholds.maxRssMb * MB
+  ) {
     return {
       breached: true,
       reason: `heavy worker RSS ${Math.round(sample.rssBytes / MB)}MB exceeded cap ${thresholds.maxRssMb}MB`,
     };
   }
-  if (thresholds.minFreeMb && thresholds.minFreeMb > 0 && sample.freeBytes < thresholds.minFreeMb * MB) {
+  if (
+    thresholds.minFreeMb &&
+    thresholds.minFreeMb > 0 &&
+    sample.freeBytes < thresholds.minFreeMb * MB
+  ) {
     return {
       breached: true,
       reason: `system free memory ${Math.round(sample.freeBytes / MB)}MB below floor ${thresholds.minFreeMb}MB`,

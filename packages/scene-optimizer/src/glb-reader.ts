@@ -13,14 +13,19 @@
  */
 import type { FileHandle } from 'node:fs/promises';
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
-
 const GLB_MAGIC = 0x46546c67; // "glTF"
 const CHUNK_JSON = 0x4e4f534a; // "JSON"
 const CHUNK_BIN = 0x004e4942; // "BIN\0"
 
 const COMPONENT = { I8: 5120, U8: 5121, I16: 5122, U16: 5123, U32: 5125, F32: 5126 } as const;
-const COMPONENT_BYTES: Record<number, number> = { 5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4 };
+const COMPONENT_BYTES: Record<number, number> = {
+  5120: 1,
+  5121: 1,
+  5122: 2,
+  5123: 2,
+  5125: 4,
+  5126: 4,
+};
 
 export type GltfJson = any;
 
@@ -154,12 +159,20 @@ export function positionCount(json: GltfJson, prim: any): number {
 }
 
 /** Read a primitive's POSITION accessor (float32 VEC3) → flat xyz array. */
-export async function readPositions(fd: FileHandle, view: GlbView, prim: any): Promise<Float32Array> {
+export async function readPositions(
+  fd: FileHandle,
+  view: GlbView,
+  prim: any,
+): Promise<Float32Array> {
   return readF32(fd, view, prim.attributes.POSITION, 3);
 }
 
 /** Read TEXCOORD_0 (float32 VEC2) if present & streamable, else null. */
-export async function readUVs(fd: FileHandle, view: GlbView, prim: any): Promise<Float32Array | null> {
+export async function readUVs(
+  fd: FileHandle,
+  view: GlbView,
+  prim: any,
+): Promise<Float32Array | null> {
   const uvIdx = prim.attributes?.TEXCOORD_0;
   if (uvIdx == null) return null;
   const acc = accessor(view.json, uvIdx);
@@ -191,8 +204,10 @@ export async function readIndices(
   const buf = Buffer.allocUnsafe(spanLength);
   await fd.read(buf, 0, spanLength, r.start);
   const out = new Uint32Array(r.count);
-  if (r.componentType === COMPONENT.U32) for (let i = 0; i < r.count; i++) out[i] = buf.readUInt32LE(i * stride);
-  else if (r.componentType === COMPONENT.U16) for (let i = 0; i < r.count; i++) out[i] = buf.readUInt16LE(i * stride);
+  if (r.componentType === COMPONENT.U32)
+    for (let i = 0; i < r.count; i++) out[i] = buf.readUInt32LE(i * stride);
+  else if (r.componentType === COMPONENT.U16)
+    for (let i = 0; i < r.count; i++) out[i] = buf.readUInt16LE(i * stride);
   else for (let i = 0; i < r.count; i++) out[i] = buf.readUInt8(i * stride); // U8
   return out;
 }
@@ -218,18 +233,45 @@ function fromTRS(t?: number[], r?: number[], s?: number[]): Mat4 {
   const tt = t ?? [0, 0, 0];
   const rr = r ?? [0, 0, 0, 1];
   const ss = s ?? [1, 1, 1];
-  const tx = tt[0]!, ty = tt[1]!, tz = tt[2]!;
-  const x = rr[0]!, y = rr[1]!, z = rr[2]!, w = rr[3]!;
-  const sx = ss[0]!, sy = ss[1]!, sz = ss[2]!;
-  const x2 = x + x, y2 = y + y, z2 = z + z;
-  const xx = x * x2, xy = x * y2, xz = x * z2;
-  const yy = y * y2, yz = y * z2, zz = z * z2;
-  const wx = w * x2, wy = w * y2, wz = w * z2;
+  const tx = tt[0]!,
+    ty = tt[1]!,
+    tz = tt[2]!;
+  const x = rr[0]!,
+    y = rr[1]!,
+    z = rr[2]!,
+    w = rr[3]!;
+  const sx = ss[0]!,
+    sy = ss[1]!,
+    sz = ss[2]!;
+  const x2 = x + x,
+    y2 = y + y,
+    z2 = z + z;
+  const xx = x * x2,
+    xy = x * y2,
+    xz = x * z2;
+  const yy = y * y2,
+    yz = y * z2,
+    zz = z * z2;
+  const wx = w * x2,
+    wy = w * y2,
+    wz = w * z2;
   return [
-    (1 - (yy + zz)) * sx, (xy + wz) * sx, (xz - wy) * sx, 0,
-    (xy - wz) * sy, (1 - (xx + zz)) * sy, (yz + wx) * sy, 0,
-    (xz + wy) * sz, (yz - wx) * sz, (1 - (xx + yy)) * sz, 0,
-    tx, ty, tz, 1,
+    (1 - (yy + zz)) * sx,
+    (xy + wz) * sx,
+    (xz - wy) * sx,
+    0,
+    (xy - wz) * sy,
+    (1 - (xx + zz)) * sy,
+    (yz + wx) * sy,
+    0,
+    (xz + wy) * sz,
+    (yz - wx) * sz,
+    (1 - (xx + yy)) * sz,
+    0,
+    tx,
+    ty,
+    tz,
+    1,
   ];
 }
 
@@ -264,8 +306,7 @@ export type MeshInstance = {
  */
 export function listMeshInstances(json: GltfJson): MeshInstance[] {
   const out: MeshInstance[] = [];
-  const sceneIdxs =
-    json.scenes?.map((_: unknown, i: number) => i) ?? (json.nodes ? [0] : []);
+  const sceneIdxs = json.scenes?.map((_: unknown, i: number) => i) ?? (json.nodes ? [0] : []);
   const visit = (nodeIdx: number, parent: Mat4): void => {
     const node = json.nodes?.[nodeIdx];
     if (!node) return;

@@ -13,7 +13,9 @@ describe('fidelity-first MAX split policy', () => {
   const config = createSplitPolicyConfig({});
 
   it('allows monolithic export for a small scene when off is requested', () => {
-    expect(planInitialExport({ requestedStrategy: 'off', fileSizeBytes: GB - 1 }, config)).toMatchObject({
+    expect(
+      planInitialExport({ requestedStrategy: 'off', fileSizeBytes: GB - 1 }, config),
+    ).toMatchObject({
       effectiveStrategy: 'off',
       reason: 'requested_off_safe',
       mergeFallbackEnabled: false,
@@ -21,7 +23,9 @@ describe('fidelity-first MAX split policy', () => {
   });
 
   it('overrides off with selected at 1GB and uses 250-node batches', () => {
-    expect(planInitialExport({ requestedStrategy: 'off', fileSizeBytes: GB }, config)).toMatchObject({
+    expect(
+      planInitialExport({ requestedStrategy: 'off', fileSizeBytes: GB }, config),
+    ).toMatchObject({
       effectiveStrategy: 'selected',
       reason: 'large_scene_monolithic_blocked',
       batchSize: 250,
@@ -30,7 +34,9 @@ describe('fidelity-first MAX split policy', () => {
   });
 
   it('prefers selected with 100-node batches at 2GB', () => {
-    expect(planInitialExport({ requestedStrategy: 'auto', fileSizeBytes: 2 * GB }, config)).toMatchObject({
+    expect(
+      planInitialExport({ requestedStrategy: 'auto', fileSizeBytes: 2 * GB }, config),
+    ).toMatchObject({
       effectiveStrategy: 'selected',
       reason: 'very_large_scene_selected_first',
       batchSize: 100,
@@ -39,7 +45,9 @@ describe('fidelity-first MAX split policy', () => {
   });
 
   it('respects an explicit merge override', () => {
-    expect(planInitialExport({ requestedStrategy: 'merge', fileSizeBytes: 2 * GB }, config)).toMatchObject({
+    expect(
+      planInitialExport({ requestedStrategy: 'merge', fileSizeBytes: 2 * GB }, config),
+    ).toMatchObject({
       effectiveStrategy: 'merge',
       reason: 'explicit_merge',
       batchSize: 100,
@@ -74,6 +82,8 @@ describe('fidelity-first MAX split policy', () => {
       reason: 'merge_retry_reduced_batch',
       batchSize: 50,
     });
-    expect(planRetryExport(planRetryExport(merge!, 'NO_OUTPUT', config)!, 'NO_OUTPUT', config)).toBeNull();
+    expect(
+      planRetryExport(planRetryExport(merge!, 'NO_OUTPUT', config)!, 'NO_OUTPUT', config),
+    ).toBeNull();
   });
 });

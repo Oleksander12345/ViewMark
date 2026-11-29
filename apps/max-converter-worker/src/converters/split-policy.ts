@@ -160,21 +160,14 @@ export function planRetryExport(
   return null;
 }
 
-function allowsMergeFallback(
-  trigger: ExportFailureTrigger,
-  config: SplitPolicyConfig,
-): boolean {
+function allowsMergeFallback(trigger: ExportFailureTrigger, config: SplitPolicyConfig): boolean {
   if (trigger === 'ATF_OUT_OF_MEMORY') {
     return config.forceSplitAfterAtfOom && config.forceMergeAfterSelectedOom;
   }
   if (trigger === 'STACK_CRASH') return config.forceMergeAfterStackCrash;
-  return [
-    'PROCESS_CRASH',
-    'TIMEOUT',
-    'MEMORY_WATCHDOG',
-    'REPORT_FAILED',
-    'NO_OUTPUT',
-  ].includes(trigger);
+  return ['PROCESS_CRASH', 'TIMEOUT', 'MEMORY_WATCHDOG', 'REPORT_FAILED', 'NO_OUTPUT'].includes(
+    trigger,
+  );
 }
 
 function plan(

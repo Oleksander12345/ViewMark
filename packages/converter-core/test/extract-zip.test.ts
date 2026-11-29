@@ -48,11 +48,7 @@ describe('extractZipArchive', () => {
 
   it('rejects executables/scripts but keeps the rest', async () => {
     const zipPath = join(tmp, 'mixed.zip');
-    await writeZip(zipPath, [
-      { name: 'scene.glb' },
-      { name: 'evil.exe' },
-      { name: 'run.sh' },
-    ]);
+    await writeZip(zipPath, [{ name: 'scene.glb' }, { name: 'evil.exe' }, { name: 'run.sh' }]);
     const r = await extractZipArchive(zipPath, join(tmp, 'mixed-out'), limits);
     expect(r.files).toHaveLength(1);
     expect(r.diagnostics.rejectedEntries).toBe(2);

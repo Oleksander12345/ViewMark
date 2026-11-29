@@ -21,7 +21,13 @@ describe('sanitizeMaxReport — split parts', () => {
     const r = sanitizeMaxReport({
       success: true,
       splitStrategy: 'merge',
-      parts: ['part.000.glb', 'C:\\viewmark\\tmp\\x\\part.001.glb', 'report.json', 42, 'part.000.glb'],
+      parts: [
+        'part.000.glb',
+        'C:\\viewmark\\tmp\\x\\part.001.glb',
+        'report.json',
+        42,
+        'part.000.glb',
+      ],
     });
     expect(r.splitStrategy).toBe('merge');
     // path collapsed to basename, non-glb + duplicate dropped.
@@ -215,7 +221,11 @@ describe('sanitizeMaxReport', () => {
       success: true,
       embeddingAttempts: [
         { key: 'GLTF_Export.embedImages=true', ok: true, detail: 'set' },
-        { key: 'GLTF_Export.embedTextures=true', ok: false, detail: '-- Unknown property: "embedTextures"' },
+        {
+          key: 'GLTF_Export.embedTextures=true',
+          ok: false,
+          detail: '-- Unknown property: "embedTextures"',
+        },
       ],
     });
     expect(r.textureDiagnostics.embeddingAttempts).toHaveLength(2);
@@ -246,8 +256,7 @@ describe('pickEmbeddingAttempts', () => {
   it('strips INI install paths from labels — operator only sees the property', () => {
     const out = pickEmbeddingAttempts([
       {
-        key:
-          'ini.copyImageFiles=true (C:\\Program Files\\Autodesk\\3ds Max 2027\\plugcfg\\GLTFExporter.ini)',
+        key: 'ini.copyImageFiles=true (C:\\Program Files\\Autodesk\\3ds Max 2027\\plugcfg\\GLTFExporter.ini)',
         ok: true,
         detail: 'set',
       },
@@ -290,11 +299,7 @@ describe('pickEmbeddingAttempts', () => {
         { key: 'good', ok: 'yes' as unknown }, // wrong ok type → ok=false
       ]),
     ).not.toThrow();
-    const out = pickEmbeddingAttempts([
-      null,
-      { ok: true },
-      { key: 'good', ok: 'yes' as unknown },
-    ]);
+    const out = pickEmbeddingAttempts([null, { ok: true }, { key: 'good', ok: 'yes' as unknown }]);
     expect(out).toEqual([{ label: 'good', ok: false }]);
   });
 
@@ -319,8 +324,7 @@ describe('pickEmbeddingAttempts', () => {
       {
         key: 'g_glTFExporter.exportSettings.copyImageFiles=true',
         ok: false,
-        detail:
-          '-- Unable to convert: D:\\textures\\missing.jpg to type: BitmapTexture',
+        detail: '-- Unable to convert: D:\\textures\\missing.jpg to type: BitmapTexture',
       },
     ]);
     const serialized = JSON.stringify(out);
@@ -391,18 +395,12 @@ describe('sanitizeMaxReport — relink stage', () => {
   it('basenames in relink output are stripped to filename only', () => {
     const r = sanitizeMaxReport({
       success: true,
-      relinkedTextureBasenames: [
-        'C:\\temp\\extract\\textures\\oak.jpg',
-        '/srv/extract/brick.png',
-      ],
+      relinkedTextureBasenames: ['C:\\temp\\extract\\textures\\oak.jpg', '/srv/extract/brick.png'],
       relinkedTextureCount: 2,
       missingTextureCountBeforeRelink: 2,
       assetSearchRootCount: 1,
     });
-    expect(r.textureDiagnostics.relink?.relinkedTextureBasenames).toEqual([
-      'oak.jpg',
-      'brick.png',
-    ]);
+    expect(r.textureDiagnostics.relink?.relinkedTextureBasenames).toEqual(['oak.jpg', 'brick.png']);
   });
 });
 

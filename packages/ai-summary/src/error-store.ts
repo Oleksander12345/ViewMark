@@ -64,7 +64,12 @@ async function readMetadata(
     where: { id: modelVersionId },
     select: { metadata: true },
   });
-  if (!row || row.metadata == null || typeof row.metadata !== 'object' || Array.isArray(row.metadata)) {
+  if (
+    !row ||
+    row.metadata == null ||
+    typeof row.metadata !== 'object' ||
+    Array.isArray(row.metadata)
+  ) {
     return {};
   }
   return row.metadata as Record<string, unknown>;

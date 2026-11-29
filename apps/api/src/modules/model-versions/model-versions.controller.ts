@@ -13,11 +13,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import {
-  initUploadSchema,
-  MAX_MODEL_UPLOAD_BYTES,
-  type InitUploadInput,
-} from '@viewmark/shared';
+import { initUploadSchema, MAX_MODEL_UPLOAD_BYTES, type InitUploadInput } from '@viewmark/shared';
 
 import { ZodValidationPipe } from '../../common/zod.pipe';
 import { AuthGuard } from '../auth/auth.guard';

@@ -12,23 +12,25 @@ vi.mock('@viewmark/scene-analyzer', () => ({
 }));
 
 vi.mock('@viewmark/scene-optimizer', () => ({
-  runScenePackageBuild: vi.fn(async (input: { prisma: typeof fakePrismaShape; modelVersionId: string }) => {
-    scenePackageState.calls += 1;
-    if (!scenePackageState.result.ok) return scenePackageState.result;
-    await input.prisma.modelVersion.update({
-      where: { id: input.modelVersionId },
-      data: {
-        metadata: {
-          viewerAsset: {
-            type: 'viewmark-scene-package',
-            version: 1,
-            manifestKey: 'projects/p1/versions/mv1/scene/manifest.json',
+  runScenePackageBuild: vi.fn(
+    async (input: { prisma: typeof fakePrismaShape; modelVersionId: string }) => {
+      scenePackageState.calls += 1;
+      if (!scenePackageState.result.ok) return scenePackageState.result;
+      await input.prisma.modelVersion.update({
+        where: { id: input.modelVersionId },
+        data: {
+          metadata: {
+            viewerAsset: {
+              type: 'viewmark-scene-package',
+              version: 1,
+              manifestKey: 'projects/p1/versions/mv1/scene/manifest.json',
+            },
           },
         },
-      },
-    });
-    return scenePackageState.result;
-  }),
+      });
+      return scenePackageState.result;
+    },
+  ),
 }));
 
 const fakePrismaShape = undefined as never;
@@ -110,13 +112,7 @@ function makeFakes(opts: {
       },
     },
     project: {
-      update: async ({
-        where,
-        data,
-      }: {
-        where: { id: string };
-        data: Partial<Project>;
-      }) => {
+      update: async ({ where, data }: { where: { id: string }; data: Partial<Project> }) => {
         if (where.id !== store.project.id) throw new Error('not found');
         store.project = { ...store.project, ...data };
         return store.project;
@@ -154,7 +150,6 @@ function makeFakes(opts: {
     },
   };
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return { prisma, storage, job, store } as any;
 }
 
@@ -298,9 +293,7 @@ describe('processModelJob', () => {
 
     const result = await processModelJob({ prisma, storage, job });
 
-    expect(result).toEqual(
-      expect.objectContaining({ status: 'READY', skipped: true }),
-    );
+    expect(result).toEqual(expect.objectContaining({ status: 'READY', skipped: true }));
     expect(store.processingJob.status).toBe('COMPLETED');
     expect(store.processingJob.attempts).toBe(0);
     // Active version is not touched by the no-op path.
@@ -329,7 +322,11 @@ describe('processModelJob', () => {
   it('fails a MAX version that has not been converted yet (no processedKey)', async () => {
     const { prisma, storage, job, store } = makeFakes({
       ...baseFixtures,
-      modelVersion: { ...baseFixtures.modelVersion, sourceFormat: 'MAX' as const, processedKey: null },
+      modelVersion: {
+        ...baseFixtures.modelVersion,
+        sourceFormat: 'MAX' as const,
+        processedKey: null,
+      },
       filesInStorage: new Set([baseFixtures.modelVersion.originalKey]),
     });
 

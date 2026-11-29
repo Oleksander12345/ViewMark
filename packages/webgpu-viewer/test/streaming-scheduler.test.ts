@@ -82,11 +82,17 @@ describe('StreamingScheduler — eviction', () => {
 
   it('no eviction when under budget or budget disabled', () => {
     const under = new StreamingScheduler(scene(10), { maxInflight: 3, maxLoadedBytes: 1000 });
-    for (const id of ['A', 'C', 'B']) { under.markInflight(id); under.markLoaded(id); }
+    for (const id of ['A', 'C', 'B']) {
+      under.markInflight(id);
+      under.markLoaded(id);
+    }
     expect(under.plan(camera).evict).toEqual([]);
 
     const noBudget = new StreamingScheduler(scene(100), { maxInflight: 3 });
-    for (const id of ['A', 'C', 'B']) { noBudget.markInflight(id); noBudget.markLoaded(id); }
+    for (const id of ['A', 'C', 'B']) {
+      noBudget.markInflight(id);
+      noBudget.markLoaded(id);
+    }
     expect(noBudget.plan(camera).evict).toEqual([]);
   });
 });

@@ -7,11 +7,7 @@ import {
   projectWorldToScreen,
   rayIntersectAabb,
 } from '../src/math';
-import {
-  computeViewProjection,
-  defaultCamera,
-  frameOnBounds,
-} from '../src/camera';
+import { computeViewProjection, defaultCamera, frameOnBounds } from '../src/camera';
 
 describe('projectWorldToScreen', () => {
   it('projects the camera target to the centre of the canvas', () => {
@@ -24,7 +20,13 @@ describe('projectWorldToScreen', () => {
   });
 
   it('reports points behind the camera as invisible', () => {
-    const camera = { ...defaultCamera(), target: [0, 0, 0] as [number, number, number], radius: 1, theta: 0, phi: Math.PI / 2 };
+    const camera = {
+      ...defaultCamera(),
+      target: [0, 0, 0] as [number, number, number],
+      radius: 1,
+      theta: 0,
+      phi: Math.PI / 2,
+    };
     const { vp } = computeViewProjection(camera, 200, 200);
     // A point far behind the camera (opposite direction of view) should be invisible.
     const p = projectWorldToScreen(vp, [0, 0, 50], 200, 200);

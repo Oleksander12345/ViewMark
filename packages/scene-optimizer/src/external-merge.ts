@@ -146,7 +146,9 @@ export class ExternalPackageMerger {
     options: ExternalMergeOptions = {},
   ): Promise<{ manifest: SceneManifest; upload: UploadScenePackageResult }> {
     const bounds =
-      this.chunkRefs.length > 0 ? unionBounds(this.chunkRefs.map((c) => c.bounds)) : unionBounds([]);
+      this.chunkRefs.length > 0
+        ? unionBounds(this.chunkRefs.map((c) => c.bounds))
+        : unionBounds([]);
 
     const manifest: SceneManifest = {
       version: CURRENT_MANIFEST_VERSION,

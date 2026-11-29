@@ -109,9 +109,7 @@ export type ArchiveKind = 'max' | 'gltf' | 'obj' | 'unknown';
 /** OS junk that must not influence classification. */
 function isJunkEntry(name: string): boolean {
   return (
-    name.endsWith('/') ||
-    name.startsWith('__MACOSX/') ||
-    name.split('/').pop()!.startsWith('.')
+    name.endsWith('/') || name.startsWith('__MACOSX/') || name.split('/').pop()!.startsWith('.')
   );
 }
 
@@ -136,5 +134,7 @@ export function classifyArchiveEntries(names: readonly string[]): ArchiveKind {
 }
 
 function toBuffer(bytes: Uint8Array): Buffer {
-  return Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return Buffer.isBuffer(bytes)
+    ? bytes
+    : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }

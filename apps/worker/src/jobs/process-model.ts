@@ -25,10 +25,7 @@ import {
   readMemoryAdmissionContext,
   readProcessingRouteFlags,
 } from '../memory-context';
-import {
-  startProcessingMemoryWatchdog,
-  type ProcessingMemoryWatchdog,
-} from '../memory-watchdog';
+import { startProcessingMemoryWatchdog, type ProcessingMemoryWatchdog } from '../memory-watchdog';
 import { prepareGltfArchive } from './gltf-archive';
 
 export type ModelProcessingJobData = {
@@ -121,7 +118,9 @@ export async function processModelJob({
   if (mv.status === 'READY' && mv.processedKey) {
     const stillThere = await storage.exists(mv.processedKey);
     const viewerReady = stillThere
-      ? await verifyViewerPackage(storage, mv.metadata).then(() => true).catch(() => false)
+      ? await verifyViewerPackage(storage, mv.metadata)
+          .then(() => true)
+          .catch(() => false)
       : false;
     if (stillThere && viewerReady) {
       await prisma.processingJob.update({
@@ -186,7 +185,7 @@ export async function processModelJob({
       });
       glbKey = packed.processedKey;
       gltfArchiveDiagnostics = { ...packed.diagnostics, processedSize: packed.processedSize };
-      // eslint-disable-next-line no-console
+
       console.log(
         JSON.stringify({
           ts: new Date().toISOString(),
@@ -390,7 +389,6 @@ export async function processModelJob({
         minFreeMb: watchdogFloorMb,
       },
       onBreach: (reason) => {
-        // eslint-disable-next-line no-console
         console.warn(
           JSON.stringify({
             ts: new Date().toISOString(),
@@ -413,8 +411,14 @@ export async function processModelJob({
       metadataFacts,
       processingPlan,
       onEvent: (event, payload) => {
-        // eslint-disable-next-line no-console
-        console.log(JSON.stringify({ ts: new Date().toISOString(), tag: 'glb-worker', event: `scene-analysis.${event}`, ...payload }));
+        console.log(
+          JSON.stringify({
+            ts: new Date().toISOString(),
+            tag: 'glb-worker',
+            event: `scene-analysis.${event}`,
+            ...payload,
+          }),
+        );
       },
     });
     await recordProcessingEvent(prisma, {
@@ -489,7 +493,6 @@ export async function processModelJob({
       // ones stay buffered (weld-optimal). Falls back to buffered for geometry
       // the streaming reader can't handle.
       onEvent: (event, payload) => {
-        // eslint-disable-next-line no-console
         console.log(
           JSON.stringify({
             ts: new Date().toISOString(),
@@ -591,7 +594,6 @@ export async function processModelJob({
         missingTextureSamples: sceneResult.missingTextures ?? [],
         missingTextureCount: sceneResult.missingTextures?.length ?? null,
         onEvent: (event) => {
-          // eslint-disable-next-line no-console
           console.log(
             JSON.stringify({
               ts: new Date().toISOString(),
@@ -644,12 +646,16 @@ async function readMetadataFacts(
   try {
     return await extractSceneMetadataFacts({
       getRange: (start, length) => storage.getRange(key, start, length),
-      source: { storageKey: key, sizeBytes, format: key.toLowerCase().endsWith('.gltf') ? 'gltf' : 'glb' },
+      source: {
+        storageKey: key,
+        sizeBytes,
+        format: key.toLowerCase().endsWith('.gltf') ? 'gltf' : 'glb',
+      },
     });
   } catch (err) {
     // Metadata is advisory; the existing optimizer/analyzer error paths remain
     // authoritative if a storage backend cannot serve range reads.
-    // eslint-disable-next-line no-console
+
     console.warn(
       JSON.stringify({
         ts: new Date().toISOString(),

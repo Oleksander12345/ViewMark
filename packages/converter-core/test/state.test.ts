@@ -14,7 +14,7 @@ type Row = Record<string, unknown>;
 function makeFakePrisma() {
   const jobs = new Map<string, Row>();
   const versions = new Map<string, Row>();
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+
   const prisma: any = {
     processingJob: {
       findUnique: async ({ where }: { where: { id: string } }) => jobs.get(where.id) ?? null,

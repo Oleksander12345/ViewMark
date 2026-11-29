@@ -26,9 +26,9 @@ describe('resolveReconcileLane', () => {
   });
 
   it('ignores a non-string / unknown persisted queue name', () => {
-    expect(resolveReconcileLane({ type: 'MODEL_PROCESSING', metadata: { queueName: 42 } }).queueName).toBe(
-      'model-processing',
-    );
+    expect(
+      resolveReconcileLane({ type: 'MODEL_PROCESSING', metadata: { queueName: 42 } }).queueName,
+    ).toBe('model-processing');
     expect(resolveReconcileLane({ type: 'MODEL_PROCESSING', metadata: 'oops' }).queueName).toBe(
       'model-processing',
     );

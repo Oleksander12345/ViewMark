@@ -1,9 +1,4 @@
-import {
-  JOB_NAMES,
-  QUEUE_NAMES,
-  type ModelSourceFormat,
-  type ProcessingJobType,
-} from './enums';
+import { JOB_NAMES, QUEUE_NAMES, type ModelSourceFormat, type ProcessingJobType } from './enums';
 
 /**
  * Single source of truth for "which pipeline does a source format take".

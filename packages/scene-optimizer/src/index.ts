@@ -7,17 +7,9 @@ export {
   MAX_MERGED_VERTICES,
   INSTANCE_GROUP_MIN,
 } from './optimize';
-export type {
-  Bounds,
-  OptimizeOptions,
-  OptimizeResult,
-  OptimizerWarning,
-} from './optimize';
+export type { Bounds, OptimizeOptions, OptimizeResult, OptimizerWarning } from './optimize';
 
-export {
-  uploadScenePackage,
-  buildViewerAssetMetadata,
-} from './persist';
+export { uploadScenePackage, buildViewerAssetMetadata } from './persist';
 export type {
   ScenePackageStorage,
   UploadScenePackageInput,

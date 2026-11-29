@@ -108,12 +108,27 @@ export function mat4Multiply(
   out: Float32Array = new Float32Array(16),
 ): Float32Array {
   // out = a * b, both column-major
-  const a00 = a[0]!, a01 = a[1]!, a02 = a[2]!, a03 = a[3]!;
-  const a10 = a[4]!, a11 = a[5]!, a12 = a[6]!, a13 = a[7]!;
-  const a20 = a[8]!, a21 = a[9]!, a22 = a[10]!, a23 = a[11]!;
-  const a30 = a[12]!, a31 = a[13]!, a32 = a[14]!, a33 = a[15]!;
+  const a00 = a[0]!,
+    a01 = a[1]!,
+    a02 = a[2]!,
+    a03 = a[3]!;
+  const a10 = a[4]!,
+    a11 = a[5]!,
+    a12 = a[6]!,
+    a13 = a[7]!;
+  const a20 = a[8]!,
+    a21 = a[9]!,
+    a22 = a[10]!,
+    a23 = a[11]!;
+  const a30 = a[12]!,
+    a31 = a[13]!,
+    a32 = a[14]!,
+    a33 = a[15]!;
   for (let i = 0; i < 4; i++) {
-    const b0 = b[i * 4]!, b1 = b[i * 4 + 1]!, b2 = b[i * 4 + 2]!, b3 = b[i * 4 + 3]!;
+    const b0 = b[i * 4]!,
+      b1 = b[i * 4 + 1]!,
+      b2 = b[i * 4 + 2]!,
+      b3 = b[i * 4 + 3]!;
     out[i * 4] = b0 * a00 + b1 * a10 + b2 * a20 + b3 * a30;
     out[i * 4 + 1] = b0 * a01 + b1 * a11 + b2 * a21 + b3 * a31;
     out[i * 4 + 2] = b0 * a02 + b1 * a12 + b2 * a22 + b3 * a32;
@@ -191,10 +206,8 @@ export function rayIntersectAabb(ray: Ray, bounds: Bounds): number | null {
 
   for (let axis = 0; axis < 3; axis++) {
     const oc = ray.origin[axis as 0 | 1 | 2];
-    const min =
-      axis === 0 ? bounds.min.x : axis === 1 ? bounds.min.y : bounds.min.z;
-    const max =
-      axis === 0 ? bounds.max.x : axis === 1 ? bounds.max.y : bounds.max.z;
+    const min = axis === 0 ? bounds.min.x : axis === 1 ? bounds.min.y : bounds.min.z;
+    const max = axis === 0 ? bounds.max.x : axis === 1 ? bounds.max.y : bounds.max.z;
     const t1 = (min - oc) * inv[axis]!;
     const t2 = (max - oc) * inv[axis]!;
     const tlo = Math.min(t1, t2);
@@ -241,11 +254,26 @@ function transformWithDivide(m: Float32Array, x: number, y: number, z: number): 
  * General 4×4 inverse. Adapted from glMatrix; the renderer uses it once
  * per pointer event so the perf cost is invisible.
  */
-export function mat4Invert(m: Float32Array, out: Float32Array = new Float32Array(16)): Float32Array {
-  const a00 = m[0]!, a01 = m[1]!, a02 = m[2]!, a03 = m[3]!;
-  const a10 = m[4]!, a11 = m[5]!, a12 = m[6]!, a13 = m[7]!;
-  const a20 = m[8]!, a21 = m[9]!, a22 = m[10]!, a23 = m[11]!;
-  const a30 = m[12]!, a31 = m[13]!, a32 = m[14]!, a33 = m[15]!;
+export function mat4Invert(
+  m: Float32Array,
+  out: Float32Array = new Float32Array(16),
+): Float32Array {
+  const a00 = m[0]!,
+    a01 = m[1]!,
+    a02 = m[2]!,
+    a03 = m[3]!;
+  const a10 = m[4]!,
+    a11 = m[5]!,
+    a12 = m[6]!,
+    a13 = m[7]!;
+  const a20 = m[8]!,
+    a21 = m[9]!,
+    a22 = m[10]!,
+    a23 = m[11]!;
+  const a30 = m[12]!,
+    a31 = m[13]!,
+    a32 = m[14]!,
+    a33 = m[15]!;
 
   const b00 = a00 * a11 - a01 * a10;
   const b01 = a00 * a12 - a02 * a10;
@@ -301,10 +329,22 @@ export function extractFrustumPlanes(
   vp: Float32Array,
   out: FrustumPlanes = new Float32Array(24),
 ): FrustumPlanes {
-  const m00 = vp[0]!, m01 = vp[1]!, m02 = vp[2]!, m03 = vp[3]!;
-  const m10 = vp[4]!, m11 = vp[5]!, m12 = vp[6]!, m13 = vp[7]!;
-  const m20 = vp[8]!, m21 = vp[9]!, m22 = vp[10]!, m23 = vp[11]!;
-  const m30 = vp[12]!, m31 = vp[13]!, m32 = vp[14]!, m33 = vp[15]!;
+  const m00 = vp[0]!,
+    m01 = vp[1]!,
+    m02 = vp[2]!,
+    m03 = vp[3]!;
+  const m10 = vp[4]!,
+    m11 = vp[5]!,
+    m12 = vp[6]!,
+    m13 = vp[7]!;
+  const m20 = vp[8]!,
+    m21 = vp[9]!,
+    m22 = vp[10]!,
+    m23 = vp[11]!;
+  const m30 = vp[12]!,
+    m31 = vp[13]!,
+    m32 = vp[14]!,
+    m33 = vp[15]!;
 
   // Gribb / Hartmann row-extraction (adapted to column-major storage).
   setPlane(out, 0, m03 + m00, m13 + m10, m23 + m20, m33 + m30); // left

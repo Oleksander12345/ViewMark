@@ -56,9 +56,7 @@ describe('extractSceneMetadataFacts', () => {
         { bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' },
         { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' },
       ],
-      meshes: [
-        { primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] },
-      ],
+      meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
       nodes: [{ mesh: 0 }],
       materials: [{}],
       images: [{ bufferView: 1, mimeType: 'image/png' }],
@@ -71,7 +69,11 @@ describe('extractSceneMetadataFacts', () => {
       source: { storageKey: 'models/small.glb', sizeBytes: glb.byteLength, format: 'glb' },
     });
 
-    expect(facts.source).toMatchObject({ storageKey: 'models/small.glb', sizeBytes: glb.byteLength, format: 'glb' });
+    expect(facts.source).toMatchObject({
+      storageKey: 'models/small.glb',
+      sizeBytes: glb.byteLength,
+      format: 'glb',
+    });
     expect(facts.glb).toMatchObject({
       validHeader: true,
       version: 2,
@@ -120,7 +122,11 @@ describe('extractSceneMetadataFacts', () => {
     expect(facts.integrity?.declaredLengthMatchesActual).toBe(false);
     expect(facts.riskSignals).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ code: 'glb.length_mismatch', severity: 'danger', confidence: 'high' }),
+        expect.objectContaining({
+          code: 'glb.length_mismatch',
+          severity: 'danger',
+          confidence: 'high',
+        }),
       ]),
     );
     expect(plan.decision).toBe('REJECT');
@@ -340,7 +346,10 @@ describe('resolveProcessingRoute (C3 Phase 4)', () => {
     const plan = buildProcessingPlan(facts({ source: { sizeBytes: 5 * GB, format: 'glb' } }), {
       memoryBudgetMb: 20_000,
     });
-    const route = resolveProcessingRoute(plan, { heavyLaneEnabled: false, externalMergeEnabled: true });
+    const route = resolveProcessingRoute(plan, {
+      heavyLaneEnabled: false,
+      externalMergeEnabled: true,
+    });
     expect(route.action).toBe('process_fast');
     expect(route.reason).toBe('external_merge_inline');
     expect(route.queueName).toBe('model-processing');
@@ -361,14 +370,20 @@ describe('resolveProcessingRoute (C3 Phase 4)', () => {
   });
 
   it('is stateless — a second file is not blocked merely because a first exists', () => {
-    const a = buildProcessingPlan(facts({ source: { sizeBytes: 2 * GB, format: 'glb' } }), { memoryBudgetMb: 100_000 });
-    const b = buildProcessingPlan(facts({ source: { sizeBytes: 2 * GB, format: 'glb' } }), { memoryBudgetMb: 100_000 });
+    const a = buildProcessingPlan(facts({ source: { sizeBytes: 2 * GB, format: 'glb' } }), {
+      memoryBudgetMb: 100_000,
+    });
+    const b = buildProcessingPlan(facts({ source: { sizeBytes: 2 * GB, format: 'glb' } }), {
+      memoryBudgetMb: 100_000,
+    });
     expect(resolveProcessingRoute(a, FLAGS_OFF).action).toBe('process_fast');
     expect(resolveProcessingRoute(b, FLAGS_OFF).action).toBe('process_fast');
   });
 
   it('carries memoryClass + queueName for C1 metadata', () => {
-    const plan = buildProcessingPlan(facts({ source: { sizeBytes: 2 * GB, format: 'glb' } }), { memoryBudgetMb: 100_000 });
+    const plan = buildProcessingPlan(facts({ source: { sizeBytes: 2 * GB, format: 'glb' } }), {
+      memoryBudgetMb: 100_000,
+    });
     const route = resolveProcessingRoute(plan, FLAGS_OFF);
     expect(['small', 'medium', 'large', 'over_budget', 'unknown']).toContain(route.memoryClass);
     expect(route.queueName).toBe('model-processing');
@@ -404,7 +419,9 @@ describe('checkRuntimeMemorySafety (C3 Phase 5)', () => {
 
 describe('memoryClassOf', () => {
   it('reports over_budget when the estimated peak exceeds the effective budget', () => {
-    const plan = buildProcessingPlan(facts({ source: { sizeBytes: 5 * GB, format: 'glb' } }), { memoryBudgetMb: 20_000 });
+    const plan = buildProcessingPlan(facts({ source: { sizeBytes: 5 * GB, format: 'glb' } }), {
+      memoryBudgetMb: 20_000,
+    });
     expect(memoryClassOf(plan)).toBe('over_budget');
   });
 

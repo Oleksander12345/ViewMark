@@ -1,8 +1,4 @@
-import type {
-  ModelVersionDto,
-  SceneAnalysisResponseDto,
-  SceneIssueDto,
-} from '@viewmark/contracts';
+import type { ModelVersionDto, SceneAnalysisResponseDto, SceneIssueDto } from '@viewmark/contracts';
 import type {
   ModelVersionStatus,
   SceneIssueSeverity,
@@ -45,9 +41,7 @@ export function deriveConversionStatus(mv: ModelVersionDto | null): ConversionSt
 
 export type SceneHealth = 'good' | 'medium' | 'heavy' | 'unknown';
 
-export function deriveSceneHealth(
-  sceneAnalysis: SceneAnalysisResponseDto | null,
-): SceneHealth {
+export function deriveSceneHealth(sceneAnalysis: SceneAnalysisResponseDto | null): SceneHealth {
   return sceneAnalysis?.sceneAnalysis?.summary.performance ?? 'unknown';
 }
 
@@ -128,7 +122,11 @@ export type AiSummaryUiState =
   /** AI summary present and current. */
   | { kind: 'generated'; details: AiSummaryDetails }
   /** Last attempt threw; previous valid summary (if any) preserved on the version. */
-  | { kind: 'failed'; error: { message: string; generatedAt: string; model: string | null }; previous: AiSummaryDetails | null }
+  | {
+      kind: 'failed';
+      error: { message: string; generatedAt: string; model: string | null };
+      previous: AiSummaryDetails | null;
+    }
   /** Scene analysis not on the version yet — nothing to summarise. */
   | { kind: 'awaiting_analysis' }
   /** Scene analysis present but no AI summary written yet — designer should click "Generate". */

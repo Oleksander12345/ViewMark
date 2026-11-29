@@ -40,7 +40,12 @@ function makeAnalysis(perMesh: PerMeshEntry[], sceneMinY = 0): SceneAnalysisResu
     rootNodeCount: 1,
     sceneCount: 1,
     fileSize: 0,
-    bounds: { min: { x: 0, y: sceneMinY, z: 0 }, max: { x: 10, y: 3, z: 10 }, size: { x: 10, y: 3 - sceneMinY, z: 10 }, diagonal: 14 },
+    bounds: {
+      min: { x: 0, y: sceneMinY, z: 0 },
+      max: { x: 10, y: 3, z: 10 },
+      size: { x: 10, y: 3 - sceneMinY, z: 10 },
+      diagonal: 14,
+    },
     perMesh,
   };
 }

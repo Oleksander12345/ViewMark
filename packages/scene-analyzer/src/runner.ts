@@ -104,10 +104,7 @@ export async function runSceneAnalysis(
     });
     // Side-channel data the analyzer can't extract from the GLB: today
     // just the missing-texture list from the MAXScript report.
-    const missingTextures = await readMissingTextures(
-      input.prisma,
-      input.modelVersionId,
-    );
+    const missingTextures = await readMissingTextures(input.prisma, input.modelVersionId);
     // Run rules against the FULL in-memory analysis, then persist the
     // sanitized (possibly capped) snapshot separately. This means the
     // dashboard's `metadata.sceneAnalysis` can be capped without ever
@@ -238,8 +235,7 @@ async function skipPlannedDegradedAnalysis(
     processingPlan.reasonCodes.length > 0
       ? processingPlan.reasonCodes
       : ['processing-plan.degraded-analysis'];
-  const message =
-    `Scene analysis ran in ${processingPlan.analyzerDepth} mode; skipped ${skippedChecks.join(', ')}.`;
+  const message = `Scene analysis ran in ${processingPlan.analyzerDepth} mode; skipped ${skippedChecks.join(', ')}.`;
   const metadata = {
     plannedAnalyzerDepth: processingPlan.analyzerDepth,
     actualAnalyzerDepth: processingPlan.analyzerDepth,

@@ -19,23 +19,23 @@
 
 import type { SceneObject } from '@viewmark/scene';
 
-const MAGIC   = 'VMOB';
+const MAGIC = 'VMOB';
 const VERSION = 1;
-const HDR     = 16;
-const REC     = 76;
+const HDR = 16;
+const REC = 76;
 
 function decodeBin(buf: ArrayBuffer): SceneObject[] {
-  const u8   = new Uint8Array(buf);
+  const u8 = new Uint8Array(buf);
   const view = new DataView(buf);
 
   const magic = String.fromCharCode(u8[0]!, u8[1]!, u8[2]!, u8[3]!);
   if (magic !== MAGIC) throw new Error(`Bad magic "${magic}"`);
   if (view.getUint16(4, true) !== VERSION) throw new Error('Unsupported version');
 
-  const count   = view.getUint32(8,  true);
+  const count = view.getUint32(8, true);
   const strSize = view.getUint32(12, true);
   const strStart = HDR + count * REC;
-  const strBuf   = u8.subarray(strStart, strStart + strSize);
+  const strBuf = u8.subarray(strStart, strStart + strSize);
 
   const td = typeof TextDecoder !== 'undefined' ? new TextDecoder() : null;
   const decodeStr = (off: number, len: number): string => {
@@ -49,29 +49,42 @@ function decodeBin(buf: ArrayBuffer): SceneObject[] {
   for (let i = 0; i < count; i++) {
     let p = base;
     const readRef = () => {
-      const o = view.getUint32(p, true), l = view.getUint16(p + 4, true);
-      p += 6; return { o, l };
+      const o = view.getUint32(p, true),
+        l = view.getUint16(p + 4, true);
+      p += 6;
+      return { o, l };
     };
-    const id  = readRef(), nm = readRef(), cid = readRef(), mn = readRef();
-    const minX = view.getFloat32(p,      true), minY = view.getFloat32(p +  4, true), minZ = view.getFloat32(p +  8, true);
-    const maxX = view.getFloat32(p + 12, true), maxY = view.getFloat32(p + 16, true), maxZ = view.getFloat32(p + 20, true);
-    const cX   = view.getFloat32(p + 24, true), cY   = view.getFloat32(p + 28, true), cZ   = view.getFloat32(p + 32, true);
-    const sX   = view.getFloat32(p + 36, true), sY   = view.getFloat32(p + 40, true), sZ   = view.getFloat32(p + 44, true);
+    const id = readRef(),
+      nm = readRef(),
+      cid = readRef(),
+      mn = readRef();
+    const minX = view.getFloat32(p, true),
+      minY = view.getFloat32(p + 4, true),
+      minZ = view.getFloat32(p + 8, true);
+    const maxX = view.getFloat32(p + 12, true),
+      maxY = view.getFloat32(p + 16, true),
+      maxZ = view.getFloat32(p + 20, true);
+    const cX = view.getFloat32(p + 24, true),
+      cY = view.getFloat32(p + 28, true),
+      cZ = view.getFloat32(p + 32, true);
+    const sX = view.getFloat32(p + 36, true),
+      sY = view.getFloat32(p + 40, true),
+      sZ = view.getFloat32(p + 44, true);
     const diag = view.getFloat32(p + 48, true);
 
     const obj: SceneObject = {
-      id:      decodeStr(id.o,  id.l),
+      id: decodeStr(id.o, id.l),
       chunkId: decodeStr(cid.o, cid.l),
       bounds: {
-        min:    { x: minX, y: minY, z: minZ },
-        max:    { x: maxX, y: maxY, z: maxZ },
-        center: { x: cX,   y: cY,   z: cZ   },
-        size:   { x: sX,   y: sY,   z: sZ   },
+        min: { x: minX, y: minY, z: minZ },
+        max: { x: maxX, y: maxY, z: maxZ },
+        center: { x: cX, y: cY, z: cZ },
+        size: { x: sX, y: sY, z: sZ },
         diagonal: diag,
       },
     };
-    if (nm.l  > 0) obj.name     = decodeStr(nm.o,  nm.l);
-    if (mn.l  > 0) obj.meshName = decodeStr(mn.o,  mn.l);
+    if (nm.l > 0) obj.name = decodeStr(nm.o, nm.l);
+    if (mn.l > 0) obj.meshName = decodeStr(mn.o, mn.l);
 
     objects.push(obj);
     base += REC;

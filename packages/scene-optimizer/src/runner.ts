@@ -20,11 +20,7 @@ import type { StorageAdapter } from '@viewmark/storage';
 import { ExternalPackageMerger } from './external-merge';
 import { mergeScenePackages } from './merge-packages';
 import { optimizeGlbFile } from './optimize';
-import {
-  buildViewerAssetMetadata,
-  uploadScenePackage,
-  type ViewerAssetMetadata,
-} from './persist';
+import { buildViewerAssetMetadata, uploadScenePackage, type ViewerAssetMetadata } from './persist';
 import type { OptimizeResult, OptimizerWarning } from './optimize';
 
 /**
@@ -190,10 +186,9 @@ export async function runScenePackageBuild(
       const onChunk =
         keys.length === 1
           ? async (id: string, bytes: Uint8Array): Promise<void> => {
-              const buf = gzipSync(
-                Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-                { level: 9 },
-              );
+              const buf = gzipSync(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), {
+                level: 9,
+              });
               await input.storage.put({
                 key: `${basePath}/chunks/${id}.bin`,
                 body: buf,

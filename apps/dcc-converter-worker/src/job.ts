@@ -71,12 +71,7 @@ export async function runDccConversionJob({
     }
   }
 
-  const converter = resolveConverter(
-    mv.sourceFormat,
-    env,
-    CONVERTERS as never,
-    mockConverter,
-  );
+  const converter = resolveConverter(mv.sourceFormat, env, CONVERTERS as never, mockConverter);
   if (!converter) {
     const message =
       `No DCC converter is configured for ${mv.sourceFormat} on this worker ` +

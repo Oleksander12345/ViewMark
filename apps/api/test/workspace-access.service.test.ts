@@ -36,14 +36,20 @@ describe('WorkspaceAccessService.assertProject', () => {
   });
 
   it('403 when the project lives in a workspace the user is not in', async () => {
-    (prisma.project.findUnique as ReturnType<typeof vi.fn>).mockResolvedValue({ workspaceId: 'w_other' });
+    (prisma.project.findUnique as ReturnType<typeof vi.fn>).mockResolvedValue({
+      workspaceId: 'w_other',
+    });
     (prisma.workspaceMember.findUnique as ReturnType<typeof vi.fn>).mockResolvedValue(null);
     await expect(access.assertProject('u_1', 'p_other_tenant')).rejects.toThrow(ForbiddenException);
   });
 
   it('returns workspaceId when membership exists', async () => {
-    (prisma.project.findUnique as ReturnType<typeof vi.fn>).mockResolvedValue({ workspaceId: 'w_mine' });
-    (prisma.workspaceMember.findUnique as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 'm_1' });
+    (prisma.project.findUnique as ReturnType<typeof vi.fn>).mockResolvedValue({
+      workspaceId: 'w_mine',
+    });
+    (prisma.workspaceMember.findUnique as ReturnType<typeof vi.fn>).mockResolvedValue({
+      id: 'm_1',
+    });
     const r = await access.assertProject('u_1', 'p_mine');
     expect(r).toEqual({ workspaceId: 'w_mine' });
   });
@@ -72,7 +78,9 @@ describe('WorkspaceAccessService.assertModelVersion', () => {
       projectId: 'p_1',
       project: { workspaceId: 'w_mine' },
     });
-    (prisma.workspaceMember.findUnique as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 'm_1' });
+    (prisma.workspaceMember.findUnique as ReturnType<typeof vi.fn>).mockResolvedValue({
+      id: 'm_1',
+    });
     const r = await access.assertModelVersion('u_1', 'mv_1');
     expect(r).toEqual({ workspaceId: 'w_mine', projectId: 'p_1' });
   });

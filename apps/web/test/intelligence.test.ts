@@ -71,9 +71,7 @@ function makeIssue(overrides: Partial<SceneIssueDto> = {}): SceneIssueDto {
   } as SceneIssueDto;
 }
 
-function makeAnalysis(
-  overrides: Partial<SceneAnalysisResponseDto> = {},
-): SceneAnalysisResponseDto {
+function makeAnalysis(overrides: Partial<SceneAnalysisResponseDto> = {}): SceneAnalysisResponseDto {
   return {
     modelVersionId: 'mv1',
     available: true,
@@ -119,9 +117,7 @@ describe('deriveConversionStatus', () => {
 
   it('returns failed with the persisted error message', () => {
     expect(
-      deriveConversionStatus(
-        makeMv({ status: 'FAILED', errorMessage: '3ds Max not on PATH' }),
-      ),
+      deriveConversionStatus(makeMv({ status: 'FAILED', errorMessage: '3ds Max not on PATH' })),
     ).toEqual({ kind: 'failed', message: '3ds Max not on PATH' });
   });
 
@@ -155,15 +151,17 @@ describe('deriveShareReadiness', () => {
   });
   it('blocks on failed conversion', () => {
     const mv = makeMv({ status: 'FAILED' });
-    expect(
-      deriveShareReadiness(makeProject({ activeModelVersionId: mv.id }), mv),
-    ).toEqual({ ready: false, reason: 'conversion-failed' });
+    expect(deriveShareReadiness(makeProject({ activeModelVersionId: mv.id }), mv)).toEqual({
+      ready: false,
+      reason: 'conversion-failed',
+    });
   });
   it('blocks while still processing', () => {
     const mv = makeMv({ status: 'CONVERTING' });
-    expect(
-      deriveShareReadiness(makeProject({ activeModelVersionId: mv.id }), mv),
-    ).toEqual({ ready: false, reason: 'still-processing' });
+    expect(deriveShareReadiness(makeProject({ activeModelVersionId: mv.id }), mv)).toEqual({
+      ready: false,
+      reason: 'still-processing',
+    });
   });
 });
 
@@ -240,9 +238,9 @@ describe('deriveAiSummaryUiState', () => {
   });
 
   it('returns awaiting_analysis when scene analysis snapshot is missing', () => {
-    expect(deriveAiSummaryUiState([], makeAnalysis({ available: false, sceneAnalysis: null })).kind).toBe(
-      'awaiting_analysis',
-    );
+    expect(
+      deriveAiSummaryUiState([], makeAnalysis({ available: false, sceneAnalysis: null })).kind,
+    ).toBe('awaiting_analysis');
   });
 
   it('returns not_generated when analysis exists but no AI summary issue', () => {
@@ -286,14 +284,10 @@ describe('filterIssues / groupIssuesBySeverity', () => {
 
   it('filters by severity and source', () => {
     expect(
-      filterIssues(issues, { status: 'ALL', severity: 'CRITICAL', source: 'ALL' }).map(
-        (i) => i.id,
-      ),
+      filterIssues(issues, { status: 'ALL', severity: 'CRITICAL', source: 'ALL' }).map((i) => i.id),
     ).toEqual(['1']);
     expect(
-      filterIssues(issues, { status: 'ALL', severity: 'ALL', source: 'MANUAL' }).map(
-        (i) => i.id,
-      ),
+      filterIssues(issues, { status: 'ALL', severity: 'ALL', source: 'MANUAL' }).map((i) => i.id),
     ).toEqual(['3']);
   });
 

@@ -74,7 +74,10 @@ function joinUrl(base, path) {
 
 function cookieHeader(headers) {
   const cookies = headers.get('set-cookie')?.split(/,(?=[^;,]+=)/) ?? [];
-  return cookies.map((v) => v.split(';')[0]).filter(Boolean).join('; ');
+  return cookies
+    .map((v) => v.split(';')[0])
+    .filter(Boolean)
+    .join('; ');
 }
 
 async function apiFetch(api, path, cookie, init = {}) {
@@ -86,7 +89,9 @@ async function apiFetch(api, path, cookie, init = {}) {
   const res = await fetch(joinUrl(api, path), { ...init, headers });
   if (!res.ok) {
     const text = await res.text().catch(() => '');
-    throw new Error(`${init.method ?? 'GET'} ${path} failed (${res.status}): ${text || res.statusText}`);
+    throw new Error(
+      `${init.method ?? 'GET'} ${path} failed (${res.status}): ${text || res.statusText}`,
+    );
   }
   if (res.status === 204) return undefined;
   return res.json();
@@ -145,7 +150,11 @@ async function main() {
 
   const started = Date.now();
   for (;;) {
-    const status = await apiFetch(args.api, `/model-versions/${init.modelVersion.id}/status`, cookie);
+    const status = await apiFetch(
+      args.api,
+      `/model-versions/${init.modelVersion.id}/status`,
+      cookie,
+    );
     console.log(
       `${new Date().toISOString()} status=${status.status}${status.errorMessage ? ` error=${status.errorMessage}` : ''}`,
     );
