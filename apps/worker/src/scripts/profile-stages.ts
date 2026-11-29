@@ -17,7 +17,8 @@
  * Usage:
  *   ts-node --transpile-only src/scripts/profile-stages.ts <glbPath> [instance|plain]
  */
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
+import { performance } from 'node:perf_hooks';
 import v8 from 'node:v8';
 import { gzipSync } from 'node:zlib';
 
@@ -27,8 +28,6 @@ import {
   optimizeGlbFile,
   type OptimizeResult,
 } from '@viewmark/scene-optimizer';
-
-/* eslint-disable no-console */
 
 const mb = (b: number): string => `${(b / 1_048_576).toFixed(1)} MB`;
 
@@ -70,20 +69,40 @@ async function stage<T>(name: string, fn: () => Promise<T> | T): Promise<T> {
   if (global.gc) global.gc();
   const before = snapshot();
   const s = sampler();
-  const t0 = Date.now();
+  const started = performance.now();
+  const cpuStart = process.cpuUsage();
   const out = await fn();
   const peak = s.stop();
   const after = snapshot();
-  const ms = Date.now() - t0;
+  const ms = performance.now() - started;
+  const cpu = process.cpuUsage(cpuStart);
   globalPeakRss = Math.max(globalPeakRss, peak.rss);
   console.log(`\n── stage: ${name}  (${(ms / 1000).toFixed(1)} s)`);
-  console.log(`     rss          ${mb(before.rss)} → ${mb(after.rss)}   (Δ ${mb(after.rss - before.rss)}, peak ${mb(peak.rss)})`);
-  console.log(`     arrayBuffers ${mb(before.arrayBuffers)} → ${mb(after.arrayBuffers)}   (Δ ${mb(after.arrayBuffers - before.arrayBuffers)}, peak ${mb(peak.arrayBuffers)})`);
-  console.log(`     heapUsed     ${mb(before.heapUsed)} → ${mb(after.heapUsed)}   (peak ${mb(peak.heapUsed)})`);
+  console.log(
+    `     rss          ${mb(before.rss)} → ${mb(after.rss)}   (Δ ${mb(after.rss - before.rss)}, peak ${mb(peak.rss)})`,
+  );
+  console.log(
+    `     arrayBuffers ${mb(before.arrayBuffers)} → ${mb(after.arrayBuffers)}   (Δ ${mb(after.arrayBuffers - before.arrayBuffers)}, peak ${mb(peak.arrayBuffers)})`,
+  );
+  console.log(
+    `     heapUsed     ${mb(before.heapUsed)} → ${mb(after.heapUsed)}   (peak ${mb(peak.heapUsed)})`,
+  );
+  console.log(
+    '[profile-stage] ' +
+      JSON.stringify({
+        name,
+        wallMs: ms,
+        cpuUserMs: cpu.user / 1000,
+        cpuSystemMs: cpu.system / 1000,
+        sampledPeakRssBytes: peak.rss,
+      }),
+  );
   return out;
 }
 
 async function main(): Promise<void> {
+  const started = performance.now();
+  const cpuStart = process.cpuUsage();
   const glbPath = process.argv[2];
   const mode = process.argv[3] === 'plain' ? 'plain' : 'instance';
   // 'buffer' (default): decompose the buffered path (holds the GLB in RAM).
@@ -94,8 +113,11 @@ async function main(): Promise<void> {
   const ARG4 = process.argv[4];
   const ingest =
     ARG4 === 'file' ? 'file' : ARG4 === 'stream' ? 'stream' : ARG4 === 'sink' ? 'sink' : 'buffer';
-  if (!glbPath) throw new Error('usage: profile-stages <glbPath> [instance|plain] [buffer|file|stream|sink]');
-  console.log(`[stages] ${glbPath} · mode=${mode} · ingest=${ingest} · heapLimit=${mb(v8.getHeapStatistics().heap_size_limit)}`);
+  if (!glbPath)
+    throw new Error('usage: profile-stages <glbPath> [instance|plain] [buffer|file|stream|sink]');
+  console.log(
+    `[stages] ${glbPath} · mode=${mode} · ingest=${ingest} · heapLimit=${mb(v8.getHeapStatistics().heap_size_limit)}`,
+  );
   if (!global.gc) console.log('[stages] (run with --expose-gc for cleaner per-stage deltas)');
 
   const opts = mode === 'instance' ? { instance: true, lod: true } : {};
@@ -103,7 +125,7 @@ async function main(): Promise<void> {
   let inputMb: number;
 
   if (ingest === 'file' || ingest === 'stream' || ingest === 'sink') {
-    inputMb = readFileSync(glbPath).byteLength / 1_048_576;
+    inputMb = statSync(glbPath).size / 1_048_576;
     let sunkChunks = 0;
     let sunkBytes = 0;
     const callOpts =
@@ -114,7 +136,9 @@ async function main(): Promise<void> {
             // Mirror the runner's sink (gzip) without a storage backend: gzip and
             // discard, so nothing is retained — this is what flattens peak RAM.
             onChunk: (_id: string, bytes: Uint8Array): void => {
-              const z = gzipSync(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), { level: 9 });
+              const z = gzipSync(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), {
+                level: 9,
+              });
               sunkChunks += 1;
               sunkBytes += z.byteLength;
             },
@@ -123,14 +147,22 @@ async function main(): Promise<void> {
           ? { ...opts, streaming: true as const }
           : opts;
     const label =
-      ingest === 'sink' ? 'optimizeGlbFile (streaming + chunk sink)'
-      : ingest === 'stream' ? 'optimizeGlbFile (streaming)'
-      : 'optimizeGlbFile (temp-file ingest)';
+      ingest === 'sink'
+        ? 'optimizeGlbFile (streaming + chunk sink)'
+        : ingest === 'stream'
+          ? 'optimizeGlbFile (streaming)'
+          : 'optimizeGlbFile (temp-file ingest)';
     result = await stage(label, () => optimizeGlbFile(glbPath, callOpts));
-    if (ingest === 'sink') console.log(`  (sink received ${sunkChunks} chunks, ${(sunkBytes / 1_048_576).toFixed(1)} MB gzipped — not retained)`);
+    if (ingest === 'sink')
+      console.log(
+        `  (sink received ${sunkChunks} chunks, ${(sunkBytes / 1_048_576).toFixed(1)} MB gzipped — not retained)`,
+      );
   } else {
     // Stage 1 — read the whole GLB into a buffer (what the old runner did).
-    const glb = await stage('1. read file → Uint8Array', () => new Uint8Array(readFileSync(glbPath)));
+    const glb = await stage(
+      '1. read file → Uint8Array',
+      () => new Uint8Array(readFileSync(glbPath)),
+    );
     inputMb = glb.byteLength / 1_048_576;
 
     // Stage 2 — parse into a gltf-transform Document.
@@ -145,11 +177,31 @@ async function main(): Promise<void> {
   for (const b of result.chunks.values()) chunkBytes += b.byteLength;
 
   console.log(`\n=== summary (input ${inputMb.toFixed(1)} MB) ===`);
-  console.log(`  GLOBAL peak rss : ${mb(globalPeakRss)}   (${(globalPeakRss / 1_048_576 / inputMb).toFixed(1)}× input)`);
-  console.log(`  output          : ${result.chunks.size} chunks (${mb(chunkBytes)}), ${result.objects.length} objects`);
+  console.log(
+    `  GLOBAL peak rss : ${mb(globalPeakRss)}   (${(globalPeakRss / 1_048_576 / inputMb).toFixed(1)}× input)`,
+  );
+  console.log(
+    `  output          : ${result.chunks.size} chunks (${mb(chunkBytes)}), ${result.objects.length} objects`,
+  );
   console.log('\n  Read the per-stage Δ arrayBuffers: it attributes the external-memory');
   console.log('  ceiling to (1) base GLB copy, (2) Document expansion, (3) collection —');
   console.log('  i.e. how much each streaming fix would buy.');
+  const cpu = process.cpuUsage(cpuStart);
+  console.log(
+    '[profile-run] ' +
+      JSON.stringify({
+        node: process.version,
+        mode,
+        ingest,
+        inputBytes: inputMb * 1_048_576,
+        wallMs: performance.now() - started,
+        cpuUserMs: cpu.user / 1000,
+        cpuSystemMs: cpu.system / 1000,
+        processPeakRssKiB: process.resourceUsage().maxRSS,
+        chunks: result.chunks.size,
+        objects: result.objects.length,
+      }),
+  );
 }
 
 main().catch((err) => {

@@ -16,6 +16,7 @@
   },
   "devDependencies": {
     "@types/yazl": "^3.3.1",
+    "@vitest/coverage-v8": "1.6.1",
     "typescript": "^5.4.5",
     "vitest": "^1.6.0",
     "yazl": "^3.3.1"

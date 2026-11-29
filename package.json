@@ -14,7 +14,7 @@
     "dev:worker": "pnpm --filter @viewmark/worker run dev",
     "dev:max": "pnpm --filter @viewmark/max-converter-worker --filter @viewmark/dcc-converter-worker run dev",
     "build": "pnpm -r run build",
-    "lint": "pnpm -r run lint",
+    "lint": "eslint apps packages scripts eslint.config.mjs --max-warnings 0",
     "typecheck": "pnpm -r run typecheck",
     "test": "pnpm -r run test",
     "db:generate": "pnpm --filter @viewmark/db run generate",
@@ -25,11 +25,19 @@
     "db:reset": "pnpm --filter @viewmark/db run reset",
     "docker:up": "docker compose up -d",
     "docker:down": "docker compose down",
-    "docker:logs": "docker compose logs -f"
+    "docker:logs": "docker compose logs -f",
+    "format:check": "prettier --check \"apps/**/*.{ts,tsx,json,mjs}\" \"packages/**/*.{ts,json,mjs}\" \"scripts/*.mjs\" \"*.{json,mjs,yaml,yml}\" \".github/workflows/*.yml\"",
+    "check:policy": "node scripts/check-repository-policy.mjs",
+    "test:quality": "node --test scripts/quality.test.mjs",
+    "coverage:routing": "node scripts/run-routing-coverage.mjs",
+    "test:ci": "pnpm -r --workspace-concurrency=1 run test"
   },
   "devDependencies": {
+    "@eslint/js": "10.0.1",
     "@types/node": "^20.11.0",
+    "eslint": "10.15.0",
     "prettier": "^3.2.5",
-    "typescript": "^5.4.5"
+    "typescript": "^5.4.5",
+    "typescript-eslint": "8"
   }
 }
