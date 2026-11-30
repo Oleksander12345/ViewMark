@@ -1,9 +1,10 @@
 import { PrismaClient } from '@prisma/client';
 
 export * from '@prisma/client';
+export * from './processing-events';
+export * from './heartbeat';
 
 declare global {
-  // eslint-disable-next-line no-var
   var __viewmarkPrisma: PrismaClient | undefined;
 }
 

@@ -31,9 +31,7 @@ function makeUnitTriangleDoc(): Document {
     .setType('SCALAR')
     .setArray(indexData);
 
-  const material = doc
-    .createMaterial('red')
-    .setBaseColorFactor([1, 0, 0, 1]);
+  const material = doc.createMaterial('red').setBaseColorFactor([1, 0, 0, 1]);
 
   const primitive = doc
     .createPrimitive()

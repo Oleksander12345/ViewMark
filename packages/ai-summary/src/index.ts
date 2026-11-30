@@ -20,10 +20,7 @@ export {
   validateAiSummaryModel,
 } from './anthropic-provider';
 
-export {
-  AI_SUMMARY_ISSUE_TYPE,
-  persistAiSummary,
-} from './persist';
+export { AI_SUMMARY_ISSUE_TYPE, persistAiSummary } from './persist';
 export type { AiSummaryPersistOptions, AiSummaryPersistResult } from './persist';
 
 export {

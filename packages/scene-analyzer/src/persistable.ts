@@ -1,8 +1,4 @@
-import type {
-  PerMeshEntry,
-  SceneAnalysisResult,
-  SceneBoundsApprox,
-} from './types';
+import type { PerMeshEntry, SceneAnalysisResult, SceneBoundsApprox } from './types';
 
 /**
  * Versioned shape we write into `ModelVersion.metadata.sceneAnalysis`.
@@ -124,16 +120,10 @@ export function scorePerformance(analysis: SceneAnalysisResult): PerformanceTier
   const HEAVY_MESHES = 1_200;
   const MEDIUM_TRIS = 400_000;
   const MEDIUM_MESHES = 400;
-  if (
-    analysis.triangleCount >= HEAVY_TRIS ||
-    analysis.renderableMeshCount >= HEAVY_MESHES
-  ) {
+  if (analysis.triangleCount >= HEAVY_TRIS || analysis.renderableMeshCount >= HEAVY_MESHES) {
     return 'heavy';
   }
-  if (
-    analysis.triangleCount >= MEDIUM_TRIS ||
-    analysis.renderableMeshCount >= MEDIUM_MESHES
-  ) {
+  if (analysis.triangleCount >= MEDIUM_TRIS || analysis.renderableMeshCount >= MEDIUM_MESHES) {
     return 'medium';
   }
   return 'good';

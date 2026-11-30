@@ -153,12 +153,8 @@ function SceneMetadataBody({
       {scenePackage ? (
         <div className="rounded-md border border-accent-500/20 bg-accent-500/5 px-3 py-2 text-xs">
           <div className="flex items-baseline justify-between">
-            <span className="font-medium text-accent-100">
-              Scene package
-            </span>
-            <span className="text-[10px] uppercase tracking-wide text-accent-200/60">
-              WebGPU
-            </span>
+            <span className="font-medium text-accent-100">Scene package</span>
+            <span className="text-[10px] uppercase tracking-wide text-accent-200/60">WebGPU</span>
           </div>
           <dl className="mt-1.5 grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-3">
             <Row k="Textures in GLB" v={fmt(summary.textureCount)} />
@@ -238,8 +234,12 @@ function TopMeshesTable({ rows }: { rows: PersistedPerMeshEntryDto[] }) {
               <td className="truncate px-2 py-1 font-mono text-ink-200/90" title={m.name}>
                 {m.name}
               </td>
-              <td className="px-2 py-1 text-right">{m.triangleCount != null ? fmt(m.triangleCount) : '—'}</td>
-              <td className="px-2 py-1 text-right">{m.vertexCount != null ? fmt(m.vertexCount) : '—'}</td>
+              <td className="px-2 py-1 text-right">
+                {m.triangleCount != null ? fmt(m.triangleCount) : '—'}
+              </td>
+              <td className="px-2 py-1 text-right">
+                {m.vertexCount != null ? fmt(m.vertexCount) : '—'}
+              </td>
               <td
                 className="truncate px-2 py-1 font-mono text-ink-200/75"
                 title={m.materialName ?? ''}

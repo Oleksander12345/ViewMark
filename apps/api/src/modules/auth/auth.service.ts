@@ -1,10 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 
-import {
-  ConflictException,
-  Injectable,
-  UnauthorizedException,
-} from '@nestjs/common';
+import { ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
 import type { AuthSessionDto, WorkspaceDto, WorkspaceRoleDto } from '@viewmark/contracts';
 import type { LoginInput, RegisterInput } from '@viewmark/shared';
 import { Prisma, WorkspaceRole } from '@viewmark/db';
@@ -109,9 +105,7 @@ export class AuthService {
     // compare against. Either branch returns the same 401 so callers cannot
     // distinguish "no such email" from "wrong password".
     const ok =
-      user && user.passwordHash
-        ? await bcrypt.compare(input.password, user.passwordHash)
-        : false;
+      user && user.passwordHash ? await bcrypt.compare(input.password, user.passwordHash) : false;
     if (!user || !ok) {
       throw new UnauthorizedException('Invalid email or password.');
     }
@@ -123,11 +117,7 @@ export class AuthService {
 
   async logout(sessionId: string | null): Promise<void> {
     if (!sessionId) return;
-    await this.prisma.userSession
-      .delete({ where: { id: sessionId } })
-      .catch(() => {
-        // Idempotent — double-logout from two tabs should not 500.
-      });
+    await this.prisma.userSession.deleteMany({ where: { id: sessionId } });
   }
 
   // ---------------------------------------------------------------------------
@@ -229,13 +219,14 @@ function deriveWorkspaceName(input: RegisterInput): string {
 }
 
 async function uniqueSlug(tx: Prisma.TransactionClient, name: string): Promise<string> {
-  const base = name
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 40) || 'workspace';
+  const base =
+    name
+      .toLowerCase()
+      .normalize('NFKD')
+      .replace(/[̀-ͯ]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 40) || 'workspace';
   let candidate = base;
   for (let n = 1; n < 1_000; n++) {
     const collision = await tx.workspace.findUnique({ where: { slug: candidate } });

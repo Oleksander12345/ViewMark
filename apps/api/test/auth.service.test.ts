@@ -48,14 +48,22 @@ describe('AuthService.register', () => {
   it('creates user, workspace, and OWNER membership in one transaction', async () => {
     (prisma.user.findUnique as ReturnType<typeof vi.fn>).mockResolvedValue(null);
     const tx = {
-      user: { create: vi.fn().mockResolvedValue({ id: 'u_1', email: 'a@b.co', name: null, createdAt: new Date() }) },
+      user: {
+        create: vi
+          .fn()
+          .mockResolvedValue({ id: 'u_1', email: 'a@b.co', name: null, createdAt: new Date() }),
+      },
       workspace: {
-        create: vi.fn().mockResolvedValue({ id: 'w_1', name: 'a@b.co\'s workspace', slug: 'a-b-co-s-workspace' }),
+        create: vi
+          .fn()
+          .mockResolvedValue({ id: 'w_1', name: "a@b.co's workspace", slug: 'a-b-co-s-workspace' }),
         findUnique: vi.fn().mockResolvedValue(null),
       },
       workspaceMember: { create: vi.fn().mockResolvedValue({}) },
     };
-    (prisma.$transaction as ReturnType<typeof vi.fn>).mockImplementation(async (cb: (t: typeof tx) => Promise<unknown>) => cb(tx));
+    (prisma.$transaction as ReturnType<typeof vi.fn>).mockImplementation(
+      async (cb: (t: typeof tx) => Promise<unknown>) => cb(tx),
+    );
     (prisma.userSession.create as ReturnType<typeof vi.fn>).mockResolvedValue({});
 
     const result = await auth.register({ email: 'a@b.co', password: 'hunter22-strong' });
@@ -87,7 +95,9 @@ describe('AuthService.register', () => {
       },
       workspaceMember: { create: vi.fn() },
     };
-    (prisma.$transaction as ReturnType<typeof vi.fn>).mockImplementation(async (cb: (t: typeof tx) => Promise<unknown>) => cb(tx));
+    (prisma.$transaction as ReturnType<typeof vi.fn>).mockImplementation(
+      async (cb: (t: typeof tx) => Promise<unknown>) => cb(tx),
+    );
     (prisma.userSession.create as ReturnType<typeof vi.fn>).mockResolvedValue({});
 
     await auth.register({ email: 'a@b.co', password: 'hunter22-strong' });
@@ -116,9 +126,9 @@ describe('AuthService.login', () => {
 
   it('rejects unknown email with the same 401 a wrong password yields', async () => {
     (prisma.user.findUnique as ReturnType<typeof vi.fn>).mockResolvedValue(null);
-    await expect(
-      auth.login({ email: 'ghost@b.co', password: 'whatever' }),
-    ).rejects.toThrow(UnauthorizedException);
+    await expect(auth.login({ email: 'ghost@b.co', password: 'whatever' })).rejects.toThrow(
+      UnauthorizedException,
+    );
   });
 
   it('rejects a wrong password with 401', async () => {
@@ -128,9 +138,9 @@ describe('AuthService.login', () => {
       email: 'a@b.co',
       passwordHash: hash,
     });
-    await expect(
-      auth.login({ email: 'a@b.co', password: 'wrong-password' }),
-    ).rejects.toThrow(UnauthorizedException);
+    await expect(auth.login({ email: 'a@b.co', password: 'wrong-password' })).rejects.toThrow(
+      UnauthorizedException,
+    );
   });
 
   it('rejects users with no password hash (legacy seed pre-auth)', async () => {
@@ -139,9 +149,9 @@ describe('AuthService.login', () => {
       email: 'legacy@b.co',
       passwordHash: null,
     });
-    await expect(
-      auth.login({ email: 'legacy@b.co', password: 'anything' }),
-    ).rejects.toThrow(UnauthorizedException);
+    await expect(auth.login({ email: 'legacy@b.co', password: 'anything' })).rejects.toThrow(
+      UnauthorizedException,
+    );
   });
 
   it('mints a session and returns the user payload on success', async () => {
@@ -208,7 +218,7 @@ describe('AuthService.resolveSession', () => {
     expect(prisma.userSession.delete).toHaveBeenCalled();
   });
 
-  it('resolves an active session with the user\'s first workspace as active', async () => {
+  it("resolves an active session with the user's first workspace as active", async () => {
     (prisma.userSession.findUnique as ReturnType<typeof vi.fn>).mockResolvedValue({
       id: 's_1',
       expiresAt: new Date(Date.now() + 86_400_000),

@@ -1,0 +1,117 @@
+name: CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: viewmark_ci
+          POSTGRES_PASSWORD: viewmark_ci
+          POSTGRES_DB: viewmark_ci
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U viewmark_ci -d viewmark_ci"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      CI: 'true'
+      NEXT_TELEMETRY_DISABLED: '1'
+      REDIS_HOST: 127.0.0.1
+      REDIS_PORT: '6379'
+      DATABASE_URL: postgresql://viewmark_ci:viewmark_ci@127.0.0.1:5432/viewmark_ci
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22.22.1'
+      - name: Repository and squash commit policy
+        env:
+          PR_TITLE: "${{ github.event.pull_request.title || 'ci: verify main' }}"
+        run: node scripts/check-repository-policy.mjs
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9.0.0
+          run_install: false
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm db:generate
+      - name: Require archive fixture tool
+        run: command -v zip
+      - run: pnpm test:quality
+      - run: pnpm format:check
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - name: Routing coverage
+        shell: bash
+        run: |
+          set -o pipefail
+          pnpm coverage:routing 2>&1 | tee coverage-output.log
+      - name: Tests
+        shell: bash
+        run: |
+          set -o pipefail
+          pnpm test:ci 2>&1 | tee test-output.log
+      - name: PostgreSQL HTTP integration
+        shell: bash
+        run: |
+          set -o pipefail
+          (pnpm db:migrate:deploy && VIEWMARK_TEST_DATABASE_URL="$DATABASE_URL" pnpm --filter @viewmark/api test:postgres) 2>&1 | tee postgres-output.log
+      - name: Build
+        shell: bash
+        run: |
+          set -o pipefail
+          pnpm build 2>&1 | tee build-output.log
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: routing-coverage-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/viewmark-routing-coverage-*/reports/
+            ${{ runner.temp }}/viewmark-routing-coverage-*/run-manifest.json
+          if-no-files-found: ignore
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: quality-logs-${{ github.sha }}
+          path: '*-output.log'
+          if-no-files-found: ignore
+          retention-days: 14
+
+  docker:
+    needs: quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify local development image builds
+        run: docker build --target development --tag viewmark:ci .

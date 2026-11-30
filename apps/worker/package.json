@@ -4,28 +4,34 @@
   "private": true,
   "scripts": {
     "dev": "ts-node-dev --respawn --transpile-only --files src/main.ts",
+    "dev:heavy": "ts-node-dev --respawn --transpile-only --files src/heavy-main.ts",
     "build": "tsc -p tsconfig.json",
-    "start": "node --max-old-space-size=8192 dist/main.js",
+    "start": "node --max-old-space-size=8192 --require ts-node/register/transpile-only dist/main.js",
+    "start:heavy": "node --max-old-space-size=8192 dist/heavy-main.js",
     "ai:summary": "ts-node --transpile-only src/scripts/ai-summary.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@viewmark/ai-summary": "workspace:*",
+    "@viewmark/converter-core": "workspace:^",
     "@viewmark/db": "workspace:*",
+    "@viewmark/scene": "workspace:*",
     "@viewmark/scene-analyzer": "workspace:*",
     "@viewmark/scene-optimizer": "workspace:*",
     "@viewmark/shared": "workspace:*",
     "@viewmark/storage": "workspace:*",
     "bullmq": "^5.8.0",
-    "dotenv": "^16.4.5"
+    "dotenv": "^16.4.5",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.4.5"
   },
   "devDependencies": {
     "@gltf-transform/core": "^4.0.0",
     "@types/node": "^20.11.0",
-    "ts-node": "^10.9.2",
+    "@types/yazl": "^3.3.1",
     "ts-node-dev": "^2.0.0",
-    "typescript": "^5.4.5",
-    "vitest": "^1.6.0"
+    "vitest": "^1.6.0",
+    "yazl": "^3.3.1"
   }
 }

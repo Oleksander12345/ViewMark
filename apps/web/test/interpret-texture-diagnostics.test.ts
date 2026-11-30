@@ -1,7 +1,4 @@
-import type {
-  SceneAnalysisResponseDto,
-  TextureDiagnosticsDto,
-} from '@viewmark/contracts';
+import type { SceneAnalysisResponseDto, TextureDiagnosticsDto } from '@viewmark/contracts';
 import { describe, expect, it } from 'vitest';
 
 import { interpretTextureDiagnostics } from '@/app/dashboard/projects/[projectId]/conversion-report';

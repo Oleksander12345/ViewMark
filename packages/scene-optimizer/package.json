@@ -17,10 +17,13 @@
     "@gltf-transform/functions": "^4.0.0",
     "@viewmark/db": "workspace:*",
     "@viewmark/scene": "workspace:*",
+    "@viewmark/shared": "workspace:*",
     "@viewmark/storage": "workspace:*",
+    "draco3dgltf": "^1.5.7",
     "meshoptimizer": "^1.1.1"
   },
   "devDependencies": {
+    "@types/draco3dgltf": "^1.4.3",
     "@types/node": "^20.11.0",
     "typescript": "^5.4.5",
     "vitest": "^1.6.0"

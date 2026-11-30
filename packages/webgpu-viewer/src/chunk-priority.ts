@@ -104,9 +104,7 @@ export function prioritizeChunks(
   chunks: readonly ChunkPriorityInput[],
   camera: ViewerCameraState,
 ): ChunkPriorityResult[] {
-  return chunks
-    .map((c) => scoreChunk(c, camera))
-    .sort((a, b) => b.priority - a.priority);
+  return chunks.map((c) => scoreChunk(c, camera)).sort((a, b) => b.priority - a.priority);
 }
 
 // ---------------------------------------------------------------------------
@@ -185,4 +183,3 @@ export class StreamingProgressTracker {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-

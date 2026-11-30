@@ -11,12 +11,7 @@ import type { OptimizeResult, OptimizerWarning } from './optimize';
  * implements the three methods.
  */
 export interface ScenePackageStorage {
-  put(input: {
-    key: string;
-    body: Buffer;
-    contentType?: string;
-    size?: number;
-  }): Promise<unknown>;
+  put(input: { key: string; body: Buffer; contentType?: string; size?: number }): Promise<unknown>;
 }
 
 export type UploadScenePackageInput = {
@@ -101,7 +96,7 @@ export async function uploadScenePackage(
   // no JSON.parse / Zod cost on the read side.
   if (input.result.manifest.objectsUri) {
     objectsKey = `${base}/${OBJECTS_SIDECAR_FILENAME}`;
-    const encoded    = encodeObjectsTable(input.result.objects);
+    const encoded = encodeObjectsTable(input.result.objects);
     // gzip the sidecar for transport (the loader inflates via maybeGunzip).
     const objectsBody = gzipSync(
       Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength),

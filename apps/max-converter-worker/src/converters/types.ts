@@ -15,5 +15,5 @@ export type ConverterDeps = {
 };
 
 export type ConversionResult =
-  | { status: 'READY'; processedKey: string; provider: string; metadata?: unknown }
+  | { status: 'CONVERTED'; processedKey: string; provider: string; metadata?: unknown }
   | { status: 'FAILED'; error: string };

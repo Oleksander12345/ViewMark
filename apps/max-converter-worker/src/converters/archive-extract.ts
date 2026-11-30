@@ -214,10 +214,7 @@ export async function extractMaxArchive(
 
   if (maxFileCandidates.length === 0) {
     await rm(extractDir, { recursive: true, force: true }).catch(() => {});
-    throw new ArchiveError(
-      'archive.no-max-file',
-      'Archive did not contain a .max file.',
-    );
+    throw new ArchiveError('archive.no-max-file', 'Archive did not contain a .max file.');
   }
   if (maxFileCandidates.length > 1) {
     const basenames = maxFileCandidates.map((p) => basename(p)).slice(0, 10);
@@ -265,9 +262,9 @@ export async function extractMaxArchive(
 export function isSafeEntryName(name: string): boolean {
   if (!name) return false;
   // Anything with a NUL is hostile.
-  if (/\x00/.test(name)) return false;
+  if (name.includes('\0')) return false;
   // Windows drive letters: `C:\foo`, `C:/foo`.
-  if (/^[A-Za-z]:[\\\/]/.test(name)) return false;
+  if (/^[A-Za-z]:[\\/]/.test(name)) return false;
   // POSIX absolute paths.
   if (name.startsWith('/')) return false;
   // Reject backslashes outright — yauzl gives us `/`-separated names; a

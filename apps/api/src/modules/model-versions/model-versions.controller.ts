@@ -2,19 +2,18 @@ import {
   BadRequestException,
   Body,
   Controller,
+  DefaultValuePipe,
   Get,
   Param,
+  ParseIntPipe,
   Post,
+  Query,
   UploadedFile,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import {
-  initUploadSchema,
-  MAX_MODEL_UPLOAD_BYTES,
-  type InitUploadInput,
-} from '@viewmark/shared';
+import { initUploadSchema, MAX_MODEL_UPLOAD_BYTES, type InitUploadInput } from '@viewmark/shared';
 
 import { ZodValidationPipe } from '../../common/zod.pipe';
 import { AuthGuard } from '../auth/auth.guard';
@@ -42,6 +41,16 @@ export class ModelVersionsController {
   async listByProject(@Param('projectId') projectId: string) {
     const { workspaceId } = await this.auth.resolve();
     return this.modelVersions.listByProject(workspaceId, projectId);
+  }
+
+  @Get('projects/:projectId/model-versions/page')
+  async listByProjectPaginated(
+    @Param('projectId') projectId: string,
+    @Query('limit', new DefaultValuePipe(20), ParseIntPipe) limit: number,
+    @Query('offset', new DefaultValuePipe(0), ParseIntPipe) offset: number,
+  ) {
+    const { workspaceId } = await this.auth.resolve();
+    return this.modelVersions.listByProjectPaginated(workspaceId, projectId, { limit, offset });
   }
 
   /**

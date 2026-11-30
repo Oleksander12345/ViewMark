@@ -3,6 +3,8 @@ import type {
   AuthSessionDto,
   CommentDto,
   ModelVersionDto,
+  PaginatedModelVersionsDto,
+  PreviewPayloadDto,
   ProjectDto,
   ViewerPayloadDto,
 } from '@viewmark/contracts';
@@ -24,9 +26,7 @@ import { ApiError } from './api';
  * server component and a client component look interchangeable.
  */
 const API_URL =
-  process.env.VIEWMARK_API_URL ??
-  process.env.NEXT_PUBLIC_API_URL ??
-  'http://localhost:4000';
+  process.env.VIEWMARK_API_URL ?? process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 
 async function serverRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const cookieHeader = serializeCookies();
@@ -64,6 +64,14 @@ function serializeCookies(): string {
   }
 }
 
+function toQuery(params: { limit?: number; offset?: number }): string {
+  const q = new URLSearchParams();
+  if (params.limit !== undefined) q.set('limit', String(params.limit));
+  if (params.offset !== undefined) q.set('offset', String(params.offset));
+  const s = q.toString();
+  return s ? `?${s}` : '';
+}
+
 export const apiServer = {
   /** Lifts an authenticated session from the cookie. Returns `null` on 401
    * so RSC callers can branch into `redirect('/login')` instead of throwing. */
@@ -79,10 +87,19 @@ export const apiServer = {
   getProject: (id: string) => serverRequest<ProjectDto>(`/projects/${id}`),
   listModelVersions: (projectId: string) =>
     serverRequest<ModelVersionDto[]>(`/projects/${projectId}/model-versions`),
+  listModelVersionsPage: (projectId: string, params: { limit?: number; offset?: number } = {}) =>
+    serverRequest<PaginatedModelVersionsDto>(
+      `/projects/${projectId}/model-versions/page${toQuery(params)}`,
+    ),
   listComments: (modelVersionId: string) =>
     serverRequest<CommentDto[]>(`/model-versions/${modelVersionId}/comments`),
+  resolvePreview: (projectId: string, version?: string, issue?: string) => {
+    const query = new URLSearchParams();
+    if (version) query.set('version', version);
+    if (issue) query.set('issue', issue);
+    return serverRequest<PreviewPayloadDto>(`/projects/${projectId}/preview?${query}`);
+  },
   /** Public — share-link viewer. No auth required, but routed through the
    *  same API so a logged-in operator's cookie is still forwarded harmlessly. */
-  resolveShare: (shareId: string) =>
-    serverRequest<ViewerPayloadDto>(`/share-links/${shareId}`),
+  resolveShare: (shareId: string) => serverRequest<ViewerPayloadDto>(`/share-links/${shareId}`),
 };

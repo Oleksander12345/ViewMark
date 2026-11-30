@@ -13,10 +13,7 @@ export type AabbOverlap = {
  * Touching faces (gap == 0) also return `null` — we don't want
  * touching-but-not-intersecting pairs to flood the rule output.
  */
-export function intersectAabb(
-  a: PerMeshBounds,
-  b: PerMeshBounds,
-): AabbOverlap | null {
+export function intersectAabb(a: PerMeshBounds, b: PerMeshBounds): AabbOverlap | null {
   const minX = Math.max(a.min.x, b.min.x);
   const minY = Math.max(a.min.y, b.min.y);
   const minZ = Math.max(a.min.z, b.min.z);

@@ -1,10 +1,19 @@
-import { BadRequestException, Inject, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import {
   ALLOWED_MODEL_EXTENSIONS,
+  classifyArchiveEntries,
+  listZipEntryNames,
   MAX_ARCHIVE_UPLOAD_BYTES_DEFAULT,
   MAX_MODEL_UPLOAD_BYTES,
   MODEL_EXTENSION_TO_FORMAT,
   SUPPORTED_UPLOAD_FORMATS,
+  ZipInspectError,
+  type ArchiveKind,
   type ModelSourceFormat,
 } from '@viewmark/shared';
 import type { SignedUpload, StorageAdapter } from '@viewmark/storage';
@@ -12,15 +21,35 @@ import { extname } from 'node:path';
 
 import { STORAGE } from '../storage/storage.module';
 
+/** Hard ceiling for either env-tunable upload limit — a typo can't disable the cap. */
+const UPLOAD_LIMIT_CEILING_BYTES = 50 * 1024 ** 3; // 50 GB
+
+/**
+ * Read the `MAX_MODEL_UPLOAD_BYTES` env knob for the SINGLE-FILE path
+ * (.glb / .gltf / .max), falling back to the compiled-in default. This is the
+ * #1 blocker knob for the 2-5 GB north-star: ops raise it to admit large
+ * single .max/.glb files without a redeploy. The presigned-init schema already
+ * admits up to the (looser) archive ceiling, so this is the real per-format gate.
+ */
+function modelUploadLimit(): number {
+  const raw = process.env.MAX_MODEL_UPLOAD_BYTES;
+  if (!raw) return MAX_MODEL_UPLOAD_BYTES;
+  const n = Number(raw);
+  // Guardrail: positive + finite, capped at the ceiling. A bad value falls
+  // back to the default rather than silently disabling the limit.
+  if (!Number.isFinite(n) || n <= 0) return MAX_MODEL_UPLOAD_BYTES;
+  return Math.min(n, UPLOAD_LIMIT_CEILING_BYTES);
+}
+
 /** Read the `MAX_ARCHIVE_UPLOAD_BYTES` env knob with a clamped default. */
 function archiveUploadLimit(): number {
   const raw = process.env.MAX_ARCHIVE_UPLOAD_BYTES;
   if (!raw) return MAX_ARCHIVE_UPLOAD_BYTES_DEFAULT;
   const n = Number(raw);
   // Guardrail: never silently drop below the single-file cap, never silently
-  // exceed 50 GB. Operators can still raise it by editing the constant.
+  // exceed the ceiling. Operators can still raise it by editing the constant.
   if (!Number.isFinite(n) || n <= 0) return MAX_ARCHIVE_UPLOAD_BYTES_DEFAULT;
-  return Math.min(Math.max(n, MAX_MODEL_UPLOAD_BYTES), 50 * 1024 ** 3);
+  return Math.min(Math.max(n, modelUploadLimit()), UPLOAD_LIMIT_CEILING_BYTES);
 }
 
 /** Cheap MB rounder for human-readable error messages. */
@@ -81,14 +110,6 @@ export class FilesService {
       throw new BadRequestException(`Unknown extension "${ext}".`);
     }
 
-    // MAX_ARCHIVE is gated by an env flag — when off, surface the same
-    // "coming soon" 400 used by .fbx/.obj instead of leaking the gate.
-    if (sourceFormat === 'MAX_ARCHIVE' && process.env.ENABLE_MAX_ARCHIVE_UPLOAD !== 'true') {
-      throw new BadRequestException(
-        '.zip MAX archive uploads are not enabled on this server.',
-      );
-    }
-
     if (!SUPPORTED_UPLOAD_FORMATS.includes(sourceFormat)) {
       throw new BadRequestException(
         `${sourceFormat} upload is coming soon. Use .glb, .gltf, or .max for now.`,
@@ -99,7 +120,7 @@ export class FilesService {
     // several GB, so they get their own limit — the API doesn't buffer the
     // bytes either way (presigned upload), but the cap protects downstream
     // worker disks.
-    const limit = sourceFormat === 'MAX_ARCHIVE' ? archiveUploadLimit() : MAX_MODEL_UPLOAD_BYTES;
+    const limit = sourceFormat === 'MAX_ARCHIVE' ? archiveUploadLimit() : modelUploadLimit();
     if (file.size > limit) {
       throw new BadRequestException(
         sourceFormat === 'MAX_ARCHIVE'
@@ -145,8 +166,49 @@ export class FilesService {
     return this.storage.exists(key);
   }
 
-  async getPublicUrl(key: string): Promise<string> {
-    return this.storage.getPublicUrl(key);
+  async getUploadedSize(key: string): Promise<number | null> {
+    try {
+      return await this.storage.getSize(key);
+    } catch (cause) {
+      throw new ServiceUnavailableException('Upload storage is temporarily unavailable.', {
+        cause,
+      });
+    }
+  }
+
+  /**
+   * Classify an uploaded `.zip` without downloading it: read the ZIP's
+   * central directory via ranged reads and look at the entry names.
+   *
+   *  - 'max'     → a 3ds Max archive (scene.max + textures) → max-conversion
+   *  - 'gltf'    → a multi-file glTF bundle → model-processing packs it
+   *  - 'unknown' → neither; the caller should fail fast with a clear message
+   *
+   * Throws BadRequestException when the object isn't a readable ZIP at all
+   * (corrupt / truncated upload) — better to fail at complete-time with a
+   * precise message than to ship a broken archive to a converter worker.
+   */
+  async classifyUploadedArchive(key: string): Promise<ArchiveKind> {
+    const obj = await this.storage.get(key);
+    obj.body.destroy(); // size only — the ranged reads below fetch the bytes
+    try {
+      const entries = await listZipEntryNames(
+        (start, length) => this.storage.getRange(key, start, length),
+        obj.size,
+      );
+      return classifyArchiveEntries(entries);
+    } catch (err) {
+      if (err instanceof ZipInspectError) {
+        throw new BadRequestException(
+          `Uploaded .zip could not be read (${err.message}) — re-pack the archive and retry.`,
+        );
+      }
+      throw err;
+    }
+  }
+
+  async read(key: string) {
+    return this.storage.get(key);
   }
 
   /**

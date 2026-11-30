@@ -1,156 +1,334 @@
-import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
+import {
+  HttpException,
+  HttpStatus,
+  Injectable,
+  type OnModuleDestroy,
+  type OnModuleInit,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { ProcessingCapacityDto } from '@viewmark/contracts';
+import { recordProcessingEvent } from '@viewmark/db';
 import {
+  ALL_QUEUE_NAMES,
+  buildRedisConnectionOptions,
   computeQueueAccepting,
   DEFAULT_QUEUE_HIGH_WATER,
   DEFAULT_QUEUE_LOW_WATER,
+  processingQueueJobId,
+  routeForFormat,
   type ModelSourceFormat,
   type ProcessingJobType,
+  type RedisConnectionOptions,
 } from '@viewmark/shared';
 
-import {
-  getMaxConversionQueue,
-  getModelProcessingQueue,
-  JOB_NAMES,
-  type MaxConversionJobData,
-  type ModelProcessingJobData,
-} from '../../common/queue';
+import { getModelProcessingQueue, getQueue, type ProcessingQueueJobData } from '../../common/queue';
 import { PrismaService } from '../prisma/prisma.service';
 
-/**
- * Producer side of the model-processing flow. Consumers live in
- * apps/worker (model-processing) and apps/max-converter-worker (max-conversion).
- *
- * The route is decided by the model's sourceFormat:
- *   GLB / GLTF → model-processing queue, ProcessingJob.type = MODEL_PROCESSING
- *   MAX        → max-conversion queue,  ProcessingJob.type = MAX_CONVERSION
- */
 @Injectable()
-export class ProcessingService {
-  private readonly conn: { host: string; port: number; password?: string };
+export class ProcessingService implements OnModuleInit, OnModuleDestroy {
+  private static readonly DECISION_KEY = 'viewmark:processing:backpressure:decision';
+  private static readonly DEFAULT_EVALUATOR_INTERVAL_MS = 5_000;
+  private static readonly DEFAULT_DECISION_TTL_SECONDS = 15;
+
+  private readonly conn: RedisConnectionOptions;
   private readonly highWater: number;
   private readonly lowWater: number;
-  /** Hysteresis state for the backpressure gate (in-memory, per API instance). */
-  private accepting = true;
+  private readonly evaluatorIntervalMs: number;
+  private readonly decisionTtlSeconds: number;
+  private evaluator: NodeJS.Timeout | null = null;
 
   constructor(
     private readonly prisma: PrismaService,
     config: ConfigService,
   ) {
-    this.conn = {
-      host: config.get<string>('REDIS_HOST') ?? 'localhost',
-      port: Number(config.get<string>('REDIS_PORT') ?? 6379),
-      password: config.get<string>('REDIS_PASSWORD') || undefined,
-    };
-    this.highWater = Number(config.get<string>('PROCESSING_QUEUE_HIGH_WATER') ?? DEFAULT_QUEUE_HIGH_WATER);
-    this.lowWater = Number(config.get<string>('PROCESSING_QUEUE_LOW_WATER') ?? DEFAULT_QUEUE_LOW_WATER);
+    // Standalone or Sentinel — resolved once from env via the shared factory so
+    // the API enqueue path, workers and reconciler all connect identically.
+    this.conn = buildRedisConnectionOptions(process.env);
+    this.highWater = Number(
+      config.get<string>('PROCESSING_QUEUE_HIGH_WATER') ?? DEFAULT_QUEUE_HIGH_WATER,
+    );
+    this.lowWater = Number(
+      config.get<string>('PROCESSING_QUEUE_LOW_WATER') ?? DEFAULT_QUEUE_LOW_WATER,
+    );
+    this.evaluatorIntervalMs = Number(
+      config.get<string>('PROCESSING_BACKPRESSURE_EVALUATOR_INTERVAL_MS') ??
+        ProcessingService.DEFAULT_EVALUATOR_INTERVAL_MS,
+    );
+    this.decisionTtlSeconds = Number(
+      config.get<string>('PROCESSING_BACKPRESSURE_DECISION_TTL_SECONDS') ??
+        ProcessingService.DEFAULT_DECISION_TTL_SECONDS,
+    );
   }
 
-  /**
-   * Snapshot of how backed-up the processing queues are, with a hysteresis
-   * gate. `depth` = pending+active jobs across the conversion and processing
-   * queues. When it crosses the high-water mark the gate closes (`accepting`
-   * false) and only reopens once depth falls to the low-water mark.
-   */
+  onModuleInit(): void {
+    this.evaluator = setInterval(() => {
+      void this.recalculateCapacity().catch(() => {});
+    }, this.evaluatorIntervalMs);
+    this.evaluator.unref?.();
+  }
+
+  onModuleDestroy(): void {
+    if (this.evaluator) clearInterval(this.evaluator);
+  }
+
+  async pingQueue(): Promise<void> {
+    const client = await getModelProcessingQueue(this.conn).client;
+    await client.ping();
+  }
+
   async getCapacity(): Promise<ProcessingCapacityDto> {
-    const states = ['waiting', 'active', 'delayed', 'prioritized'] as const;
-    const sum = (c: Record<string, number>): number =>
-      states.reduce((acc, s) => acc + (c[s] ?? 0), 0);
-    let depth: number;
-    try {
-      const [maxCounts, modelCounts] = await Promise.all([
-        getMaxConversionQueue(this.conn).getJobCounts(...states),
-        getModelProcessingQueue(this.conn).getJobCounts(...states),
-      ]);
-      depth = sum(maxCounts) + sum(modelCounts);
-    } catch {
-      // If Redis is unreachable we fail OPEN (accept) rather than block uploads.
-      return { accepting: true, depth: 0, highWater: this.highWater, lowWater: this.lowWater };
+    const cached = await this.readCachedDecision().catch(() => null);
+    if (cached && !isDecisionStale(cached)) {
+      return this.toCapacity(cached);
     }
-    this.accepting = computeQueueAccepting(depth, this.accepting, this.highWater, this.lowWater);
-    return { accepting: this.accepting, depth, highWater: this.highWater, lowWater: this.lowWater };
+    return this.toCapacity(await this.recalculateCapacity(cached));
   }
 
-  /**
-   * Throw 429 when the queues are saturated, so `init` refuses to start a new
-   * upload and the client pauses. The 1GB-class conversions are slow (~11 min,
-   * concurrency 1), so an unbounded intake would pile up uploaded-but-stuck
-   * files; this is the producer-side brake.
-   */
   async assertCapacityAvailable(): Promise<void> {
     const cap = await this.getCapacity();
-    if (!cap.accepting) {
-      throw new HttpException(
-        {
-          statusCode: HttpStatus.TOO_MANY_REQUESTS,
-          error: 'Too Many Requests',
-          message: `Processing queue is saturated (${cap.depth} jobs). Pause uploads and retry shortly.`,
-          capacity: cap,
-        },
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
+    if (cap.accepting) return;
+
+    const reason = (cap as ProcessingCapacityDto & { reason?: string }).reason ?? 'queue-saturated';
+    const status = reason.includes('unavailable')
+      ? HttpStatus.SERVICE_UNAVAILABLE
+      : HttpStatus.TOO_MANY_REQUESTS;
+    throw new HttpException(
+      {
+        statusCode: status,
+        error:
+          status === HttpStatus.SERVICE_UNAVAILABLE ? 'Service Unavailable' : 'Too Many Requests',
+        message:
+          status === HttpStatus.SERVICE_UNAVAILABLE
+            ? 'Processing queue capacity cannot be verified. Retry shortly.'
+            : `Processing queue is saturated (${cap.depth} jobs). Pause uploads and retry shortly.`,
+        capacity: cap,
+      },
+      status,
+    );
   }
 
   async enqueueForModelVersion(
     modelVersionId: string,
     sourceFormat: ModelSourceFormat,
   ): Promise<{ processingJobId: string; queueJobId: string; type: ProcessingJobType }> {
-    const type: ProcessingJobType =
-      sourceFormat === 'MAX' || sourceFormat === 'MAX_ARCHIVE'
-        ? 'MAX_CONVERSION'
-        : 'MODEL_PROCESSING';
+    const route = routeForFormat(sourceFormat);
+    const type = route.jobType;
+    // Every job type now gets a deterministic id (model-processing-<id>,
+    // max-conversion-<id>, dcc-conversion-<id>). It is both the BullMQ
+    // idempotency key and — via ProcessingJob.jobId @unique — the active-job
+    // uniqueness guard.
+    const queueJobId = processingQueueJobId(type, modelVersionId);
 
-    const job = await this.prisma.processingJob.create({
-      data: { modelVersionId, status: 'QUEUED', type },
+    // Fast path: a job for this (version, type) is already pending/running.
+    const active = await this.prisma.processingJob.findFirst({
+      where: { modelVersionId, type, status: { in: ['QUEUED', 'RUNNING'] } },
+      orderBy: { createdAt: 'desc' },
     });
-
-    // Use the ProcessingJob's own cuid as the BullMQ job id. It's globally
-    // unique and stable, so ProcessingJob.jobId (a UNIQUE column) can never
-    // collide — even if Redis is wiped/reset and BullMQ's auto-increment id
-    // counter restarts from 1 while old numeric ids still live in Postgres.
-    // Bonus: makes the enqueue idempotent per ProcessingJob.
-    let queueJobId: string;
-    if (type === 'MAX_CONVERSION') {
-      const queueJob = await getMaxConversionQueue(this.conn).add(
-        JOB_NAMES.CONVERT_MAX,
-        { modelVersionId, processingJobId: job.id } satisfies MaxConversionJobData,
-        {
-          jobId: job.id,
-          attempts: 2, // conversions are heavy; fewer retries
-          backoff: { type: 'exponential', delay: 15_000 },
-          removeOnComplete: 200,
-          removeOnFail: 500,
-        },
-      );
-      queueJobId = String(queueJob.id);
-    } else {
-      const queueJob = await getModelProcessingQueue(this.conn).add(
-        JOB_NAMES.PROCESS_MODEL,
-        { modelVersionId, processingJobId: job.id } satisfies ModelProcessingJobData,
-        {
-          jobId: job.id,
-          attempts: 3,
-          backoff: { type: 'exponential', delay: 5_000 },
-          removeOnComplete: 200,
-          removeOnFail: 500,
-        },
-      );
-      queueJobId = String(queueJob.id);
+    if (active) {
+      return { processingJobId: active.id, queueJobId: active.jobId ?? queueJobId, type };
     }
 
-    await this.prisma.processingJob.update({
-      where: { id: job.id },
-      data: { jobId: queueJobId },
+    // Release the deterministic id held by any prior terminal row so we can
+    // reuse it for the fresh attempt.
+    await this.prisma.processingJob.updateMany({
+      where: {
+        modelVersionId,
+        type,
+        jobId: queueJobId,
+        status: { in: ['COMPLETED', 'FAILED', 'REQUIRES_ATTENTION'] },
+      },
+      data: { jobId: null },
     });
 
-    // Visible-to-user state: queued in BullMQ, not yet picked.
-    await this.prisma.modelVersion.update({
-      where: { id: modelVersionId },
+    // Create the row WITH the deterministic jobId. A concurrent enqueue that
+    // raced past the findFirst above collides on the unique constraint (P2002);
+    // we resolve that to the winner's row instead of creating a duplicate.
+    let job: { id: string };
+    try {
+      job = await this.prisma.processingJob.create({
+        data: { modelVersionId, status: 'QUEUED', type, jobId: queueJobId },
+      });
+    } catch (err) {
+      if (isUniqueViolation(err)) {
+        const existing = await this.prisma.processingJob.findUnique({
+          where: { jobId: queueJobId },
+        });
+        if (existing) return { processingJobId: existing.id, queueJobId, type };
+      }
+      throw err;
+    }
+
+    await recordProcessingEvent(this.prisma, {
+      processingJobId: job.id,
+      modelVersionId,
+      eventType: 'queued',
+      queueName: route.queue,
+      bullmqJobId: queueJobId,
+      step: route.jobName,
+      status: 'QUEUED',
+    });
+
+    try {
+      await getQueue(this.conn, route.queue).add(
+        route.jobName,
+        { modelVersionId, processingJobId: job.id } satisfies ProcessingQueueJobData,
+        {
+          jobId: queueJobId,
+          attempts: route.attempts,
+          backoff: { type: 'exponential', delay: route.backoffDelayMs },
+          removeOnComplete: 200,
+          removeOnFail: 500,
+        },
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      // Release the id on failure so a retry / the reconciler can re-enqueue it.
+      await this.prisma.processingJob.update({
+        where: { id: job.id },
+        data: { status: 'FAILED', finishedAt: new Date(), errorMessage: message, jobId: null },
+      });
+      await recordProcessingEvent(this.prisma, {
+        processingJobId: job.id,
+        modelVersionId,
+        eventType: 'failed',
+        queueName: route.queue,
+        bullmqJobId: queueJobId,
+        step: route.jobName,
+        status: 'FAILED',
+        errorCode: 'enqueue_failed',
+        errorMessage: message,
+      });
+      throw err;
+    }
+
+    // A worker can advance the model while BullMQ is acknowledging the add.
+    await this.prisma.modelVersion.updateMany({
+      where: { id: modelVersionId, status: 'UPLOADING' },
       data: { status: 'QUEUED' },
     });
 
     return { processingJobId: job.id, queueJobId, type };
   }
+
+  private async recalculateCapacity(
+    previous?: BackpressureDecision | null,
+  ): Promise<BackpressureDecision> {
+    const states = ['waiting', 'active', 'delayed', 'prioritized'] as const;
+    const sum = (c: Record<string, number>): number =>
+      states.reduce((acc, s) => acc + (c[s] ?? 0), 0);
+    const queues: Record<string, Record<string, number>> = {};
+    let depth: number;
+
+    try {
+      const counts = await Promise.all(
+        ALL_QUEUE_NAMES.map((name) => getQueue(this.conn, name).getJobCounts(...states)),
+      );
+      counts.forEach((count, index) => {
+        queues[ALL_QUEUE_NAMES[index]!] = count;
+      });
+      depth = counts.reduce((acc, c) => acc + sum(c), 0);
+    } catch (err) {
+      const decision = {
+        accepting: false,
+        reason: `queue-stats-unavailable: ${err instanceof Error ? err.message : String(err)}`,
+        depth: 0,
+        queues: {},
+        updatedAt: new Date().toISOString(),
+        ttlSeconds: this.decisionTtlSeconds,
+      };
+      return this.cacheDecision(decision).catch(() => decision);
+    }
+
+    const accepting = computeQueueAccepting(
+      depth,
+      previous?.accepting ?? true,
+      this.highWater,
+      this.lowWater,
+    );
+    const decision = {
+      accepting,
+      reason: accepting ? 'within-capacity' : 'queue-saturated',
+      depth,
+      queues,
+      updatedAt: new Date().toISOString(),
+      ttlSeconds: this.decisionTtlSeconds,
+    };
+    return this.cacheDecision(decision).catch(() => ({
+      ...decision,
+      accepting: false,
+      reason: 'decision-cache-unavailable',
+    }));
+  }
+
+  private async readCachedDecision(): Promise<BackpressureDecision | null> {
+    const raw = await (await this.redisClient()).get(ProcessingService.DECISION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    return isBackpressureDecision(parsed) ? parsed : null;
+  }
+
+  private async cacheDecision(decision: BackpressureDecision): Promise<BackpressureDecision> {
+    await (
+      await this.redisClient()
+    ).set(ProcessingService.DECISION_KEY, JSON.stringify(decision), 'EX', decision.ttlSeconds);
+    return decision;
+  }
+
+  private async redisClient(): Promise<RedisLike> {
+    const queue = getQueue(this.conn, ALL_QUEUE_NAMES[0]!);
+    const client = await (queue as unknown as { client: Promise<RedisLike> }).client;
+    if (!client) throw new Error('Redis client unavailable');
+    return client;
+  }
+
+  private toCapacity(decision: BackpressureDecision): ProcessingCapacityDto & {
+    reason: string;
+    updatedAt: string;
+    ttlSeconds: number;
+  } {
+    return {
+      accepting: decision.accepting,
+      depth: decision.depth,
+      highWater: this.highWater,
+      lowWater: this.lowWater,
+      reason: decision.reason,
+      updatedAt: decision.updatedAt,
+      ttlSeconds: decision.ttlSeconds,
+    };
+  }
+}
+
+type RedisLike = {
+  get(key: string): Promise<string | null>;
+  set(key: string, value: string, mode: 'EX', ttlSeconds: number): Promise<unknown>;
+};
+
+type BackpressureDecision = {
+  accepting: boolean;
+  reason: string;
+  depth: number;
+  queues: Record<string, Record<string, number>>;
+  updatedAt: string;
+  ttlSeconds: number;
+};
+
+function isDecisionStale(decision: BackpressureDecision): boolean {
+  return Date.now() - Date.parse(decision.updatedAt) > decision.ttlSeconds * 1000;
+}
+
+/** Prisma unique-constraint violation (P2002) — used as the active-job guard. */
+function isUniqueViolation(err: unknown): boolean {
+  return !!err && typeof err === 'object' && (err as { code?: unknown }).code === 'P2002';
+}
+
+function isBackpressureDecision(value: unknown): value is BackpressureDecision {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const obj = value as Record<string, unknown>;
+  return (
+    typeof obj.accepting === 'boolean' &&
+    typeof obj.reason === 'string' &&
+    typeof obj.depth === 'number' &&
+    typeof obj.updatedAt === 'string' &&
+    typeof obj.ttlSeconds === 'number'
+  );
 }

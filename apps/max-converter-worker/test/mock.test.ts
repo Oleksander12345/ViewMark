@@ -1,21 +1,29 @@
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { convertMockJob } from '../src/converters/mock';
+
+const queueState = vi.hoisted(() => ({
+  calls: [] as string[],
+}));
+
+vi.mock('../src/queue', () => ({
+  enqueueModelProcessing: vi.fn(
+    async (_prisma: unknown, _conn: unknown, modelVersionId: string) => {
+      queueState.calls.push(modelVersionId);
+      return `model-processing-${modelVersionId}`;
+    },
+  ),
+  queueConnectionFromEnv: vi.fn(() => ({ host: 'localhost', port: 6379 })),
+}));
 
 type ModelVersion = {
   id: string;
   projectId: string;
   sourceFormat: 'GLB' | 'GLTF' | 'MAX' | 'FBX' | 'OBJ';
-  status:
-    | 'UPLOADING'
-    | 'QUEUED'
-    | 'CONVERTING'
-    | 'OPTIMIZING'
-    | 'READY'
-    | 'FAILED';
+  status: 'UPLOADING' | 'QUEUED' | 'CONVERTING' | 'OPTIMIZING' | 'READY' | 'FAILED';
   originalKey: string;
   processedKey: string | null;
   originalSize: number;
@@ -84,6 +92,8 @@ function makeFakes() {
     processingJob: {
       findUnique: async ({ where }: { where: { id: string } }) =>
         where.id === store.processingJob.id ? store.processingJob : null,
+      findFirst: async () => null,
+      updateMany: async () => ({ count: 0 }),
       update: async ({
         where,
         data,
@@ -104,13 +114,7 @@ function makeFakes() {
       },
     },
     project: {
-      update: async ({
-        where,
-        data,
-      }: {
-        where: { id: string };
-        data: Partial<Project>;
-      }) => {
+      update: async ({ where, data }: { where: { id: string }; data: Partial<Project> }) => {
         if (where.id !== store.project.id) throw new Error('not found');
         store.project = { ...store.project, ...data };
         return store.project;
@@ -146,12 +150,15 @@ function makeFakes() {
     },
   };
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return { prisma, storage, job, store } as any;
 }
 
 describe('convertMockJob', () => {
-  it('copies the sample GLB and marks READY + promotes active', async () => {
+  beforeEach(() => {
+    queueState.calls = [];
+  });
+
+  it('copies the sample GLB, marks converted, and hands off to model-processing', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'viewmark-mock-'));
     const samplePath = join(dir, 'sample.glb');
     writeFileSync(samplePath, Buffer.from([0x67, 0x6c, 0x54, 0x46, 0x02, 0, 0, 0, 0, 0, 0, 0]));
@@ -164,13 +171,14 @@ describe('convertMockJob', () => {
       env: { MAX_CONVERTER_MOCK_GLB_PATH: samplePath } as NodeJS.ProcessEnv,
     });
 
-    expect(result.status).toBe('READY');
-    expect(store.modelVersion.status).toBe('READY');
+    expect(result.status).toBe('CONVERTED');
+    expect(store.modelVersion.status).toBe('QUEUED');
     expect(store.modelVersion.conversionProvider).toBe('MOCK');
     expect(store.modelVersion.processedKey).toMatch(/processed\.glb$/);
     expect(store.processingJob.status).toBe('COMPLETED');
-    expect(store.project.activeModelVersionId).toBe(store.modelVersion.id);
+    expect(store.project.activeModelVersionId).toBeNull();
     expect(store.files.has(store.modelVersion.processedKey!)).toBe(true);
+    expect(queueState.calls).toEqual([store.modelVersion.id]);
   });
 
   it('fails with a clear error when sample GLB is missing', async () => {
@@ -207,8 +215,9 @@ describe('convertMockJob', () => {
       env: { MAX_CONVERTER_MOCK_GLB_PATH: samplePath } as NodeJS.ProcessEnv,
     });
 
-    expect(result.status).toBe('READY');
+    expect(result.status).toBe('CONVERTED');
     expect(store.processingJob.status).toBe('COMPLETED');
     expect(store.processingJob.attempts).toBe(0); // not re-run
+    expect(queueState.calls).toEqual([]);
   });
 });

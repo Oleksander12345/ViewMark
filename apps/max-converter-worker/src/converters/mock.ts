@@ -2,7 +2,8 @@ import { createReadStream, statSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 
 import { logJob } from '../log';
-import { markConverting, markFailed, markReady } from './state';
+import { enqueueModelProcessing, queueConnectionFromEnv } from '../queue';
+import { markConverted, markConverting, markFailed } from './state';
 import type { ConversionResult, ConverterDeps } from './types';
 
 const MODE = 'mock' as const;
@@ -49,7 +50,7 @@ export async function convertMockJob({
         processedKey: mv.processedKey,
         reason: 'already-ready',
       });
-      return { status: 'READY', processedKey: mv.processedKey, provider: 'MOCK' };
+      return { status: 'CONVERTED', processedKey: mv.processedKey, provider: 'MOCK' };
     }
   }
 
@@ -109,15 +110,15 @@ export async function convertMockJob({
       note: 'Mock conversion: the processed asset is a sample GLB, not derived from the uploaded .max.',
     };
 
-    await markReady(prisma, {
+    await markConverted(prisma, {
       modelVersionId,
       processingJobId,
       processedKey,
       provider: 'MOCK',
-      projectId: mv.projectId,
       runResult,
       contextPatch: { outputFileSize: sampleSize },
     });
+    await enqueueModelProcessing(prisma, queueConnectionFromEnv(env), modelVersionId);
 
     const finishedAt = new Date();
     logJob({
@@ -134,7 +135,7 @@ export async function convertMockJob({
       durationMs: finishedAt.getTime() - startedAt.getTime(),
     });
 
-    return { status: 'READY', processedKey, provider: 'MOCK', metadata: runResult };
+    return { status: 'CONVERTED', processedKey, provider: 'MOCK', metadata: runResult };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     await markFailed(prisma, { modelVersionId, processingJobId, message });

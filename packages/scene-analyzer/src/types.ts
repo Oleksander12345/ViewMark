@@ -1,7 +1,4 @@
-import type {
-  SceneIssueSeverity,
-  SceneIssueType,
-} from '@viewmark/shared';
+import type { SceneIssueSeverity, SceneIssueType } from '@viewmark/shared';
 
 export type SceneBoundsApprox = {
   min: { x: number; y: number; z: number };

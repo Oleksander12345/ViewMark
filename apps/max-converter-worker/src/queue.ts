@@ -1,5 +1,12 @@
 import type { PrismaClient } from '@viewmark/db';
-import { JOB_NAMES, QUEUE_NAMES } from '@viewmark/shared';
+import {
+  buildRedisConnectionOptions,
+  JOB_NAMES,
+  JOB_TYPE_ROUTES,
+  QUEUE_NAMES,
+  modelProcessingQueueJobId,
+  type RedisConnectionOptions,
+} from '@viewmark/shared';
 import { Queue } from 'bullmq';
 
 /**
@@ -9,7 +16,12 @@ import { Queue } from 'bullmq';
  * here. This is what closes the gap where converted MAX models reached READY
  * with no scene package.
  */
-export type QueueConnection = { host: string; port: number; password?: string };
+export type QueueConnection = RedisConnectionOptions;
+
+/** Read the Redis connection from env (standalone or Sentinel). */
+export function queueConnectionFromEnv(env: NodeJS.ProcessEnv): QueueConnection {
+  return buildRedisConnectionOptions(env);
+}
 
 type ModelProcessingJobData = { modelVersionId: string; processingJobId: string };
 
@@ -31,23 +43,63 @@ export async function enqueueModelProcessing(
   conn: QueueConnection,
   modelVersionId: string,
 ): Promise<string> {
-  const job = await prisma.processingJob.create({
-    data: { modelVersionId, status: 'QUEUED', type: 'MODEL_PROCESSING' },
-  });
-  const queueJob = await modelProcessingQueue(conn).add(
-    JOB_NAMES.PROCESS_MODEL,
-    { modelVersionId, processingJobId: job.id },
-    {
-      jobId: job.id,
-      attempts: 3,
-      backoff: { type: 'exponential', delay: 5_000 },
-      removeOnComplete: 200,
-      removeOnFail: 500,
+  const route = JOB_TYPE_ROUTES.MODEL_PROCESSING;
+  const queueJobId = modelProcessingQueueJobId(modelVersionId);
+  const active = await prisma.processingJob.findFirst({
+    where: {
+      modelVersionId,
+      type: 'MODEL_PROCESSING',
+      status: { in: ['QUEUED', 'RUNNING'] },
     },
-  );
-  await prisma.processingJob.update({
-    where: { id: job.id },
-    data: { jobId: String(queueJob.id) },
+    orderBy: { createdAt: 'desc' },
   });
+  if (active) return active.id;
+  await prisma.processingJob.updateMany({
+    where: {
+      modelVersionId,
+      type: 'MODEL_PROCESSING',
+      jobId: queueJobId,
+      status: { in: ['COMPLETED', 'FAILED', 'REQUIRES_ATTENTION'] },
+    },
+    data: { jobId: null },
+  });
+  // Create with the deterministic jobId so the @unique constraint guards
+  // against a concurrent handoff (P2002 → return the winner's row).
+  let job: { id: string };
+  try {
+    job = await prisma.processingJob.create({
+      data: { modelVersionId, status: 'QUEUED', type: 'MODEL_PROCESSING', jobId: queueJobId },
+    });
+  } catch (err) {
+    if (isUniqueViolation(err)) {
+      const existing = await prisma.processingJob.findUnique({ where: { jobId: queueJobId } });
+      if (existing) return existing.id;
+    }
+    throw err;
+  }
+  try {
+    await modelProcessingQueue(conn).add(
+      JOB_NAMES.PROCESS_MODEL,
+      { modelVersionId, processingJobId: job.id },
+      {
+        jobId: queueJobId,
+        attempts: route.attempts,
+        backoff: { type: 'exponential', delay: route.backoffDelayMs },
+        removeOnComplete: 200,
+        removeOnFail: 500,
+      },
+    );
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    await prisma.processingJob.update({
+      where: { id: job.id },
+      data: { status: 'FAILED', finishedAt: new Date(), errorMessage: message, jobId: null },
+    });
+    throw err;
+  }
   return job.id;
+}
+
+function isUniqueViolation(err: unknown): boolean {
+  return !!err && typeof err === 'object' && (err as { code?: unknown }).code === 'P2002';
 }

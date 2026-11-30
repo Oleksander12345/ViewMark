@@ -27,6 +27,8 @@ export type SignedUpload = {
   url: string;
   method: 'PUT';
   headers?: Record<string, string>;
+  /** Only the local API proxy needs the browser session cookie. */
+  credentials?: 'include';
 };
 
 export type SignedUploadInput = {
@@ -42,8 +44,16 @@ export type SignedUploadInput = {
 export interface StorageAdapter {
   put(input: PutObjectInput): Promise<StorageObject>;
   get(key: string): Promise<{ body: Readable; size: number; contentType?: string }>;
+  /**
+   * Read `length` bytes starting at `start` without fetching the whole
+   * object (S3 Range GET / local file slice). Used to inspect a ZIP's
+   * central directory for upload classification — keep ranges small.
+   */
+  getRange(key: string, start: number, length: number): Promise<Buffer>;
   delete(key: string): Promise<void>;
   exists(key: string): Promise<boolean>;
+  /** Returns the stored byte count, or null if the object does not exist. */
+  getSize(key: string): Promise<number | null>;
   /** Returns a URL the browser can fetch. May be signed; may be public. */
   getPublicUrl(key: string, opts?: { expiresInSeconds?: number }): Promise<string>;
   /**

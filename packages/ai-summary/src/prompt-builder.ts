@@ -1,7 +1,4 @@
-import type {
-  PersistedSceneAnalysis,
-  RuleIssueCandidate,
-} from '@viewmark/scene-analyzer';
+import type { PersistedSceneAnalysis, RuleIssueCandidate } from '@viewmark/scene-analyzer';
 
 import type { AiSummaryInput } from './types';
 

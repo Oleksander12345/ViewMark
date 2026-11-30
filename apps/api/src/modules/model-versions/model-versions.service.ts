@@ -1,5 +1,9 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import type { InitUploadResponseDto, ModelVersionDto } from '@viewmark/contracts';
+import type {
+  InitUploadResponseDto,
+  ModelVersionDto,
+  PaginatedModelVersionsDto,
+} from '@viewmark/contracts';
 import type {
   ConversionProvider,
   InitUploadInput,
@@ -8,9 +12,15 @@ import type {
 } from '@viewmark/shared';
 
 import { FilesService, type UploadedModelFile } from '../files/files.service';
+import {
+  normalizePagination,
+  toPaginatedResponse,
+  type PaginationInput,
+} from '../../common/pagination';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProcessingService } from '../processing/processing.service';
 import { ProjectsService } from '../projects/projects.service';
+import { UploadVersionsRepository } from './upload-versions.repository';
 
 @Injectable()
 export class ModelVersionsService {
@@ -19,6 +29,7 @@ export class ModelVersionsService {
     private readonly files: FilesService,
     private readonly processing: ProcessingService,
     private readonly projects: ProjectsService,
+    private readonly uploads: UploadVersionsRepository,
   ) {}
 
   async listByProject(workspaceId: string, projectId: string): Promise<ModelVersionDto[]> {
@@ -28,6 +39,22 @@ export class ModelVersionsService {
       orderBy: { version: 'desc' },
     });
     return rows.map(toDto);
+  }
+
+  async listByProjectPaginated(
+    workspaceId: string,
+    projectId: string,
+    input: PaginationInput,
+  ): Promise<PaginatedModelVersionsDto> {
+    await this.projects.get(workspaceId, projectId);
+    const page = normalizePagination(input, { defaultLimit: 20, maxLimit: 100 });
+    const rows = await this.prisma.modelVersion.findMany({
+      where: { projectId },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      skip: page.offset,
+      take: page.take,
+    });
+    return toPaginatedResponse(rows.map(toDto), page);
   }
 
   async getById(modelVersionId: string): Promise<ModelVersionDto> {
@@ -56,35 +83,8 @@ export class ModelVersionsService {
     const project = await this.projects.get(workspaceId, projectId);
     const { sourceFormat, extension } = this.files.validateModelUpload(file);
 
-    const latest = await this.prisma.modelVersion.findFirst({
-      where: { projectId: project.id },
-      orderBy: { version: 'desc' },
-      select: { version: true },
-    });
-    const nextVersion = (latest?.version ?? 0) + 1;
-
-    // 1) Create the row first so we have an id for the storage key.
-    const created = await this.prisma.modelVersion.create({
-      data: {
-        projectId: project.id,
-        version: nextVersion,
-        sourceFormat: sourceFormat as ModelSourceFormat,
-        status: 'UPLOADING',
-        originalKey: '',
-        originalFileName: file.originalName,
-        originalSize: file.size,
-      },
-    });
-
-    // 2) Stream bytes into storage.
-    const key = this.files.buildOriginalKey(project.id, created.id, extension);
-    await this.files.storeOriginal(key, file);
-
-    // 3) Persist the storage key, flip status — enqueue will move it to QUEUED.
-    const updated = await this.prisma.modelVersion.update({
-      where: { id: created.id },
-      data: { originalKey: key },
-    });
+    const updated = await this.uploads.reserve(project.id, sourceFormat, extension, file);
+    await this.files.storeOriginal(updated.originalKey, file);
 
     await this.processing.enqueueForModelVersion(updated.id, sourceFormat as ModelSourceFormat);
 
@@ -109,38 +109,15 @@ export class ModelVersionsService {
     // pauses on 429 and retries once the gate reopens.
     await this.processing.assertCapacityAvailable();
     const project = await this.projects.get(workspaceId, projectId);
-    const { sourceFormat, extension } = this.files.validateModelUpload({
+    const file = {
       originalName: input.fileName,
       size: input.size,
       mimeType: input.contentType,
-    });
+    };
+    const { sourceFormat, extension } = this.files.validateModelUpload(file);
+    const updated = await this.uploads.reserve(project.id, sourceFormat, extension, file);
 
-    const latest = await this.prisma.modelVersion.findFirst({
-      where: { projectId: project.id },
-      orderBy: { version: 'desc' },
-      select: { version: true },
-    });
-    const nextVersion = (latest?.version ?? 0) + 1;
-
-    const created = await this.prisma.modelVersion.create({
-      data: {
-        projectId: project.id,
-        version: nextVersion,
-        sourceFormat: sourceFormat as ModelSourceFormat,
-        status: 'UPLOADING',
-        originalKey: '',
-        originalFileName: input.fileName,
-        originalSize: input.size,
-      },
-    });
-
-    const key = this.files.buildOriginalKey(project.id, created.id, extension);
-    const updated = await this.prisma.modelVersion.update({
-      where: { id: created.id },
-      data: { originalKey: key },
-    });
-
-    const upload = await this.files.getSignedUploadUrl(key, input.contentType);
+    const upload = await this.files.getSignedUploadUrl(updated.originalKey, input.contentType);
     return { modelVersion: toDto(updated), upload };
   }
 
@@ -166,20 +143,53 @@ export class ModelVersionsService {
       return toDto(mv);
     }
 
-    const exists = await this.files.exists(mv.originalKey);
-    if (!exists) {
+    const storedSize = await this.files.getUploadedSize(mv.originalKey);
+    if (storedSize === null) {
       throw new BadRequestException(
         'Uploaded file was not found in storage. The upload may have failed — please retry.',
       );
     }
 
-    await this.processing.enqueueForModelVersion(mv.id, mv.sourceFormat as ModelSourceFormat);
+    if (storedSize !== mv.originalSize) {
+      throw new BadRequestException(
+        'The uploaded file size does not match the reserved size. Retry the upload.',
+      );
+    }
+
+    // `.zip` is ambiguous at init time (extension → MAX_ARCHIVE). Now that the
+    // bytes are in storage, peek at the ZIP central directory and reclassify:
+    // a glTF bundle goes to model-processing (no 3ds Max host involved), an
+    // OBJ bundle goes to DCC conversion, and archives without a scene fail here.
+    let sourceFormat = mv.sourceFormat as ModelSourceFormat;
+    if (sourceFormat === 'MAX_ARCHIVE') {
+      const kind = await this.files.classifyUploadedArchive(mv.originalKey);
+      if (kind === 'gltf' || kind === 'obj') {
+        sourceFormat = kind === 'gltf' ? 'GLTF_ARCHIVE' : 'OBJ_ARCHIVE';
+        await this.prisma.modelVersion.update({
+          where: { id: mv.id },
+          data: { sourceFormat },
+        });
+      } else if (kind === 'unknown') {
+        const message =
+          'Archive contains neither a .max scene, .gltf/.glb bundle, nor .obj bundle. ' +
+          'Pack one scene file (plus its materials/textures) per .zip.';
+        await this.prisma.modelVersion.update({
+          where: { id: mv.id },
+          data: { status: 'FAILED', errorMessage: message },
+        });
+        throw new BadRequestException(message);
+      }
+    }
+
+    await this.processing.assertCapacityAvailable();
+    await this.processing.enqueueForModelVersion(mv.id, sourceFormat);
 
     const final = await this.prisma.modelVersion.findUnique({ where: { id: mv.id } });
     return toDto(final ?? mv);
   }
 
   async reprocess(modelVersionId: string): Promise<{ processingJobId: string }> {
+    await this.processing.assertCapacityAvailable();
     const mv = await this.prisma.modelVersion.findUnique({ where: { id: modelVersionId } });
     if (!mv) throw new NotFoundException('Model version not found');
 

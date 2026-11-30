@@ -43,9 +43,7 @@ describe('LocalStorageAdapter.getSignedUploadUrl', () => {
 
     const upload = await adapter.getSignedUploadUrl({ key: 'projects/p 1/orig inal.glb' });
 
-    expect(upload.url).toBe(
-      'http://localhost:4000/local-upload/projects/p%201/orig%20inal.glb',
-    );
+    expect(upload.url).toBe('http://localhost:4000/local-upload/projects/p%201/orig%20inal.glb');
   });
 });
 
@@ -72,5 +70,22 @@ describe('S3StorageAdapter.getSignedUploadUrl', () => {
     expect(upload.url).toContain('X-Amz-Signature=');
     expect(upload.url).toContain('X-Amz-Expires=600');
     expect(upload.headers).toEqual({ 'content-type': 'application/octet-stream' });
+  });
+
+  it('uses a browser-reachable endpoint for presigned uploads when configured', async () => {
+    const adapter = new S3StorageAdapter({
+      region: 'us-east-1',
+      accessKeyId: 'test-key',
+      secretAccessKey: 'test-secret',
+      bucket: 'bkt',
+      endpoint: 'http://minio:9000',
+      uploadEndpoint: 'http://localhost:9000',
+      forcePathStyle: true,
+    });
+
+    const upload = await adapter.getSignedUploadUrl({ key: 'projects/p1/original.max' });
+
+    expect(upload.url).toMatch(/^http:\/\/localhost:9000\/bkt\/projects\/p1\/original\.max\?/);
+    expect(upload.url).not.toContain('minio:9000');
   });
 });

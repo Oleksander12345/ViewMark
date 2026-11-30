@@ -80,27 +80,29 @@ describe('parseManifest', () => {
     expect(() => parseManifest(bad)).toThrow();
   });
 
-  it('accepts a material carrying baseColorTexture metadata', () => {
+  it('preserves texture metadata and double-sidedness on a material', () => {
     const m = validManifest();
     m.materials.push({
       id: 'mat_textured',
       name: 'Oak wood',
+      doubleSided: true,
       baseColorFactor: [1, 1, 1, 1],
       baseColorTextureUri: 'textures/tex_0.png',
       baseColorTextureMimeType: 'image/png',
       baseColorTextureColorSpace: 'srgb',
     });
     const parsed = parseManifest(m);
-    expect(parsed.materials.find((x) => x.id === 'mat_textured')?.baseColorTextureMimeType).toBe(
-      'image/png',
-    );
+    expect(parsed.materials.find((x) => x.id === 'mat_textured')).toMatchObject({
+      baseColorTextureMimeType: 'image/png',
+      doubleSided: true,
+    });
   });
 
   it('rejects unknown MIME types — keeps the renderer surface tight', () => {
     const m = validManifest();
     m.materials.push({
       id: 'mat_bad',
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+
       baseColorTextureMimeType: 'image/tga' as any,
     });
     expect(() => parseManifest(m)).toThrow();

@@ -40,7 +40,9 @@ function makeGrid(n: number): Document {
     .setAttribute('POSITION', position)
     .setIndices(indices)
     .setMaterial(mat);
-  doc.createScene('s').addChild(doc.createNode('g').setMesh(doc.createMesh('g').addPrimitive(prim)));
+  doc
+    .createScene('s')
+    .addChild(doc.createNode('g').setMesh(doc.createMesh('g').addPrimitive(prim)));
   return doc;
 }
 

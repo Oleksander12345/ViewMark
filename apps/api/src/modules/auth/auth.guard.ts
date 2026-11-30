@@ -1,11 +1,7 @@
 import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
 import type { Request } from 'express';
 
-import {
-  AuthService,
-  SESSION_COOKIE_NAME,
-  type AuthenticatedRequestContext,
-} from './auth.service';
+import { AuthService, SESSION_COOKIE_NAME, type AuthenticatedRequestContext } from './auth.service';
 
 /**
  * Apply with `@UseGuards(AuthGuard)` on controllers/handlers that must be
@@ -32,7 +28,7 @@ export class AuthGuard implements CanActivate {
   /**
    * Soft variant used by middleware-like contexts (e.g. logout, comments
    * from a public share viewer). Resolves a session if present, returns
-   * null otherwise. NEVER throws.
+   * null otherwise. Storage failures still propagate.
    */
   async tryResolve(req: RequestWithUser): Promise<AuthenticatedRequestContext | null> {
     const ctx = await this.resolve(req);

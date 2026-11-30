@@ -31,12 +31,19 @@ export const ALLOWED_MODEL_MIME_TYPES = [
 ] as const;
 
 /**
- * Hard cap on upload size for the SINGLE-FILE path (.glb / .gltf / .max).
- * Tune for paid tiers later. Archive uploads have their own cap because
- * a .zip bundles geometry + multi-GB texture sets — see
- * {@link MAX_ARCHIVE_UPLOAD_BYTES_DEFAULT}.
+ * Default cap on upload size for the SINGLE-FILE path (.glb / .gltf / .max).
+ * Set to 5 GB so 2-5 GB single .max / .glb uploads work out of the box for the
+ * north-star. This is also the practical ceiling of the single presigned-PUT
+ * upload path (S3/MinIO cap a single PUT at 5 GB) — going beyond it needs a
+ * multipart upload, not just a bigger number here.
+ *
+ * Still env-overridable: the API reads `MAX_MODEL_UPLOAD_BYTES` at runtime
+ * (clamped to a 50 GB ceiling), falling back to this — ops can lower it for
+ * cheaper tiers or raise it once multipart upload lands, without a redeploy.
+ * Archive uploads have their own cap because a .zip bundles geometry + multi-GB
+ * texture sets — see {@link MAX_ARCHIVE_UPLOAD_BYTES_DEFAULT}.
  */
-export const MAX_MODEL_UPLOAD_BYTES = 1024 * 1024 * 1024; // 1 GB
+export const MAX_MODEL_UPLOAD_BYTES = 5 * 1024 * 1024 * 1024; // 5 GB
 
 /**
  * Defaults for MAX archive uploads. These are floor values; the API

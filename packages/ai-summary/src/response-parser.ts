@@ -19,7 +19,7 @@ export function parseAiSummaryText(raw: string): AiSummary {
     parsed = JSON.parse(stripped);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    throw new Error(`AI summary response was not valid JSON: ${msg}`);
+    throw new Error(`AI summary response was not valid JSON: ${msg}`, { cause: err });
   }
   return validateAiSummary(parsed);
 }

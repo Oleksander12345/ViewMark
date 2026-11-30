@@ -77,9 +77,7 @@ export function ConversionReport({ modelVersionId, refreshKey }: Props) {
     <CollapsibleSection
       title="Conversion Report"
       hint={hint}
-      trailing={
-        loading ? <span className="text-xs text-ink-200/50">refreshing…</span> : null
-      }
+      trailing={loading ? <span className="text-xs text-ink-200/50">refreshing…</span> : null}
     >
       {!modelVersionId ? (
         <p className="text-sm text-ink-200/60">
@@ -160,9 +158,7 @@ function ReportBody({
         <Row k="Duration" v={formatDuration(report.durationMs)} />
         {report.attempt?.mode ? <Row k="Mode" v={report.attempt.mode} /> : null}
         {report.attempt?.platform ? <Row k="Platform" v={report.attempt.platform} /> : null}
-        {report.job?.attempts != null ? (
-          <Row k="Attempts" v={String(report.job.attempts)} />
-        ) : null}
+        {report.job?.attempts != null ? <Row k="Attempts" v={String(report.job.attempts)} /> : null}
       </dl>
 
       {report.errorMessage ? (
@@ -175,22 +171,14 @@ function ReportBody({
       {/* Operator-only details (script path, temp dir, command) — never sent to the public viewer. */}
       {(report.attempt?.scriptPath || report.attempt?.tempDir || report.attempt?.command) && (
         <details className="rounded border border-ink-700 bg-ink-900/40 px-3 py-2 text-xs text-ink-200/75">
-          <summary className="cursor-pointer select-none text-ink-200/85">
-            Operator details
-          </summary>
+          <summary className="cursor-pointer select-none text-ink-200/85">Operator details</summary>
           <dl className="mt-2 grid grid-cols-[100px_1fr] gap-y-1">
             {report.attempt?.scriptPath ? (
               <Row k="Script" v={report.attempt.scriptPath} mono />
             ) : null}
-            {report.attempt?.tempDir ? (
-              <Row k="Temp dir" v={report.attempt.tempDir} mono />
-            ) : null}
-            {report.attempt?.command ? (
-              <Row k="Command" v={report.attempt.command} mono />
-            ) : null}
-            {report.hasLogs && report.logsKey ? (
-              <Row k="Logs" v={report.logsKey} mono />
-            ) : null}
+            {report.attempt?.tempDir ? <Row k="Temp dir" v={report.attempt.tempDir} mono /> : null}
+            {report.attempt?.command ? <Row k="Command" v={report.attempt.command} mono /> : null}
+            {report.hasLogs && report.logsKey ? <Row k="Logs" v={report.logsKey} mono /> : null}
           </dl>
         </details>
       )}
@@ -356,11 +344,7 @@ function TextureDiagnosticsBlock({
         <Row k="Found on disk" v={String(existingBitmapCount)} />
         <Row
           k="Missing"
-          v={
-            hasMissing
-              ? `${missingTextureCount} (${missingTextureBasenames.length} listed)`
-              : '0'
-          }
+          v={hasMissing ? `${missingTextureCount} (${missingTextureBasenames.length} listed)` : '0'}
         />
         <Row k="Embedding attempted" v={textureEmbeddingAttempted ? 'yes' : 'no'} />
         <Row k="Embedding mode" v={textureEmbeddingMode} />
@@ -453,24 +437,15 @@ function TextureDiagnosticsBlock({
           </summary>
           <ul className="mt-1.5 max-h-48 space-y-0.5 overflow-y-auto text-[10px]">
             {embeddingAttempts.map((a, i) => (
-              <li
-                key={i}
-                className="flex items-baseline gap-2 rounded bg-ink-950/40 px-2 py-1"
-              >
+              <li key={i} className="flex items-baseline gap-2 rounded bg-ink-950/40 px-2 py-1">
                 <span
                   aria-hidden
-                  className={`shrink-0 font-mono ${
-                    a.ok ? 'text-emerald-300' : 'text-ink-200/45'
-                  }`}
+                  className={`shrink-0 font-mono ${a.ok ? 'text-emerald-300' : 'text-ink-200/45'}`}
                 >
                   {a.ok ? '✓' : '·'}
                 </span>
-                <span className="min-w-0 flex-1 truncate font-mono text-ink-200/85">
-                  {a.label}
-                </span>
-                {a.detail ? (
-                  <span className="shrink-0 text-ink-200/55">{a.detail}</span>
-                ) : null}
+                <span className="min-w-0 flex-1 truncate font-mono text-ink-200/85">{a.label}</span>
+                {a.detail ? <span className="shrink-0 text-ink-200/55">{a.detail}</span> : null}
               </li>
             ))}
           </ul>
@@ -479,10 +454,9 @@ function TextureDiagnosticsBlock({
 
       {hasMissing || hasUnsupported ? (
         <p className="mt-2 rounded bg-ink-950/40 px-2 py-1.5 text-[11px] leading-snug text-ink-200/75">
-          If a .max scene references external bitmap files that are not
-          available to 3ds Max during batch export, textures may be
-          missing. For best results, keep texture files available next to
-          the .max — or use the future ZIP upload flow.
+          If a .max scene references external bitmap files that are not available to 3ds Max during
+          batch export, textures may be missing. For best results, keep texture files available next
+          to the .max — or use the future ZIP upload flow.
         </p>
       ) : null}
     </div>
@@ -511,11 +485,10 @@ function TextureDiagnosticsMissingBlock({
         </span>
       </div>
       <p className="mt-2 rounded bg-ink-950/40 px-2 py-1.5 text-[11px] leading-snug text-ink-200/75">
-        Texture diagnostics are not available for this conversion. Either
-        the .max ran through a converter that doesn't emit{' '}
-        <code className="font-mono">report.json</code> (e.g. the dev mock),
-        or the MAXScript crashed before writing it. Re-run the conversion
-        with the latest worker to populate this section.
+        Texture diagnostics are not available for this conversion. Either the .max ran through a
+        converter that doesn't emit <code className="font-mono">report.json</code> (e.g. the dev
+        mock), or the MAXScript crashed before writing it. Re-run the conversion with the latest
+        worker to populate this section.
       </p>
     </div>
   );
@@ -552,9 +525,8 @@ function ArchiveBlock({
       </dl>
       {archive.rejectedEntries > 0 ? (
         <p className="mt-2 rounded bg-amber-500/10 px-2 py-1.5 text-[11px] leading-snug text-amber-200/95">
-          {archive.rejectedEntries} entries were rejected by the safety
-          filter (path traversal, symlinks, or unsafe extensions). Conversion
-          continued; the archive may be hand-packed.
+          {archive.rejectedEntries} entries were rejected by the safety filter (path traversal,
+          symlinks, or unsafe extensions). Conversion continued; the archive may be hand-packed.
         </p>
       ) : null}
     </div>
@@ -568,8 +540,7 @@ function ArchiveBlock({
  */
 function SplitExportBlock({ splitExport }: { splitExport: SplitExportDto }) {
   const total =
-    splitExport.totalOutputSize ||
-    splitExport.partOutputSizes.reduce((a, b) => a + b, 0);
+    splitExport.totalOutputSize || splitExport.partOutputSizes.reduce((a, b) => a + b, 0);
   return (
     <div className="rounded border border-ink-700 bg-ink-900/40 px-3 py-2 text-xs">
       <div className="flex items-baseline justify-between">
@@ -591,13 +562,8 @@ function SplitExportBlock({ splitExport }: { splitExport: SplitExportDto }) {
           </summary>
           <ul className="mt-1 max-h-48 space-y-0.5 overflow-y-auto text-[10px]">
             {splitExport.partBasenames.map((name, i) => (
-              <li
-                key={name}
-                className="flex items-baseline gap-3 rounded bg-ink-950/40 px-2 py-1"
-              >
-                <span className="min-w-0 flex-1 truncate font-mono text-ink-200/85">
-                  {name}
-                </span>
+              <li key={name} className="flex items-baseline gap-3 rounded bg-ink-950/40 px-2 py-1">
+                <span className="min-w-0 flex-1 truncate font-mono text-ink-200/85">{name}</span>
                 <span className="shrink-0 text-ink-200/55">
                   {formatBytes(splitExport.partOutputSizes[i] ?? 0)}
                 </span>
@@ -644,9 +610,9 @@ function MaterialNormalizationBlock({
         />
       </dl>
       <p className="mt-2 rounded bg-ink-950/40 px-2 py-1.5 text-[11px] leading-snug text-ink-200/75">
-        V-Ray/Corona-style materials were proxied with Standard/Physical
-        equivalents before export. Only diffuse + base color textures are
-        copied — surface quality may differ from the original render.
+        V-Ray/Corona-style materials were proxied with Standard/Physical equivalents before export.
+        Only diffuse + base color textures are copied — surface quality may differ from the original
+        render.
       </p>
     </div>
   );
