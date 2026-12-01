@@ -96,9 +96,7 @@ export function AiSummaryCard({ modelVersionId, issues, sceneAnalysis, onRegener
           onRegenerate={regenerate}
         />
 
-        {notice ? (
-          <Notice tone={notice.tone}>{notice.message}</Notice>
-        ) : null}
+        {notice ? <Notice tone={notice.tone}>{notice.message}</Notice> : null}
 
         <div className="mt-5">
           {state.kind === 'generated' ? (
@@ -137,7 +135,9 @@ function Header({
 }) {
   const isGenerated = state.kind === 'generated';
   const hasPrevious = state.kind === 'failed' && state.previous != null;
-  const enabled = canRegenerate && (state.kind === 'generated' || state.kind === 'failed' || state.kind === 'not_generated');
+  const enabled =
+    canRegenerate &&
+    (state.kind === 'generated' || state.kind === 'failed' || state.kind === 'not_generated');
   const label = isGenerated || hasPrevious ? 'Regenerate' : 'Generate AI summary';
 
   return (
@@ -147,17 +147,15 @@ function Header({
           <span className="inline-flex items-center gap-1 rounded-md bg-accent-500/25 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-accent-50 ring-1 ring-accent-400/40">
             AI
           </span>
-          <h2 className="text-xl font-semibold tracking-tight text-white">
-            AI Review Summary
-          </h2>
+          <h2 className="text-xl font-semibold tracking-tight text-white">AI Review Summary</h2>
           {isGenerated && state.details.priority ? (
             <PriorityChip priority={state.details.priority} />
           ) : null}
         </div>
         <p className="mt-1 max-w-xl text-sm text-ink-200/65">
-          A designer-focused review of the scene, with practical next steps and a
-          short note you can paste into a client email. Generated from the
-          deterministic scene analysis — never a verdict.
+          A designer-focused review of the scene, with practical next steps and a short note you can
+          paste into a client email. Generated from the deterministic scene analysis — never a
+          verdict.
         </p>
       </div>
 
@@ -194,7 +192,10 @@ function SummaryBody({ details }: { details: AiSummaryDetails }) {
             <ul className="space-y-2">
               {details.recommendations.map((item, i) => (
                 <li key={i} className="flex gap-2.5 text-[13px] leading-relaxed text-ink-100/95">
-                  <span aria-hidden className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-status-ready-400" />
+                  <span
+                    aria-hidden
+                    className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-status-ready-400"
+                  />
                   <span>{item}</span>
                 </li>
               ))}
@@ -207,7 +208,10 @@ function SummaryBody({ details }: { details: AiSummaryDetails }) {
             <ul className="space-y-2">
               {details.riskAreas.map((item, i) => (
                 <li key={i} className="flex gap-2.5 text-[13px] leading-relaxed text-ink-100/95">
-                  <span aria-hidden className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-status-processing-400" />
+                  <span
+                    aria-hidden
+                    className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-status-processing-400"
+                  />
                   <span>{item}</span>
                 </li>
               ))}
@@ -267,11 +271,7 @@ function PriorityChip({ priority }: { priority: 'low' | 'medium' | 'high' }) {
   );
 }
 
-function FailedBody({
-  state,
-}: {
-  state: Extract<AiSummaryUiState, { kind: 'failed' }>;
-}) {
+function FailedBody({ state }: { state: Extract<AiSummaryUiState, { kind: 'failed' }> }) {
   return (
     <div className="space-y-4">
       <div className="rounded-md border border-severity-critical-500/30 bg-severity-critical-900/30 px-4 py-3 text-sm text-severity-critical-50">
@@ -316,9 +316,7 @@ function Notice({
       : tone === 'warn'
         ? 'border-status-processing-500/30 bg-status-processing-900/30 text-status-processing-300'
         : 'border-severity-critical-500/30 bg-severity-critical-900/30 text-severity-critical-50';
-  return (
-    <p className={`mt-3 rounded-md border px-3 py-2 text-xs ${cls}`}>{children}</p>
-  );
+  return <p className={`mt-3 rounded-md border px-3 py-2 text-xs ${cls}`}>{children}</p>;
 }
 
 /** Dev/operator-only run metadata. Plain `<details>` so it stays out of the way. */

@@ -13,15 +13,19 @@ import { decodeChunk } from '@viewmark/scene';
 import { optimizeGlbFile } from '../src';
 
 /** Unit cube (8 verts, 12 tris) with UVs, baked at `translation`. */
-function addBox(doc: Document, buffer: ReturnType<Document['createBuffer']>, material: ReturnType<Document['createMaterial']>, n: number, translation: [number, number, number]): void {
+function addBox(
+  doc: Document,
+  buffer: ReturnType<Document['createBuffer']>,
+  material: ReturnType<Document['createMaterial']>,
+  n: number,
+  translation: [number, number, number],
+): void {
   const p = new Float32Array([
-    0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0,
-    0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1,
+    0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1,
   ]);
   const idx = new Uint16Array([
-    0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6,
-    0, 4, 5, 0, 5, 1, 3, 2, 6, 3, 6, 7,
-    1, 5, 6, 1, 6, 2, 0, 3, 7, 0, 7, 4,
+    0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1, 3, 2, 6, 3, 6, 7, 1, 5, 6, 1, 6, 2, 0, 3,
+    7, 0, 7, 4,
   ]);
   const uv = new Float32Array([0, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1]);
   const position = doc.createAccessor(`p${n}`).setBuffer(buffer).setType('VEC3').setArray(p);
@@ -45,10 +49,15 @@ function makeScene(): Document {
   const doc = new Document();
   const buffer = doc.createBuffer();
   doc.createScene('scene');
-  const red = doc.createMaterial('red').setBaseColorFactor([1, 0, 0, 1]);
+  const red = doc.createMaterial('red').setBaseColorFactor([1, 0, 0, 1]).setDoubleSided(true);
   const blue = doc.createMaterial('blue').setBaseColorFactor([0, 0, 1, 1]);
   const spots: [number, number, number][] = [
-    [0, 0, 0], [10, 0, 0], [0, 10, 0], [10, 10, 10], [5, 5, 5], [20, 0, 5],
+    [0, 0, 0],
+    [10, 0, 0],
+    [0, 10, 0],
+    [10, 10, 10],
+    [5, 5, 5],
+    [20, 0, 5],
   ];
   spots.forEach((t, n) => addBox(doc, buffer, n % 2 === 0 ? red : blue, n, t));
   return doc;
@@ -72,6 +81,10 @@ describe('optimizeGlbFile — streaming path', () => {
     expect(streamed.manifest.chunks).toEqual(buffered.manifest.chunks);
     // Same materials.
     expect(streamed.manifest.materials).toEqual(buffered.manifest.materials);
+    expect(buffered.manifest.materials.find((mat) => mat.name === 'red')?.doubleSided).toBe(true);
+    expect(
+      streamed.manifest.materials.find((mat) => mat.name === 'blue')?.doubleSided,
+    ).toBeUndefined();
     // Same object table (ids, names, chunkIds, bounds).
     expect(streamed.objects).toEqual(buffered.objects);
 
@@ -85,6 +98,65 @@ describe('optimizeGlbFile — streaming path', () => {
       expect(s.indexCount).toBe(b.indexCount);
       expect(Array.from(s.positions)).toEqual(Array.from(b.positions));
     }
+  });
+
+  it('onChunk sink receives every chunk and leaves result.chunks empty', async () => {
+    // makeScene has UVs, which gltf-transform interleaves POSITION+TEXCOORD_0
+    // into one strided bufferView. That the sink fires at all proves the
+    // streaming reader now handles interleaved geometry (it isn't falling back
+    // to the buffered path, where onChunk is ignored).
+    const glb = await new NodeIO().writeBinary(makeScene());
+    const path = join(dir, 'scene-sink.glb');
+    writeFileSync(path, glb);
+
+    const reference = await optimizeGlbFile(path, { decimate: false, streaming: true });
+
+    const sink = new Map<string, Uint8Array>();
+    const sunk = await optimizeGlbFile(path, {
+      decimate: false,
+      streaming: true,
+      onChunk: (id, bytes) => {
+        // copy — the collector may reuse buffers after the callback returns
+        sink.set(id, Uint8Array.from(bytes));
+      },
+    });
+
+    // The sink got every chunk; the result retains none (flat RAM).
+    expect(sunk.chunks.size).toBe(0);
+    expect([...sink.keys()].sort()).toEqual([...reference.chunks.keys()].sort());
+    // Manifest + objects are identical to the retained run.
+    expect(sunk.manifest.chunks).toEqual(reference.manifest.chunks);
+    expect(sunk.objects).toEqual(reference.objects);
+    // Sunk chunk bytes are byte-identical to the retained ones.
+    for (const [id, refBytes] of reference.chunks) {
+      expect(Array.from(sink.get(id)!)).toEqual(Array.from(refBytes));
+    }
+  });
+
+  it('decimates toward the triangle budget on the streaming path', async () => {
+    const glb = await new NodeIO().writeBinary(makeScene());
+    const path = join(dir, 'scene-decimate.glb');
+    writeFileSync(path, glb);
+
+    const full = await optimizeGlbFile(path, { decimate: false, streaming: true });
+    const decimated = await optimizeGlbFile(path, {
+      decimate: { targetTriangles: 8, error: 0.9 },
+      streaming: true,
+    });
+
+    expect(decimated.manifest.stats.triangleCount).toBeLessThan(full.manifest.stats.triangleCount);
+    expect(decimated.manifest.chunks.length).toBeGreaterThan(0);
+    expect(decimated.warnings.some((w) => w.code === 'geometry.decimated')).toBe(true);
+    // It streamed (not fell back): the manifest totals match the chunk geometry,
+    // and the chunks carry no orphan vertices (compaction).
+    let chunkTris = 0;
+    let chunkVerts = 0;
+    for (const c of decimated.manifest.chunks) {
+      chunkTris += c.triangleCount;
+      chunkVerts += c.vertexCount;
+    }
+    expect(chunkTris).toBe(decimated.manifest.stats.triangleCount);
+    expect(chunkVerts).toBe(decimated.manifest.stats.vertexCount);
   });
 
   it('falls back to the buffered path for meshopt-compressed geometry', async () => {

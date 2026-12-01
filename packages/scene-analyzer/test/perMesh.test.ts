@@ -29,20 +29,33 @@ function buildDocument(
     // 24 vertices for a cube (6 faces × 4 corners). We just need 8 unique
     // corner positions but with min/max stored on the accessor.
     const verts = new Float32Array([
-      -half, -half, -half,
-       half, -half, -half,
-      -half,  half, -half,
-       half,  half, -half,
-      -half, -half,  half,
-       half, -half,  half,
-      -half,  half,  half,
-       half,  half,  half,
+      -half,
+      -half,
+      -half,
+      half,
+      -half,
+      -half,
+      -half,
+      half,
+      -half,
+      half,
+      half,
+      -half,
+      -half,
+      -half,
+      half,
+      half,
+      -half,
+      half,
+      -half,
+      half,
+      half,
+      half,
+      half,
+      half,
     ]);
 
-    const accessor = doc.createAccessor()
-      .setBuffer(buffer)
-      .setType('VEC3')
-      .setArray(verts);
+    const accessor = doc.createAccessor().setBuffer(buffer).setType('VEC3').setArray(verts);
 
     const prim = doc.createPrimitive().setAttribute('POSITION', accessor);
 
@@ -50,7 +63,8 @@ function buildDocument(
       // 12 triangles → 36 indices. Keep it simple and use just 6 indices
       // (2 triangles) so the triangle count is predictable.
       const indices = new Uint16Array([0, 1, 2, 1, 2, 3]);
-      const idxAccessor = doc.createAccessor()
+      const idxAccessor = doc
+        .createAccessor()
         .setBuffer(buffer)
         .setType('SCALAR')
         .setArray(indices);
@@ -94,11 +108,7 @@ describe('analyzeDocument — perMesh extraction', () => {
   });
 
   it('aggregates the same triangle counts across scene-level totals', () => {
-    const doc = buildDocument([
-      { nodeName: 'A' },
-      { nodeName: 'B' },
-      { nodeName: 'C' },
-    ]);
+    const doc = buildDocument([{ nodeName: 'A' }, { nodeName: 'B' }, { nodeName: 'C' }]);
     const r = analyzeDocument(doc, { fileSize: 0, format: 'GLB' });
     // Three unique meshes × 2 tris.
     expect(r.triangleCount).toBe(6);

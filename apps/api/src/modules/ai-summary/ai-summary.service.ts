@@ -9,11 +9,7 @@ import {
   ConflictException,
   BadGatewayException,
 } from '@nestjs/common';
-import {
-  AI_SUMMARY_ISSUE_TYPE,
-  runAiSummary,
-  type AiSummaryProvider,
-} from '@viewmark/ai-summary';
+import { AI_SUMMARY_ISSUE_TYPE, runAiSummary, type AiSummaryProvider } from '@viewmark/ai-summary';
 import type { AiSummaryRegenerateResponseDto } from '@viewmark/contracts';
 import {
   buildPersistableAnalysis,
@@ -100,7 +96,12 @@ export class AiSummaryService {
       missingTextureCount: missingTextures?.length ?? null,
       onEvent: (event) => {
         this.logger.log(
-          JSON.stringify({ tag: 'api', event: `ai-summary.${event.kind}`, modelVersionId, ...event }),
+          JSON.stringify({
+            tag: 'api',
+            event: `ai-summary.${event.kind}`,
+            modelVersionId,
+            ...event,
+          }),
         );
       },
     });
@@ -129,9 +130,7 @@ export class AiSummaryService {
     if (!issue) {
       // Should not happen — persistAiSummary just wrote the row. If it
       // does, log and degrade rather than rejecting the dashboard call.
-      this.logger.warn(
-        `runAiSummary persisted but no ai.summary row found for ${modelVersionId}`,
-      );
+      this.logger.warn(`runAiSummary persisted but no ai.summary row found for ${modelVersionId}`);
     }
 
     return {
@@ -148,16 +147,18 @@ export class AiSummaryService {
     const rows = await this.prisma.sceneIssue.findMany({
       where: { modelVersionId, source: 'RULE', status: 'OPEN' },
     });
-    return rows.map((r): RuleIssueCandidate => ({
-      type: r.type as RuleIssueCandidate['type'],
-      severity: r.severity as RuleIssueCandidate['severity'],
-      title: r.title,
-      description: r.description,
-      ...(r.meshName ? { meshName: r.meshName } : {}),
-      ...(r.metadata && typeof r.metadata === 'object' && !Array.isArray(r.metadata)
-        ? { metadata: r.metadata as Record<string, unknown> }
-        : {}),
-    }));
+    return rows.map(
+      (r): RuleIssueCandidate => ({
+        type: r.type as RuleIssueCandidate['type'],
+        severity: r.severity as RuleIssueCandidate['severity'],
+        title: r.title,
+        description: r.description,
+        ...(r.meshName ? { meshName: r.meshName } : {}),
+        ...(r.metadata && typeof r.metadata === 'object' && !Array.isArray(r.metadata)
+          ? { metadata: r.metadata as Record<string, unknown> }
+          : {}),
+      }),
+    );
   }
 }
 

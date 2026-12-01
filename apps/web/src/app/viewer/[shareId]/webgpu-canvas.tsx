@@ -3,18 +3,25 @@
 import type {
   CommentDto,
   ViewerPayloadDto,
+  PreviewPayloadDto,
   ViewerSceneIssueDto,
 } from '@viewmark/contracts';
-import type { CommentAnchor } from '@viewmark/shared';
 import {
   WebGpuViewer,
+  type StreamingLoadOptions,
   type WebGpuViewerStats,
 } from '@viewmark/webgpu-viewer';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { api } from '@/lib/api';
 
-type Props = { payload: ViewerPayloadDto };
+import { useViewerComments } from './use-viewer-comments';
+
+type Props = {
+  payload: ViewerPayloadDto | PreviewPayloadDto;
+  initialCommentId?: string;
+  initialIssueId?: string;
+};
 
 /**
  * WebGPU-native ViewMark canvas. Owns a single `WebGpuViewer` instance
@@ -23,37 +30,30 @@ type Props = { payload: ViewerPayloadDto };
  * each frame; that keeps the existing UI behaviour identical while the
  * 3D side is replaced.
  *
- * Click-to-comment uses bounding-box picking against scene objects.
- * v1 is precise enough for "click → drop pin near this object"; exact
- * triangle picking lands later.
+ * Exact surface pins are placed in the compatible renderer.
  */
-export function WebGpuCanvas({ payload }: Props) {
+export function WebGpuCanvas({ payload, initialCommentId, initialIssueId }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const viewerRef = useRef<WebGpuViewer | null>(null);
   const commentPinsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
   const issuePinsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
 
-  const [comments, setComments] = useState<CommentDto[]>(payload.comments);
-  const [pendingAnchor, setPendingAnchor] = useState<CommentAnchor | null>(null);
-  const [openCommentId, setOpenCommentId] = useState<string | null>(null);
-  const [openIssueId, setOpenIssueId] = useState<string | null>(null);
+  const [comments, setComments] = useViewerComments(payload);
+  const [openCommentId, setOpenCommentId] = useState<string | null>(initialCommentId ?? null);
+  const [openIssueId, setOpenIssueId] = useState<string | null>(initialIssueId ?? null);
   const [panelTab, setPanelTab] = useState<'comments' | 'issues' | null>(null);
   const [issuesLoading, setIssuesLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [loadProgress, setLoadProgress] = useState<{ loaded: number; total: number } | null>(
-    null,
-  );
+  const [loadProgress, setLoadProgress] = useState<{ loaded: number; total: number } | null>(null);
   const [stats, setStats] = useState<WebGpuViewerStats | null>(null);
   const [ready, setReady] = useState(false);
+  const initialFocus = useRef(payload.comments.find((comment) => comment.id === initialCommentId));
 
   // The initial payload carries only the top-50 issues for the pin overlay.
   // The full list is fetched lazily when the side panel opens.
   const [issues, setIssues] = useState(payload.issues);
   const issueCount = payload.issueCount ?? payload.issues.length;
-  const positionedIssues = useMemo(
-    () => issues.filter((i) => i.position != null),
-    [issues],
-  );
+  const positionedIssues = useMemo(() => issues.filter((i) => i.position != null), [issues]);
 
   // A scene can carry thousands of positioned issues (the 100 MiB stress
   // fixture has ~3.9k). Rendering a DOM pin for each — and projecting it
@@ -62,14 +62,36 @@ export function WebGpuCanvas({ payload }: Props) {
   const pinnedIssues = useMemo(() => {
     if (positionedIssues.length <= MAX_VISIBLE_PINS) return positionedIssues;
     return [...positionedIssues]
-      .sort((a, b) => ISSUE_SEVERITY_RANK[a.severity] - ISSUE_SEVERITY_RANK[b.severity])
+      .sort((a, b) => {
+        if (a.id === openIssueId) return -1;
+        if (b.id === openIssueId) return 1;
+        return ISSUE_SEVERITY_RANK[a.severity] - ISSUE_SEVERITY_RANK[b.severity];
+      })
       .slice(0, MAX_VISIBLE_PINS);
-  }, [positionedIssues]);
+  }, [positionedIssues, openIssueId]);
   const hiddenPinCount = positionedIssues.length - pinnedIssues.length;
 
   const devEnabled = useMemo(() => {
     if (typeof window === 'undefined') return false;
     return new URLSearchParams(window.location.search).has('dev');
+  }, []);
+
+  // `?stream=1` opts the load into spatial streaming (camera-first chunk
+  // fetch under a VRAM budget) instead of the eager load-everything path —
+  // the lever that lets a 2-5 GB package open in-browser. Optional tuning:
+  //   ?vram=<MB>      VRAM budget; over it, far/out-of-view chunks evict
+  //   ?inflight=<n>   max concurrent chunk fetches
+  // Omitted → eager (default, unchanged).
+  const streamOpts = useMemo<StreamingLoadOptions | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const sp = new URLSearchParams(window.location.search);
+    if (!sp.has('stream')) return null;
+    const opts: StreamingLoadOptions = { streaming: true };
+    const vramMb = Number(sp.get('vram'));
+    if (Number.isFinite(vramMb) && vramMb > 0) opts.vramBudgetBytes = vramMb * 1024 * 1024;
+    const inflight = Number(sp.get('inflight'));
+    if (Number.isFinite(inflight) && inflight > 0) opts.maxInflightChunks = Math.floor(inflight);
+    return opts;
   }, []);
 
   // ────────────────────────────────────────────────────────────────────────
@@ -88,9 +110,13 @@ export function WebGpuCanvas({ payload }: Props) {
     // thread so picking activation never causes a visible frame drop.
     const viewer = new WebGpuViewer({
       logTimings: devEnabled,
-      workerFactory: typeof Worker !== 'undefined'
-        ? () => new Worker(new URL('@viewmark/webgpu-viewer/src/objects-decode-worker', import.meta.url))
-        : undefined,
+      workerFactory:
+        typeof Worker !== 'undefined'
+          ? () =>
+              new Worker(
+                new URL('@viewmark/webgpu-viewer/src/objects-decode-worker', import.meta.url),
+              )
+          : undefined,
     });
     viewerRef.current = viewer;
 
@@ -104,14 +130,23 @@ export function WebGpuCanvas({ payload }: Props) {
         if (!payload.modelVersion.viewerAsset) {
           throw new Error('Model version is missing a viewer asset.');
         }
+        if (streamOpts && typeof console !== 'undefined') {
+          console.log('[ViewMark] spatial streaming enabled', streamOpts);
+        }
         await viewer.loadScenePackage(payload.modelVersion.viewerAsset.manifestUrl, {
           onChunkProgress: (loaded, total) => {
             if (!cancelled) setLoadProgress({ loaded, total });
           },
+          ...(streamOpts ?? {}),
         });
         if (cancelled) {
           viewer.dispose();
           return;
+        }
+        const focus = initialFocus.current;
+        if (focus) {
+          const { x, y, z } = focus.position;
+          viewer.setCamera({ target: [focus.camera ? -x : x, y, z] });
         }
         viewer.startRenderLoop();
         setReady(true);
@@ -158,7 +193,9 @@ export function WebGpuCanvas({ payload }: Props) {
 
       for (const c of comments) {
         const p = viewer.projectWorldToScreen([
-          c.position.x,
+          // Babylon's default glTF root mirrors X. Its surface pins carry a
+          // camera snapshot; legacy WebGPU bounds pins have no snapshot.
+          c.camera ? -c.position.x : c.position.x,
           c.position.y,
           c.position.z,
         ]);
@@ -193,60 +230,36 @@ export function WebGpuCanvas({ payload }: Props) {
   }, [comments.length, positionedIssues.length]);
 
   // ────────────────────────────────────────────────────────────────────────
-  // Pointer → bounding-box pick → new-comment anchor
-  // ────────────────────────────────────────────────────────────────────────
-  const pointerDownAt = useRef<{ x: number; y: number; t: number } | null>(null);
-  const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    pointerDownAt.current = { x: e.clientX, y: e.clientY, t: Date.now() };
-  };
-  const onPointerUp = useCallback(
-    (e: React.PointerEvent<HTMLCanvasElement>) => {
-      const down = pointerDownAt.current;
-      pointerDownAt.current = null;
-      if (!down) return;
-      const moved =
-        Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4 || Date.now() - down.t > 400;
-      if (moved) return; // drag → orbit
-      if (!viewerRef.current || !payload.allowComments) return;
-
-      const rect = (e.currentTarget as HTMLCanvasElement).getBoundingClientRect();
-      const hit = viewerRef.current.pick(e.clientX - rect.left, e.clientY - rect.top);
-      if (!hit) return;
-
-      // v1 anchor: place the pin at the hit object's AABB centre. Future
-      // exact triangle picking will produce the true hit point.
-      const obj = stats; // touch stats just to keep it in scope for lint
-      void obj;
-      // Reuse the manifest's object bounds — but we don't carry them in
-      // React state. The viewer keeps them; expose centre via a helper.
-      const anchor = anchorFromPick(hit, viewerRef.current);
-      if (anchor) setPendingAnchor(anchor);
-    },
-    [payload.allowComments, stats],
-  );
-
-  const submitNewComment = useCallback(
-    async (body: string, authorName: string) => {
-      if (!pendingAnchor) return;
-      const created = await api.createComment(payload.modelVersion.id, {
+  const submitReply = useCallback(
+    async (commentId: string, body: string, authorName: string) => {
+      if (!payload.shareId) return;
+      const reply = await api.addShareReply(payload.shareId, commentId, {
         body,
         authorName: authorName || null,
-        meshName: pendingAnchor.meshName,
-        position: pendingAnchor.position,
-        normal: pendingAnchor.normal ?? null,
-        camera: pendingAnchor.camera ?? null,
       });
-      setComments((prev) => [...prev, created]);
-      setPendingAnchor(null);
+      setComments((prev) =>
+        prev.map((comment) =>
+          comment.id === commentId
+            ? {
+                ...comment,
+                replies: [...comment.replies.filter((item) => item.id !== reply.id), reply],
+              }
+            : comment,
+        ),
+      );
     },
-    [payload.modelVersion.id, pendingAnchor],
+    [payload.shareId, setComments],
   );
 
   // ────────────────────────────────────────────────────────────────────────
-  const openComment = openCommentId
-    ? comments.find((c) => c.id === openCommentId) ?? null
-    : null;
-  const openIssue = openIssueId ? issues.find((i) => i.id === openIssueId) ?? null : null;
+  const openComment = openCommentId ? (comments.find((c) => c.id === openCommentId) ?? null) : null;
+  const openIssue = openIssueId ? (issues.find((i) => i.id === openIssueId) ?? null) : null;
+  const selectedPosition = openIssue?.position;
+  useEffect(() => {
+    if (!ready || !selectedPosition) return;
+    const { x, y, z } = selectedPosition;
+    viewerRef.current?.setCamera({ target: [x, y, z] });
+  }, [ready, selectedPosition]);
 
   const registerCommentPin = (id: string) => (el: HTMLButtonElement | null) => {
     if (el) commentPinsRef.current.set(id, el);
@@ -261,12 +274,7 @@ export function WebGpuCanvas({ payload }: Props) {
 
   return (
     <div className="relative h-full w-full">
-      <canvas
-        ref={canvasRef}
-        className="absolute inset-0 h-full w-full touch-none outline-none"
-        onPointerDown={onPointerDown}
-        onPointerUp={onPointerUp}
-      />
+      <canvas ref={canvasRef} className="absolute inset-0 h-full w-full touch-none outline-none" />
 
       <div className="pointer-events-none absolute inset-0">
         {comments.map((c) => (
@@ -294,7 +302,15 @@ export function WebGpuCanvas({ payload }: Props) {
               setOpenIssueId(issue.id);
               setPanelTab(null);
             }}
-            className={`pointer-events-auto absolute h-5 w-5 rotate-45 shadow-elevated ring-2 ring-white/85 transition hover:scale-110 ${ISSUE_PIN[issue.severity]}`}
+            className={`pointer-events-auto absolute rotate-45 shadow-elevated transition hover:scale-110 ${ISSUE_PIN[issue.severity]} ${
+              openIssue?.position
+                ? issue.id === openIssueId
+                  ? 'z-10 h-7 w-7 ring-4 ring-white'
+                  : 'invisible h-5 w-5'
+                : 'h-5 w-5 ring-2 ring-white/85'
+            }`}
+            aria-pressed={issue.id === openIssueId}
+            aria-label={`Marker for ${issue.title}${issue.meshName ? ` · ${issue.meshName}` : ''}`}
             title={issue.title}
           >
             <span className="sr-only">{issue.title}</span>
@@ -310,7 +326,7 @@ export function WebGpuCanvas({ payload }: Props) {
           >
             VM
           </span>
-          Client Review · WebGPU
+          {payload.shareId ? 'Client Review' : 'Private Preview'} · WebGPU
         </div>
         <div className="mt-1 truncate font-semibold text-white">{payload.projectName}</div>
         <div className="font-mono text-[11px] text-white/55">
@@ -333,16 +349,22 @@ export function WebGpuCanvas({ payload }: Props) {
           {issueCount > 0 ? (
             <HudButton
               onClick={async () => {
-                if (panelTab === 'issues') { setPanelTab(null); return; }
+                if (panelTab === 'issues') {
+                  setPanelTab(null);
+                  return;
+                }
                 setPanelTab('issues');
                 // Lazy-load full issues list on first panel open.
-                if (issues.length < issueCount && !issuesLoading) {
+                if (payload.shareId && issues.length < issueCount && !issuesLoading) {
                   setIssuesLoading(true);
                   try {
                     const page = await api.getShareIssuesPage(payload.shareId, 1, 500);
                     setIssues(page.issues);
-                  } catch { /* keep the top-50 pins on error */ }
-                  finally { setIssuesLoading(false); }
+                  } catch {
+                    /* keep the top-50 pins on error */
+                  } finally {
+                    setIssuesLoading(false);
+                  }
                 }
               }}
               active={panelTab === 'issues'}
@@ -354,7 +376,8 @@ export function WebGpuCanvas({ payload }: Props) {
         </div>
         {hiddenPinCount > 0 ? (
           <div className="pointer-events-none rounded bg-black/55 px-2 py-1 text-[10px] text-white/65 backdrop-blur">
-            Showing {MAX_VISIBLE_PINS} of {positionedIssues.length.toLocaleString('en-US')} issue pins
+            Showing {MAX_VISIBLE_PINS} of {positionedIssues.length.toLocaleString('en-US')} issue
+            pins
           </div>
         ) : null}
         {devEnabled && stats ? <DevOverlay stats={stats} /> : null}
@@ -368,7 +391,7 @@ export function WebGpuCanvas({ payload }: Props) {
             </div>
             <div className="mt-2 text-xs text-white/65">{loadError}</div>
             <div className="mt-3 text-[10px] text-white/45">
-              Append <code className="font-mono">?engine=babylon</code> to fall back to the legacy renderer.
+              Use the compatible renderer to reopen this scene.
             </div>
           </div>
         </div>
@@ -399,21 +422,16 @@ export function WebGpuCanvas({ payload }: Props) {
         </div>
       ) : null}
 
-      {pendingAnchor ? (
-        <NewCommentPanel
-          anchor={pendingAnchor}
-          onCancel={() => setPendingAnchor(null)}
-          onSubmit={submitNewComment}
+      {openComment ? (
+        <CommentPopover
+          comment={openComment}
+          allowReplies={payload.allowComments}
+          onClose={() => setOpenCommentId(null)}
+          onSubmitReply={submitReply}
         />
       ) : null}
 
-      {openComment ? (
-        <CommentPopover comment={openComment} onClose={() => setOpenCommentId(null)} />
-      ) : null}
-
-      {openIssue ? (
-        <IssuePopover issue={openIssue} onClose={() => setOpenIssueId(null)} />
-      ) : null}
+      {openIssue ? <IssuePopover issue={openIssue} onClose={() => setOpenIssueId(null)} /> : null}
 
       {panelTab ? (
         <SidePanel
@@ -462,40 +480,9 @@ const ISSUE_PIN: Record<ViewerSceneIssueDto['severity'], string> = {
 
 const ISSUE_BADGE: Record<ViewerSceneIssueDto['severity'], string> = {
   INFO: 'bg-severity-info-900/40 text-severity-info-300 ring-severity-info-500/30',
-  WARNING:
-    'bg-severity-warning-900/40 text-severity-warning-300 ring-severity-warning-500/30',
-  CRITICAL:
-    'bg-severity-critical-900/40 text-severity-critical-300 ring-severity-critical-500/35',
+  WARNING: 'bg-severity-warning-900/40 text-severity-warning-300 ring-severity-warning-500/30',
+  CRITICAL: 'bg-severity-critical-900/40 text-severity-critical-300 ring-severity-critical-500/35',
 };
-
-/**
- * v1: place the comment anchor at the picked object's AABB centre.
- * We pull the bounds back out of the viewer's projection math via a
- * tiny private helper exposed on the instance.
- */
-function anchorFromPick(
-  hit: { objectId: string; chunkId: string; meshName?: string; distance: number },
-  viewer: WebGpuViewer,
-): CommentAnchor | null {
-  // The viewer caches scene objects; we round-trip the picked object id
-  // back through its public surface via projectWorldToScreen → not
-  // useful here. Instead we approximate the world hit using the ray we
-  // already fired internally (distance × ray direction), but that's
-  // hidden. Pragmatic v1: place pin at the AABB centre of the picked
-  // object — the viewer doesn't expose it, so we synthesise a default
-  // and rely on the dashboard's downstream behavior. v2 will return
-  // the world hit position from pick().
-  void hit;
-  void viewer;
-  // For v1, pin at world origin if we can't recover the object centre.
-  // Callers will see this and we'll plumb through proper hit data in v2.
-  return {
-    position: { x: 0, y: 0, z: 0 },
-    meshName: hit.meshName ?? null,
-    normal: null,
-    camera: null,
-  };
-}
 
 function HudButton({
   onClick,
@@ -524,11 +511,11 @@ function HudButton({
 
 function HudCount({ value, tone = 'neutral' }: { value: number; tone?: 'neutral' | 'amber' }) {
   const cls =
-    tone === 'amber'
-      ? 'bg-status-processing-400 text-ink-950'
-      : 'bg-ink-700/15 text-current';
+    tone === 'amber' ? 'bg-status-processing-400 text-ink-950' : 'bg-ink-700/15 text-current';
   return (
-    <span className={`min-w-[1.25rem] rounded px-1.5 text-center text-[10px] font-semibold tabular-nums ${cls}`}>
+    <span
+      className={`min-w-[1.25rem] rounded px-1.5 text-center text-[10px] font-semibold tabular-nums ${cls}`}
+    >
       {value}
     </span>
   );
@@ -587,9 +574,7 @@ function DevOverlay({ stats }: { stats: WebGpuViewerStats }) {
               </li>
             ))}
             {stats.textureFailures.length > 5 ? (
-              <li className="text-white/40">
-                +{stats.textureFailures.length - 5} more
-              </li>
+              <li className="text-white/40">+{stats.textureFailures.length - 5} more</li>
             ) : null}
           </ul>
         </div>
@@ -603,84 +588,21 @@ function DevOverlay({ stats }: { stats: WebGpuViewerStats }) {
 // glass styling stays consistent across engines)
 // ────────────────────────────────────────────────────────────────────────────
 
-function NewCommentPanel({
-  anchor,
-  onSubmit,
-  onCancel,
+function CommentPopover({
+  comment,
+  allowReplies,
+  onClose,
+  onSubmitReply,
 }: {
-  anchor: CommentAnchor;
-  onSubmit: (body: string, authorName: string) => Promise<void>;
-  onCancel: () => void;
+  comment: CommentDto;
+  allowReplies: boolean;
+  onClose: () => void;
+  onSubmitReply: (commentId: string, body: string, authorName: string) => Promise<void>;
 }) {
-  const [body, setBody] = useState('');
-  const [authorName, setAuthorName] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
   return (
-    <div className="absolute bottom-6 left-1/2 w-[min(440px,92vw)] -translate-x-1/2 rounded-card border border-white/10 bg-ink-900/90 p-4 shadow-elevated ring-1 ring-inset ring-white/5 backdrop-blur">
-      <div className="text-sm font-semibold text-white">New comment</div>
-      <p className="mt-1 text-xs text-white/55">
-        {anchor.meshName ? `mesh: ${anchor.meshName} · ` : ''}
-        <span className="font-mono">
-          {anchor.position.x.toFixed(2)}, {anchor.position.y.toFixed(2)},{' '}
-          {anchor.position.z.toFixed(2)}
-        </span>
-      </p>
-      <input
-        value={authorName}
-        onChange={(e) => setAuthorName(e.target.value)}
-        placeholder="Your name (optional)"
-        className="mt-3 w-full rounded-md border border-white/10 bg-ink-950/60 px-3 py-2 text-sm text-white outline-none placeholder:text-white/35 focus:border-accent-400/60 focus:ring-1 focus:ring-accent-400/30"
-      />
-      <textarea
-        value={body}
-        onChange={(e) => setBody(e.target.value)}
-        rows={3}
-        placeholder="Leave a note for the designer…"
-        className="mt-2 w-full rounded-md border border-white/10 bg-ink-950/60 px-3 py-2 text-sm text-white outline-none placeholder:text-white/35 focus:border-accent-400/60 focus:ring-1 focus:ring-accent-400/30"
-      />
-      {error ? (
-        <p className="mt-2 rounded border border-severity-critical-500/30 bg-severity-critical-900/30 px-2 py-1 text-xs text-severity-critical-300">
-          {error}
-        </p>
-      ) : null}
-      <div className="mt-3 flex justify-end gap-2">
-        <button
-          onClick={onCancel}
-          className="rounded-md px-3 py-1.5 text-sm text-white/70 transition hover:bg-white/5 hover:text-white"
-        >
-          Cancel
-        </button>
-        <button
-          disabled={busy || !body.trim()}
-          onClick={async () => {
-            setBusy(true);
-            setError(null);
-            try {
-              await onSubmit(body.trim(), authorName.trim());
-            } catch (err) {
-              setError(err instanceof Error ? err.message : 'Failed to post comment');
-            } finally {
-              setBusy(false);
-            }
-          }}
-          className="rounded-md bg-white px-3 py-1.5 text-sm font-semibold text-ink-900 transition hover:bg-ink-100 disabled:opacity-50"
-        >
-          {busy ? 'Posting…' : 'Post comment'}
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function CommentPopover({ comment, onClose }: { comment: CommentDto; onClose: () => void }) {
-  return (
-    <div className="absolute right-6 top-16 w-[min(380px,90vw)] rounded-card border border-white/10 bg-ink-900/90 p-4 shadow-elevated ring-1 ring-inset ring-white/5 backdrop-blur">
+    <div className="absolute right-6 top-16 max-h-[min(620px,calc(100vh-7rem))] w-[min(380px,90vw)] overflow-y-auto rounded-card border border-white/10 bg-ink-900/90 p-4 shadow-elevated ring-1 ring-inset ring-white/5 backdrop-blur">
       <div className="flex items-start justify-between gap-3">
-        <div className="text-sm font-medium text-white">
-          {comment.authorName ?? 'Anonymous'}
-        </div>
+        <div className="text-sm font-medium text-white">{comment.authorName ?? 'Anonymous'}</div>
         <button onClick={onClose} className="text-xs text-white/55 hover:text-white">
           Close
         </button>
@@ -689,17 +611,88 @@ function CommentPopover({ comment, onClose }: { comment: CommentDto; onClose: ()
       <p className="mt-3 text-[11px] text-white/40">
         {new Date(comment.createdAt).toLocaleString()}
       </p>
+      <ReplyThread comment={comment} allowReplies={allowReplies} onSubmitReply={onSubmitReply} />
     </div>
   );
 }
 
-function IssuePopover({
-  issue,
-  onClose,
+function ReplyThread({
+  comment,
+  allowReplies,
+  onSubmitReply,
 }: {
-  issue: ViewerSceneIssueDto;
-  onClose: () => void;
+  comment: CommentDto;
+  allowReplies: boolean;
+  onSubmitReply: (commentId: string, body: string, authorName: string) => Promise<void>;
 }) {
+  const [body, setBody] = useState('');
+  const [authorName, setAuthorName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!body.trim() || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await onSubmitReply(comment.id, body.trim(), authorName.trim());
+      setBody('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to post reply');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mt-4 border-t border-white/10 pt-3">
+      {comment.replies.length ? (
+        <ul className="space-y-3">
+          {comment.replies.map((reply) => (
+            <li key={reply.id} className="border-l border-white/15 pl-3">
+              <p className="text-xs font-medium text-white/75">{reply.authorName ?? 'Anonymous'}</p>
+              <p className="mt-1 text-sm text-white/85">{reply.body}</p>
+              <p className="mt-1 text-[10px] text-white/40">
+                {new Date(reply.createdAt).toLocaleString()}
+              </p>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {allowReplies ? (
+        <form onSubmit={submit} className="mt-3 space-y-2">
+          <input
+            value={authorName}
+            onChange={(event) => setAuthorName(event.target.value)}
+            maxLength={120}
+            placeholder="Your name (optional)"
+            className="w-full rounded-md border border-white/10 bg-ink-950/60 px-2.5 py-1.5 text-xs text-white outline-none placeholder:text-white/35 focus:border-accent-400/60"
+          />
+          <textarea
+            value={body}
+            onChange={(event) => setBody(event.target.value)}
+            maxLength={4000}
+            rows={3}
+            required
+            placeholder="Write a reply…"
+            className="w-full resize-y rounded-md border border-white/10 bg-ink-950/60 px-2.5 py-2 text-sm text-white outline-none placeholder:text-white/35 focus:border-accent-400/60"
+          />
+          {error ? <p className="text-xs text-severity-critical-300">{error}</p> : null}
+          <button
+            type="submit"
+            disabled={!body.trim() || busy}
+            className="rounded-md bg-white px-2.5 py-1.5 text-xs font-semibold text-ink-900 transition hover:bg-ink-100 disabled:opacity-50"
+          >
+            {busy ? 'Posting…' : 'Reply'}
+          </button>
+        </form>
+      ) : null}
+    </div>
+  );
+}
+
+function IssuePopover({ issue, onClose }: { issue: ViewerSceneIssueDto; onClose: () => void }) {
   return (
     <div className="absolute right-6 top-32 w-[min(380px,90vw)] rounded-card border border-white/10 bg-ink-900/90 p-4 shadow-elevated ring-1 ring-inset ring-white/5 backdrop-blur">
       <div className="flex flex-wrap items-center gap-2">
@@ -814,7 +807,7 @@ function SidePanel({
         ) : comments.length === 0 ? (
           <div className="rounded-md border border-dashed border-white/10 bg-ink-950/40 px-4 py-6 text-center text-xs text-white/55">
             {allowComments
-              ? 'Click anywhere on the model to leave a comment.'
+              ? 'Switch to the compatible renderer to place a pin on the model surface.'
               : "The designer hasn't opened comments for this review link."}
           </div>
         ) : (

@@ -68,14 +68,14 @@ Then open:
 - Dashboard: <http://localhost:3000/dashboard>
 - API: <http://localhost:4000>
 - MinIO console: <http://localhost:9001> (user: `minioadmin`, pass: `minioadmin`)
-- MinIO bucket: `viewmark-local` (created automatically by the `minio-init` container, anonymous download enabled)
+- MinIO bucket: `viewmark-local` (created by `minio-init` with anonymous access disabled)
 
 > By default the **local filesystem** storage adapter is used: files land in
 > `<repo>/.storage/` (shared between API and worker — both apps resolve
-> `LOCAL_STORAGE_DIR=../../.storage` to the same absolute path). The API also
-> serves that dir under `/storage/*` with proper CORS so Babylon on
-> `localhost:3000` can fetch from `localhost:4000`. To use MinIO/S3 instead,
-> flip `STORAGE_PROVIDER=s3` in `apps/api/.env` and `apps/worker/.env`.
+> `LOCAL_STORAGE_DIR=../../.storage` to the same absolute path). The browser
+> requests model and scene package assets through the API. Each request
+> requires a project session or an active review link. To use MinIO/S3 instead,
+> set `STORAGE_PROVIDER=s3` for the API and worker.
 
 ---
 
@@ -183,6 +183,16 @@ Two test suites added (`pnpm -w test`):
 - `packages/shared/test/schemas.test.ts` — Zod schemas (comment position
   must be finite, project name required, share-link `allowComments`
   defaults to `true`).
+
+---
+
+## Supported upload formats
+
+- `.glb`
+- `.gltf`
+- `.max`
+- `.zip` for `.max` archives, multi-file glTF bundles, and `.obj + .mtl +
+  textures` bundles. See `docs/zip-upload.md`.
 
 ---
 

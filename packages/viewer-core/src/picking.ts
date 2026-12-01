@@ -11,7 +11,7 @@ export function pickAnchor(scene: Scene, camera: ArcRotateCamera): CommentAnchor
     return null;
   }
   const p = pick.pickedPoint;
-  const n = pick.getNormal(true) ?? null;
+  const n = pick.getNormal(true) ?? pick.getNormal(true, false);
 
   const snapshot: CameraSnapshot = {
     position: { x: camera.position.x, y: camera.position.y, z: camera.position.z },

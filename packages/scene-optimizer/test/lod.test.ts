@@ -16,18 +16,39 @@ function addGrid(
   name: string,
 ): void {
   const pos: number[] = [];
-  for (let y = 0; y <= n; y++) for (let x = 0; x <= n; x++) pos.push(x / n, y / n, Math.sin(x * 0.5) * 0.1);
+  for (let y = 0; y <= n; y++)
+    for (let x = 0; x <= n; x++) pos.push(x / n, y / n, Math.sin(x * 0.5) * 0.1);
   const idx: number[] = [];
   for (let y = 0; y < n; y++) {
     for (let x = 0; x < n; x++) {
-      const a = y * (n + 1) + x, b = a + 1, c = a + (n + 1), d = c + 1;
+      const a = y * (n + 1) + x,
+        b = a + 1,
+        c = a + (n + 1),
+        d = c + 1;
       idx.push(a, b, c, b, d, c);
     }
   }
-  const position = doc.createAccessor(`${name}-p`).setBuffer(buffer).setType('VEC3').setArray(new Float32Array(pos));
-  const indices = doc.createAccessor(`${name}-i`).setBuffer(buffer).setType('SCALAR').setArray(new Uint32Array(idx));
-  const prim = doc.createPrimitive().setAttribute('POSITION', position).setIndices(indices).setMaterial(material);
-  scene.addChild(doc.createNode(name).setMesh(doc.createMesh(name).addPrimitive(prim)).setTranslation(translation));
+  const position = doc
+    .createAccessor(`${name}-p`)
+    .setBuffer(buffer)
+    .setType('VEC3')
+    .setArray(new Float32Array(pos));
+  const indices = doc
+    .createAccessor(`${name}-i`)
+    .setBuffer(buffer)
+    .setType('SCALAR')
+    .setArray(new Uint32Array(idx));
+  const prim = doc
+    .createPrimitive()
+    .setAttribute('POSITION', position)
+    .setIndices(indices)
+    .setMaterial(material);
+  scene.addChild(
+    doc
+      .createNode(name)
+      .setMesh(doc.createMesh(name).addPrimitive(prim))
+      .setTranslation(translation),
+  );
 }
 
 describe('optimizer — LOD generation (opt-in)', () => {

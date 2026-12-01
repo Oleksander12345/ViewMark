@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type {
-  PersistedSceneAnalysis,
-  RuleIssueCandidate,
-} from '@viewmark/scene-analyzer';
+import type { PersistedSceneAnalysis, RuleIssueCandidate } from '@viewmark/scene-analyzer';
 
 import {
   AI_SUMMARY_SYSTEM_PROMPT,

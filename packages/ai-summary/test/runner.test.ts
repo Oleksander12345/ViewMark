@@ -48,7 +48,7 @@ type Store = {
 
 function makePrisma(store: Store) {
   let autoId = 1;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+
   const prisma: any = {
     sceneIssue: {
       deleteMany: async ({ where }: { where: { source?: string; type?: string } }) => {

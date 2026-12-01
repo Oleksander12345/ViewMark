@@ -16,6 +16,11 @@ body {
   color: #e6e8ee;
 }
 
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 7rem;
+}
+
 body {
   background-color: #0a0b0e;
   background-image:
@@ -135,5 +140,92 @@ body {
   /* Subtle divider between rows inside a card body. */
   .vm-row-divider {
     @apply divide-y divide-ink-700/70;
+  }
+}
+
+@layer utilities {
+  .vm-bento-reveal {
+    opacity: 0;
+    transform: translateY(18px);
+    transition:
+      opacity 320ms ease,
+      transform 320ms ease,
+      border-color 200ms ease,
+      box-shadow 200ms ease;
+  }
+
+  .vm-bento-reveal.is-visible {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  .vm-hero-card {
+    animation: vm-bento-enter 520ms ease both;
+  }
+
+  .vm-pin-pulse::after {
+    content: '';
+    position: absolute;
+    inset: -8px;
+    border-radius: 9999px;
+    border: 1px solid rgba(249, 164, 116, 0.36);
+    animation: vm-pin-pulse 1800ms ease-out infinite;
+  }
+
+  .vm-premium-reveal {
+    opacity: 0;
+    transform: translateY(24px);
+    transition:
+      opacity 520ms ease,
+      transform 520ms ease;
+  }
+
+  .vm-premium-reveal.is-visible {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  @keyframes vm-bento-enter {
+    from {
+      opacity: 0;
+      transform: translateY(16px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes vm-pin-pulse {
+    0% {
+      opacity: 0.9;
+      transform: scale(0.65);
+    }
+    100% {
+      opacity: 0;
+      transform: scale(1.8);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+
+    .vm-bento-reveal,
+    .vm-bento-reveal.is-visible,
+    .vm-premium-reveal,
+    .vm-premium-reveal.is-visible,
+    .vm-hero-card {
+      opacity: 1;
+      transform: none;
+      animation: none;
+      transition: none;
+    }
+
+    .vm-pin-pulse::after {
+      animation: none;
+      opacity: 0;
+    }
   }
 }

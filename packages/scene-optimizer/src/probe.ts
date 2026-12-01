@@ -30,7 +30,12 @@ export type GeometryProbeReport = {
   distinctMeshObjects: number;
   /** Primitives in a geometry group of size >= INSTANCE_GROUP_MIN. */
   instanceablePrimitives: number;
-  topGroups: Array<{ count: number; materials: string[]; vertexCount: number; triangleCount: number }>;
+  topGroups: Array<{
+    count: number;
+    materials: string[];
+    vertexCount: number;
+    triangleCount: number;
+  }>;
 };
 
 export type InstancingProbeResult = {
@@ -181,7 +186,10 @@ export type InstancingMeasurement = {
   fractionSaved: number;
 };
 
-function sizePackage(chunks: Map<string, Uint8Array>, refs: { instanceCount?: number }[]): PackageSize {
+function sizePackage(
+  chunks: Map<string, Uint8Array>,
+  refs: { instanceCount?: number }[],
+): PackageSize {
   let chunkBytes = 0;
   for (const b of chunks.values()) chunkBytes += b.byteLength;
   return {

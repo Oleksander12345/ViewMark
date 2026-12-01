@@ -22,14 +22,18 @@ export function DashboardHeaderMenu({
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
+  const [signOutFailed, setSignOutFailed] = useState(false);
 
   async function onLogout() {
     setBusy(true);
+    setSignOutFailed(false);
     try {
       await api.logout();
-    } finally {
       router.push('/login');
       router.refresh();
+    } catch {
+      setSignOutFailed(true);
+      setBusy(false);
     }
   }
 
@@ -43,12 +47,8 @@ export function DashboardHeaderMenu({
         {workspaceLabel}
       </span>
       <span className="hidden text-ink-200/55 sm:inline">{user.email}</span>
-      <button
-        type="button"
-        onClick={onLogout}
-        disabled={busy}
-        className="vm-btn-ghost"
-      >
+      {signOutFailed && <span role="alert">Could not sign out. Try again.</span>}
+      <button type="button" onClick={onLogout} disabled={busy} className="vm-btn-ghost">
         {busy ? 'Signing out…' : 'Sign out'}
       </button>
     </nav>

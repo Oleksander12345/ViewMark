@@ -4,11 +4,13 @@ import { parseAiSummaryText, validateAiSummary } from '../src/response-parser';
 
 const VALID = {
   title: 'Mostly clean scene with one tris hotspot',
-  summary: 'Geometry is within range overall, but one wall mesh accounts for over half the triangles.',
+  summary:
+    'Geometry is within range overall, but one wall mesh accounts for over half the triangles.',
   priority: 'medium' as const,
   recommendations: ['Reduce the hotspot mesh tris', 'Re-export with units in meters'],
   riskAreas: ['Floor placement near origin'],
-  clientFriendlySummary: 'Scene looks good — one heavy object may need optimization before final delivery.',
+  clientFriendlySummary:
+    'Scene looks good — one heavy object may need optimization before final delivery.',
 };
 
 describe('parseAiSummaryText', () => {

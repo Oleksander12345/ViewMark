@@ -11,7 +11,6 @@ function makeFakePrisma(initial: Array<{ id: string; source: 'RULE' | 'AI' | 'MA
   const store = initial.map((i) => ({ ...i }));
   let autoId = 100;
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const prisma: any = {
     sceneIssue: {
       deleteMany: async ({ where }: { where: { modelVersionId: string; source: string } }) => {
@@ -28,9 +27,8 @@ function makeFakePrisma(initial: Array<{ id: string; source: 'RULE' | 'AI' | 'MA
         return { count: data.length };
       },
     },
-    $transaction: async (
-      fn: (tx: unknown) => Promise<{ deleted: number; created: number }>,
-    ) => fn(prisma),
+    $transaction: async (fn: (tx: unknown) => Promise<{ deleted: number; created: number }>) =>
+      fn(prisma),
   };
   return { prisma, store };
 }
@@ -50,7 +48,10 @@ describe('persistRuleIssues', () => {
       { id: 'ai', source: 'AI' },
     ]);
 
-    const res = await persistRuleIssues(prisma, 'mv1', [candidate, { ...candidate, type: 'scene.materials.none', severity: 'INFO' }]);
+    const res = await persistRuleIssues(prisma, 'mv1', [
+      candidate,
+      { ...candidate, type: 'scene.materials.none', severity: 'INFO' },
+    ]);
 
     expect(res).toEqual({ deleted: 1, created: 2 });
     const sources = store.map((s) => s.source).sort();

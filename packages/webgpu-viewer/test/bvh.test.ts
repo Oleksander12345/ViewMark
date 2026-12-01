@@ -44,7 +44,7 @@ describe('bvh — picking acceleration', () => {
   });
 
   it('matches brute force on a fuzz of random scenes and rays', () => {
-    const rand = lcg(0xC0FFEE);
+    const rand = lcg(0xc0ffee);
     for (let scene = 0; scene < 20; scene++) {
       const n = 5 + Math.floor(rand() * 250);
       const objects: AabbObject[] = [];

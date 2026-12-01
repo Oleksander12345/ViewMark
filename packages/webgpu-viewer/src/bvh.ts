@@ -66,8 +66,8 @@ export function buildBvh(objects: readonly AabbObject[]): Bvh {
     }
 
     // Longest axis of the centroid bounds.
-    let cmin: Vec3 = [Infinity, Infinity, Infinity];
-    let cmax: Vec3 = [-Infinity, -Infinity, -Infinity];
+    const cmin: Vec3 = [Infinity, Infinity, Infinity];
+    const cmax: Vec3 = [-Infinity, -Infinity, -Infinity];
     for (let i = lo; i < hi; i++) {
       const j = indices[i]!;
       if (cx[j]! < cmin[0]) cmin[0] = cx[j]!;

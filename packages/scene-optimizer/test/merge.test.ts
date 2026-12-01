@@ -126,10 +126,7 @@ describe('optimizer — merge by material', () => {
       .setBuffer(buf)
       .setType('VEC3')
       .setArray(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
-    const primitive = doc
-      .createPrimitive()
-      .setAttribute('POSITION', position)
-      .setMaterial(mat);
+    const primitive = doc.createPrimitive().setAttribute('POSITION', position).setMaterial(mat);
     scene.addChild(doc.createNode('n').setMesh(doc.createMesh('n').addPrimitive(primitive)));
 
     const r = await optimizeDocument(doc);

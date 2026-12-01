@@ -51,7 +51,7 @@ export const OBJECTS_SIDECAR_FILENAME = 'objects.bin' as const;
  *
  * String table: raw UTF-8 bytes, addressed by the offsets above.
  */
-export const OBJECTS_BIN_MAGIC   = 'VMOB' as const;
+export const OBJECTS_BIN_MAGIC = 'VMOB' as const;
 export const OBJECTS_BIN_VERSION = 1 as const;
 export const OBJECTS_BIN_HEADER_BYTES = 16 as const;
 export const OBJECTS_BIN_RECORD_BYTES = 76 as const; // 24 string-refs + 52 bounds
@@ -102,13 +102,11 @@ export type SceneStats = z.infer<typeof SceneStatsSchema>;
 export const MaterialSchema = z.object({
   id: z.string().min(1),
   name: z.string().optional(),
-  baseColorFactor: z
-    .tuple([z.number(), z.number(), z.number(), z.number()])
-    .optional(),
+  /** Absent or false preserves the default glTF back-face culling. */
+  doubleSided: z.boolean().optional(),
+  baseColorFactor: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional(),
   baseColorTextureUri: z.string().optional(),
-  baseColorTextureMimeType: z
-    .enum(['image/png', 'image/jpeg', 'image/webp'])
-    .optional(),
+  baseColorTextureMimeType: z.enum(['image/png', 'image/jpeg', 'image/webp']).optional(),
   baseColorTextureColorSpace: z.enum(['srgb', 'linear']).optional(),
 });
 export type Material = z.infer<typeof MaterialSchema>;

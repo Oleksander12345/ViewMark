@@ -1,11 +1,22 @@
 import 'dotenv/config';
 
 import { prisma } from '@viewmark/db';
-import { QUEUE_NAMES } from '@viewmark/shared';
+import {
+  buildRedisConnectionOptions,
+  describeRedisConnection,
+  QUEUE_NAMES,
+} from '@viewmark/shared';
 import { createStorageFromEnv } from '@viewmark/storage';
 import { Queue } from 'bullmq';
 import { accessSync, constants, statSync } from 'node:fs';
+import { totalmem } from 'node:os';
 import { isAbsolute, resolve } from 'node:path';
+
+import {
+  readMemoryCapBytes,
+  readSystemHeadroomBytes,
+  sampleSystemMemory,
+} from './converters/memory-watchdog';
 
 /**
  * Diagnostics for the max-converter-worker.
@@ -17,6 +28,10 @@ import { isAbsolute, resolve } from 'node:path';
 
 type Status = 'PASS' | 'WARN' | 'FAIL';
 type Row = { name: string; status: Status; detail: string };
+
+const MB = 1024 * 1024;
+const GB = 1024 * 1024 * 1024;
+const DEFAULT_PREFLIGHT_FACTOR = 0;
 
 const rows: Row[] = [];
 function record(name: string, status: Status, detail: string): void {
@@ -39,6 +54,21 @@ function checkWritable(path: string): boolean {
   } catch {
     return false;
   }
+}
+
+function formatGb(bytes: number): string {
+  return `${(bytes / GB).toFixed(1)} GB`;
+}
+
+function formatMb(bytes: number): string {
+  return `${Math.round(bytes / MB)} MB`;
+}
+
+function readPreflightFactor(raw: string | undefined): number {
+  if (raw === undefined || raw === '') return DEFAULT_PREFLIGHT_FACTOR;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return DEFAULT_PREFLIGHT_FACTOR;
+  return Math.max(0, n);
 }
 
 async function checkDatabase(timeoutMs = 3000): Promise<Row> {
@@ -64,24 +94,26 @@ async function checkDatabase(timeoutMs = 3000): Promise<Row> {
 }
 
 async function checkRedis(timeoutMs = 3000): Promise<Row> {
-  const host = process.env.REDIS_HOST ?? 'localhost';
-  const port = Number(process.env.REDIS_PORT ?? 6379);
+  const target = describeRedisConnection(process.env);
   const queue = new Queue('doctor-probe', {
-    connection: { host, port, password: process.env.REDIS_PASSWORD || undefined },
+    connection: buildRedisConnectionOptions(process.env),
   });
   try {
     await Promise.race([
       queue.waitUntilReady(),
       new Promise((_, reject) =>
-        setTimeout(() => reject(new Error(`waitUntilReady timeout after ${timeoutMs}ms`)), timeoutMs),
+        setTimeout(
+          () => reject(new Error(`waitUntilReady timeout after ${timeoutMs}ms`)),
+          timeoutMs,
+        ),
       ),
     ]);
-    return { name: 'redis', status: 'PASS', detail: `connected to ${host}:${port}` };
+    return { name: 'redis', status: 'PASS', detail: `connected to ${target}` };
   } catch (err) {
     return {
       name: 'redis',
       status: 'FAIL',
-      detail: `${host}:${port}: ${err instanceof Error ? err.message : String(err)}`,
+      detail: `${target}: ${err instanceof Error ? err.message : String(err)}`,
     };
   } finally {
     await queue.close().catch(() => {});
@@ -240,6 +272,60 @@ function checkWindowsLocalMode(): void {
   }
 }
 
+async function checkWindowsMemoryPolicy(): Promise<void> {
+  const memoryCapBytes = readMemoryCapBytes(process.env);
+  const systemHeadroomBytes = readSystemHeadroomBytes(process.env);
+  const preflightFactor = readPreflightFactor(process.env.MAX_CONVERTER_PREFLIGHT_FACTOR);
+
+  record(
+    'windows.memoryCap',
+    memoryCapBytes > 0 ? 'PASS' : 'WARN',
+    memoryCapBytes > 0
+      ? `MAX_CONVERTER_MEMORY_CAP_MB=${Math.round(memoryCapBytes / MB)} (physical RAM: ${formatGb(totalmem())})`
+      : 'MAX_CONVERTER_MEMORY_CAP_MB=0 disables the process-tree cap',
+  );
+  record(
+    'windows.systemHeadroom',
+    systemHeadroomBytes > 0 ? 'PASS' : 'WARN',
+    systemHeadroomBytes > 0
+      ? `MAX_CONVERTER_SYSTEM_HEADROOM_MB=${Math.round(systemHeadroomBytes / MB)}`
+      : 'MAX_CONVERTER_SYSTEM_HEADROOM_MB=0 disables the system headroom floor',
+  );
+  record(
+    'windows.preflightFactor',
+    'PASS',
+    preflightFactor > 0
+      ? `MAX_CONVERTER_PREFLIGHT_FACTOR=${preflightFactor}`
+      : 'MAX_CONVERTER_PREFLIGHT_FACTOR=0 disables the pre-flight gate',
+  );
+
+  const system = await sampleSystemMemory();
+  if (!system) {
+    record(
+      'windows.commitHeadroom',
+      'WARN',
+      'could not read Win32_OperatingSystem.FreeVirtualMemory; pre-flight will skip this sample',
+    );
+    return;
+  }
+
+  if (preflightFactor <= 0) {
+    record(
+      'windows.commitHeadroom',
+      'PASS',
+      `free commit ${formatGb(system.freeCommitBytes)}; pre-flight is disabled`,
+    );
+    return;
+  }
+
+  const maxSourceBytes = Math.floor(system.freeCommitBytes / preflightFactor);
+  record(
+    'windows.commitHeadroom',
+    maxSourceBytes >= 512 * MB ? 'PASS' : 'WARN',
+    `free commit ${formatGb(system.freeCommitBytes)} allows ~${formatMb(maxSourceBytes)} .max at ${preflightFactor}x before pre-flight refuses the job`,
+  );
+}
+
 function checkStorageConfig(): 'local' | 's3' | null {
   const provider = (process.env.STORAGE_PROVIDER ?? 'local').toLowerCase();
   if (provider === 'local') {
@@ -274,7 +360,11 @@ function checkStorageConfig(): 'local' | 's3' | null {
     );
     return 's3';
   }
-  record('storage', 'FAIL', `STORAGE_PROVIDER="${provider}" is not supported (use "local" or "s3")`);
+  record(
+    'storage',
+    'FAIL',
+    `STORAGE_PROVIDER="${provider}" is not supported (use "local" or "s3")`,
+  );
   return null;
 }
 
@@ -359,9 +449,7 @@ async function probeS3(timeoutMs = 5000): Promise<void> {
     record(
       's3.publicUrl',
       'PASS',
-      process.env.S3_PUBLIC_BASE_URL
-        ? `unsigned: ${redacted}`
-        : `presigned (1h): ${redacted}…`,
+      process.env.S3_PUBLIC_BASE_URL ? `unsigned: ${redacted}` : `presigned (1h): ${redacted}…`,
     );
   } catch (err) {
     record('s3.publicUrl', 'FAIL', err instanceof Error ? err.message : String(err));
@@ -384,7 +472,6 @@ function renderRow(r: Row): string {
 }
 
 async function main(): Promise<void> {
-  // eslint-disable-next-line no-console
   console.log('ViewMark max-converter-worker doctor\n');
 
   const { mode } = checkMode();
@@ -396,6 +483,7 @@ async function main(): Promise<void> {
   }
   if (mode === 'windows-local') {
     checkWindowsLocalMode();
+    await checkWindowsMemoryPolicy();
   }
 
   // Heavy I/O checks last, so the simpler checks have already printed if
@@ -407,13 +495,12 @@ async function main(): Promise<void> {
   }
 
   for (const r of rows) {
-    // eslint-disable-next-line no-console
     console.log(renderRow(r));
   }
 
   const failed = rows.filter((r) => r.status === 'FAIL').length;
   const warned = rows.filter((r) => r.status === 'WARN').length;
-  // eslint-disable-next-line no-console
+
   console.log(
     `\nSummary: ${rows.length - failed - warned} OK, ${warned} warning(s), ${failed} failure(s)`,
   );

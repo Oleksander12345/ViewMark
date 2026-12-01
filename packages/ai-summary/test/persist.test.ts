@@ -14,7 +14,6 @@ function makeFakePrisma(initial: Row[]) {
   const store: Row[] = initial.map((r) => ({ ...r }));
   let autoId = 100;
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const prisma: any = {
     sceneIssue: {
       deleteMany: async ({
@@ -46,9 +45,8 @@ function makeFakePrisma(initial: Row[]) {
         return row;
       },
     },
-    $transaction: async (
-      fn: (tx: unknown) => Promise<{ deleted: number; created: number }>,
-    ) => fn(prisma),
+    $transaction: async (fn: (tx: unknown) => Promise<{ deleted: number; created: number }>) =>
+      fn(prisma),
   };
   return { prisma, store };
 }
@@ -72,7 +70,13 @@ describe('persistAiSummary', () => {
       { id: 'ai-other', source: 'AI', type: 'ai.compliance-hint' },
     ]);
 
-    const result = await persistAiSummary(prisma, 'mv1', SUMMARY, { model: 'claude-opus-4-7', provider: 'anthropic', promptVersion: 1, issueCountUsed: 0, perMeshCountUsed: 0 });
+    const result = await persistAiSummary(prisma, 'mv1', SUMMARY, {
+      model: 'claude-opus-4-7',
+      provider: 'anthropic',
+      promptVersion: 1,
+      issueCountUsed: 0,
+      perMeshCountUsed: 0,
+    });
 
     expect(result).toEqual({ deleted: 1, created: 1 });
     const survived = store.map((r) => `${r.source}:${r.type}`).sort();
@@ -112,7 +116,13 @@ describe('persistAiSummary', () => {
       { id: 'rule-1', source: 'RULE', type: 'scene.geometry.tri-count-heavy' },
     ]);
 
-    const result = await persistAiSummary(prisma, 'mv1', SUMMARY, { model: 'claude-opus-4-7', provider: 'anthropic', promptVersion: 1, issueCountUsed: 0, perMeshCountUsed: 0 });
+    const result = await persistAiSummary(prisma, 'mv1', SUMMARY, {
+      model: 'claude-opus-4-7',
+      provider: 'anthropic',
+      promptVersion: 1,
+      issueCountUsed: 0,
+      perMeshCountUsed: 0,
+    });
     expect(result).toEqual({ deleted: 0, created: 1 });
     expect(store).toHaveLength(2);
   });

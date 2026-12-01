@@ -55,6 +55,15 @@ export type ProjectDto = {
   updatedAt: string;
 };
 
+export type PaginatedResponseDto<T> = {
+  items: T[];
+  page: {
+    limit: number;
+    offset: number;
+    hasMore: boolean;
+  };
+};
+
 /**
  * Queue-capacity snapshot for upload backpressure. When `accepting` is false
  * the client should pause submitting new uploads until it flips back true.
@@ -83,6 +92,8 @@ export type ModelVersionDto = {
   updatedAt: string;
 };
 
+export type PaginatedModelVersionsDto = PaginatedResponseDto<ModelVersionDto>;
+
 /**
  * Instruction returned by `POST /projects/:id/model-versions/init`. The
  * browser PUTs the raw file bytes to `url`, echoing every header in `headers`
@@ -97,6 +108,8 @@ export type SignedUploadDto = {
   url: string;
   method: 'PUT';
   headers?: Record<string, string>;
+  /** Only the local API proxy needs the browser session cookie. */
+  credentials?: 'include';
 };
 
 /**
@@ -363,6 +376,8 @@ export type SceneIssueDto = {
   resolvedAt: string | null;
 };
 
+export type PaginatedSceneIssuesDto = PaginatedResponseDto<SceneIssueDto>;
+
 export type SceneIssueSummaryDto = {
   total: number;
   open: number;
@@ -525,12 +540,10 @@ export type ViewerAssetDto = {
   manifestUrl: string;
 };
 
-/** Public viewer payload — everything the share link needs, nothing more. */
-export type ViewerPayloadDto = {
-  shareId: string;
+export type ViewerSceneDto = {
   projectName: string;
   allowComments: boolean;
-  modelVersion: ModelVersionDto & {
+  modelVersion: Pick<ModelVersionDto, 'id' | 'version' | 'sourceFormat'> & {
     /** Processed GLB — fallback / dev-only Babylon engine path. */
     modelUrl: string;
     /** New WebGPU-native scene package. Null when the worker hasn't packaged this version yet. */
@@ -547,3 +560,6 @@ export type ViewerPayloadDto = {
    * badge without loading the full list. */
   issueCount: number;
 };
+
+export type ViewerPayloadDto = ViewerSceneDto & { shareId: string };
+export type PreviewPayloadDto = ViewerSceneDto & { shareId: null };

@@ -28,7 +28,9 @@ describe('maybeGunzip — chunk transport compression', () => {
     const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
     const indices = new Uint16Array([0, 1, 2]);
     const chunk = encodeChunk({ positions, indices, quantize: true });
-    const gz = gzipSync(Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength), { level: 9 });
+    const gz = gzipSync(Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength), {
+      level: 9,
+    });
 
     // Gzip magic present, and it round-trips through the loader's inflate path.
     expect(gz[0]).toBe(0x1f);
@@ -59,7 +61,9 @@ describe('maybeGunzip — chunk transport compression', () => {
       { id: 'obj_1', chunkId: 'chunk_00000', meshName: 'm', bounds },
     ];
     const encoded = encodeObjectsTable(objects);
-    const gz = gzipSync(Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength), { level: 9 });
+    const gz = gzipSync(Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength), {
+      level: 9,
+    });
     const out = decodeObjectsTable(await maybeGunzip(toArrayBuffer(gz)));
     expect(out).toHaveLength(2);
     expect(out[0]!.id).toBe('obj_0');
@@ -90,15 +94,11 @@ describe('mapWithConcurrency', () => {
   });
 
   it('preserves input order regardless of completion order', async () => {
-    const out = await mapWithConcurrency(
-      [10, 20, 30, 40],
-      2,
-      async (n, i) => {
-        // Later items resolve sooner — order must still follow input.
-        await new Promise((r) => setTimeout(r, (4 - i) * 5));
-        return n * 2;
-      },
-    );
+    const out = await mapWithConcurrency([10, 20, 30, 40], 2, async (n, i) => {
+      // Later items resolve sooner — order must still follow input.
+      await new Promise((r) => setTimeout(r, (4 - i) * 5));
+      return n * 2;
+    });
     expect(out).toEqual([20, 40, 60, 80]);
   });
 
@@ -260,11 +260,7 @@ describe('loadScenePackage', () => {
       onChunkProgress: (l, t) => progress.push([l, t]),
     });
 
-    expect(loaded.chunks.map((c) => c.id)).toEqual([
-      'chunk_00000',
-      'chunk_00001',
-      'chunk_00002',
-    ]);
+    expect(loaded.chunks.map((c) => c.id)).toEqual(['chunk_00000', 'chunk_00001', 'chunk_00002']);
     // manifest + 3 chunks
     expect(fetchMock).toHaveBeenCalledTimes(4);
     expect(progress.at(-1)).toEqual([3, 3]);
@@ -330,7 +326,12 @@ describe('loadScenePackage', () => {
     const { timing } = await loadScenePackage(BASE);
 
     // Breakdown buckets are present and non-negative.
-    for (const k of ['manifestFetchMs', 'manifestParseMs', 'manifestValidateMs', 'chunksMs'] as const) {
+    for (const k of [
+      'manifestFetchMs',
+      'manifestParseMs',
+      'manifestValidateMs',
+      'chunksMs',
+    ] as const) {
       expect(timing[k]).toBeGreaterThanOrEqual(0);
     }
     expect(timing.objectCount).toBe(3);
@@ -348,7 +349,9 @@ describe('loadScenePackage', () => {
 
     const { timing } = await loadScenePackage(BASE, { instrument: true });
 
-    expect(timing.objectsBytes).toBe(new TextEncoder().encode(JSON.stringify(MANIFEST.objects)).length);
+    expect(timing.objectsBytes).toBe(
+      new TextEncoder().encode(JSON.stringify(MANIFEST.objects)).length,
+    );
     expect(timing.objectsParseMs).toBeGreaterThanOrEqual(0);
     // objects + render-critical reconstruct the whole manifest size.
     expect(timing.renderCriticalBytes).toBe(timing.manifestBytes - timing.objectsBytes!);
@@ -373,7 +376,10 @@ describe('loadScenePackage', () => {
 
 describe('loadObjectsTable', () => {
   it('fetches and parses the legacy JSON sidecar', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => okJson(MANIFEST.objects)));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => okJson(MANIFEST.objects)),
+    );
 
     const res = await loadObjectsTable('https://cdn.example/scene/objects.json');
 
@@ -387,12 +393,15 @@ describe('loadObjectsTable', () => {
   it('fetches and decodes the binary sidecar', async () => {
     const { encodeObjectsTable } = await import('@viewmark/scene');
     const encoded = encodeObjectsTable(MANIFEST.objects);
-    const fetchMock = vi.fn(async () => ({
-      ok: true,
-      status: 200,
-      statusText: 'OK',
-      arrayBuffer: async () => encoded.buffer,
-    }) as Response);
+    const fetchMock = vi.fn(
+      async () =>
+        ({
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          arrayBuffer: async () => encoded.buffer,
+        }) as Response,
+    );
     vi.stubGlobal('fetch', fetchMock);
 
     const res = await loadObjectsTable('https://cdn.example/scene/objects.bin');
@@ -407,8 +416,8 @@ describe('loadObjectsTable', () => {
       'fetch',
       vi.fn(async () => ({ ok: false, status: 404, statusText: 'Not Found' }) as Response),
     );
-    await expect(
-      loadObjectsTable('https://cdn.example/scene/objects.json'),
-    ).rejects.toThrow(/Objects sidecar fetch failed.*404/);
+    await expect(loadObjectsTable('https://cdn.example/scene/objects.json')).rejects.toThrow(
+      /Objects sidecar fetch failed.*404/,
+    );
   });
 });

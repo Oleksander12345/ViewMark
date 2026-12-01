@@ -22,11 +22,7 @@ export type ModelVersionStatusValue = z.infer<typeof modelVersionStatusSchema>;
  */
 export const initUploadSchema = z.object({
   fileName: z.string().min(1).max(260),
-  size: z
-    .number()
-    .int()
-    .positive()
-    .max(MAX_ARCHIVE_UPLOAD_BYTES_DEFAULT),
+  size: z.number().int().positive().max(MAX_ARCHIVE_UPLOAD_BYTES_DEFAULT),
   contentType: z.string().max(255).optional(),
 });
 export type InitUploadInput = z.infer<typeof initUploadSchema>;

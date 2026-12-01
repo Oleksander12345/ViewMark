@@ -89,14 +89,9 @@ export class ConversionReportController {
   }
 }
 
-function toAttempt(
-  raw: unknown,
-  fallbackDurationMs: number | null,
-): ConversionAttemptMetadataDto {
+function toAttempt(raw: unknown, fallbackDurationMs: number | null): ConversionAttemptMetadataDto {
   const m =
-    raw && typeof raw === 'object' && !Array.isArray(raw)
-      ? (raw as Record<string, unknown>)
-      : {};
+    raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
 
   const pickString = (k: string): string | null =>
     typeof m[k] === 'string' && (m[k] as string).length > 0 ? (m[k] as string) : null;
@@ -141,17 +136,14 @@ export function pickArchive(raw: unknown): ArchiveDiagnosticsDto | null {
     archiveFileCount: intOr('archiveFileCount', 0),
     archiveCompressedBytes: intOr('archiveCompressedBytes', 0),
     archiveUncompressedBytes: intOr('archiveUncompressedBytes', 0),
-    maxFileBasename:
-      typeof r.maxFileBasename === 'string' ? r.maxFileBasename.slice(0, 260) : '',
+    maxFileBasename: typeof r.maxFileBasename === 'string' ? r.maxFileBasename.slice(0, 260) : '',
     textureCandidateCount: intOr('textureCandidateCount', 0),
     assetSearchRootCount: intOr('assetSearchRootCount', 0),
     rejectedEntries: intOr('rejectedEntries', 0),
   };
 }
 
-export function pickMaterialNormalization(
-  raw: unknown,
-): MaterialNormalizationDto | null {
+export function pickMaterialNormalization(raw: unknown): MaterialNormalizationDto | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
   return {
@@ -230,9 +222,8 @@ export function pickTextureDiagnostics(raw: unknown): TextureDiagnosticsDto | nu
     missingTextureCount: integerOr('missingTextureCount', 0),
     missingTextureBasenames: stringArrayOr('missingTextureBasenames'),
     unsupportedMaterialClasses: stringArrayOr('unsupportedMaterialClasses'),
-    textureEmbeddingAttempted: typeof r.textureEmbeddingAttempted === 'boolean'
-      ? r.textureEmbeddingAttempted
-      : false,
+    textureEmbeddingAttempted:
+      typeof r.textureEmbeddingAttempted === 'boolean' ? r.textureEmbeddingAttempted : false,
     textureEmbeddingMode:
       typeof r.textureEmbeddingMode === 'string' && r.textureEmbeddingMode.length > 0
         ? r.textureEmbeddingMode

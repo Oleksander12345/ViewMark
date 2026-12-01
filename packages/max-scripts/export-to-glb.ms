@@ -43,6 +43,9 @@
     local outputPath = readCliArg #output
     local splitStrategy = readCliArg #splitStrategy
     local splitBatchNodesArg = readCliArg #splitBatchNodes
+    local requestedSplitStrategy = readCliArg #requestedSplitStrategy
+    local strategyReason = readCliArg #strategyReason
+    local monolithicMaxObjectsArg = readCliArg #monolithicMaxObjects
     -- New CLI args (Part 4/5/6 of the archive-relink milestone). The worker
     -- joins multiple paths with ";" to dodge `-mxsString` quoting headaches.
     local assetSearchRootsArg = readCliArg #assetSearchRoots
@@ -65,9 +68,14 @@
 
     if splitStrategy == undefined do splitStrategy = "off"
     splitStrategy = toLower splitStrategy
+    if requestedSplitStrategy == undefined do requestedSplitStrategy = splitStrategy
+    if strategyReason == undefined do strategyReason = "unspecified"
     local splitBatchNodes = 2000
     try (if splitBatchNodesArg != undefined do splitBatchNodes = (splitBatchNodesArg as integer)) catch ()
     if splitBatchNodes < 1 do splitBatchNodes = 2000
+    local monolithicMaxObjects = 5000
+    try (if monolithicMaxObjectsArg != undefined do monolithicMaxObjects = (monolithicMaxObjectsArg as integer)) catch ()
+    if monolithicMaxObjects < 1 do monolithicMaxObjects = 5000
 
     -- Split a semicolon-joined path list into an array. The worker normalises
     -- each entry to forward slashes; we leave that as-is so doesFileExist /
@@ -106,6 +114,9 @@
     local parts = #()                         -- basenames of produced .glb parts
     local partOutputSizes = #()               -- bytes, aligned with `parts`
     local partDurations = #()                 -- ms, aligned with `parts`
+    local sourceObjectCount = 0
+    local failedBatchIndices = #()
+    local exporterErrorSignature = ""
     -- Relink stage state (Part 4). `missingTextureCountBeforeRelink` is the
     -- count after the first inventory pass; the worker uses these to render
     -- the "before/after" delta on the dashboard. BASENAMES ONLY are echoed.
@@ -354,7 +365,7 @@
     -- Run one export to `partPath`; record success + size + duration; append to `parts`.
     -- We snapshot `timeStamp()` around exportFile so the dashboard can show
     -- per-part durations independently of total job time.
-    fn runExport partPath selectedFlag =
+    fn runExport partPath selectedFlag batchIndex =
     (
         configureEmbedding()
         local ok = false
@@ -363,7 +374,10 @@
             exportFile partPath #noPrompt selectedOnly:selectedFlag using:GLTF_Export
             ok = (doesFileExist partPath)
         ) catch (
-            append warnings ("export-exception: " + (getCurrentException() as string))
+            local detail = (getCurrentException() as string)
+            append warnings ("export-exception: " + detail)
+            local lowerDetail = toLower detail
+            if (findString lowerDetail "outofmemory") != undefined or (findString lowerDetail "out of memory") != undefined do exporterErrorSignature = "ATF_OUT_OF_MEMORY"
         )
         local durationMs = (timeStamp() - t0)
         if ok then (
@@ -374,7 +388,11 @@
             append partDurations durationMs
             success = true
         )
-        else ( append warnings ("export produced no output: " + partPath) )
+        else (
+            append warnings ("export produced no output: " + partPath)
+            if batchIndex >= 0 and (findItem failedBatchIndices batchIndex) == 0 do append failedBatchIndices batchIndex
+            if exporterErrorSignature == "" do exporterErrorSignature = "NO_OUTPUT"
+        )
         ok
     )
 
@@ -418,6 +436,7 @@
         try ( names = getMAXFileObjectNames inputPath ) catch (
             append warnings ("getMAXFileObjectNames failed: " + (getCurrentException() as string))
         )
+        sourceObjectCount = names.count
         if names.count == 0 then (
             append warnings "merge strategy: no node names found; falling back to whole-scene load"
             resetMaxFile #noPrompt
@@ -427,7 +446,7 @@
             )
             inventoryCurrentScene()
             afterLoadHook()
-            runExport outputPath false
+            runExport outputPath false 0
         ) else (
             local batches = batchArray names splitBatchNodes
             for bi = 1 to batches.count do (
@@ -443,7 +462,11 @@
                     inventoryCurrentScene()
                     afterLoadHook()
                     local partPath = outDir + "part." + (padNum (bi - 1)) + ".glb"
-                    runExport partPath false
+                    runExport partPath false (bi - 1)
+                )
+                else (
+                    if (findItem failedBatchIndices (bi - 1)) == 0 do append failedBatchIndices (bi - 1)
+                    if exporterErrorSignature == "" do exporterErrorSignature = "MERGE_BATCH_FAILED"
                 )
             )
         )
@@ -455,7 +478,15 @@
             quitMax #noPrompt exitCode:3
         )
         inventoryCurrentScene()
+        sourceObjectCount = objects.count
         afterLoadHook()
+
+        if splitStrategy == "off" and sourceObjectCount >= monolithicMaxObjects then (
+            splitStrategy = "selected"
+            strategyReason = "high_object_count_monolithic_blocked"
+            if splitBatchNodes > 250 do splitBatchNodes = 250
+            append warnings "MAX_SPLIT_STRATEGY=off ignored for large scene; monolithic export disabled; using selected split"
+        )
 
         if splitStrategy == "selected" then (
             local all = (objects as array)
@@ -464,15 +495,16 @@
                 try ( clearSelection() ) catch ()
                 try ( select batches[bi] ) catch ()
                 local partPath = outDir + "part." + (padNum (bi - 1)) + ".glb"
-                runExport partPath true
+                runExport partPath true (bi - 1)
             )
         ) else (
             -- off: single whole-scene export to the requested output path.
-            runExport outputPath false
+            runExport outputPath false 0
         )
     )
 
     local outputFileSize = 0
+    if failedBatchIndices.count > 0 do success = false
     if success and parts.count > 0 then (
         try ( outputFileSize = (getFileSize (outDir + parts[1])) ) catch ()
     )
@@ -531,6 +563,14 @@
     format "  \"outputFileSize\": %,\n" (jsonIntegerString outputFileSize) to:f
 
     format "  \"splitStrategy\": \"%\",\n" splitStrategy to:f
+    format "  \"requestedSplitStrategy\": \"%\",\n" (jsonEscapeString requestedSplitStrategy) to:f
+    format "  \"strategyReason\": \"%\",\n" (jsonEscapeString strategyReason) to:f
+    format "  \"splitBatchNodes\": %,\n" splitBatchNodes to:f
+    format "  \"sourceObjectCount\": %,\n" sourceObjectCount to:f
+    format "  \"failedBatchIndices\": " to:f
+    writeJsonIntegerArray f failedBatchIndices 5000
+    format ",\n" to:f
+    format "  \"exporterErrorSignature\": \"%\",\n" (jsonEscapeString exporterErrorSignature) to:f
     format "  \"parts\": " to:f
     writeJsonStringArray f parts 5000
     format ",\n" to:f

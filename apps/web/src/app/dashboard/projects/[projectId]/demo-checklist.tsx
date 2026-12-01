@@ -52,7 +52,11 @@ export function DemoChecklist({ project, activeVersion, sceneAnalysis, issues, c
       },
       { label: 'Review issues (Design QA)', done: hasIssues },
       { label: 'Generate AI Review Summary', done: ai.kind === 'generated' },
-      { label: 'Open the viewer with the Client Review Link', done: share.ready, manual: !share.ready },
+      {
+        label: 'Open the viewer with the Client Review Link',
+        done: share.ready,
+        manual: !share.ready,
+      },
       { label: 'Add a client comment in the viewer', done: comments.length > 0 },
       {
         label: 'Resolve an issue or comment',
@@ -99,15 +103,14 @@ export function DemoChecklist({ project, activeVersion, sceneAnalysis, issues, c
             />
             <span>{it.label}</span>
             {it.manual && !it.done ? (
-              <span className="text-[10px] uppercase tracking-wide text-purple-200/55">
-                manual
-              </span>
+              <span className="text-[10px] uppercase tracking-wide text-purple-200/55">manual</span>
             ) : null}
           </li>
         ))}
       </ol>
       <p className="mt-3 text-[11px] text-purple-200/55">
-        Full walkthrough: <code className="rounded bg-black/30 px-1.5 py-0.5">docs/demo-flow.md</code>
+        Full walkthrough:{' '}
+        <code className="rounded bg-black/30 px-1.5 py-0.5">docs/demo-flow.md</code>
       </p>
     </section>
   );

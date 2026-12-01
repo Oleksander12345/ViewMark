@@ -5,8 +5,12 @@ import type { SceneObjectsTable } from '../src/types';
 
 // Helpers
 function bounds(minX = 0, minY = 0, minZ = 0, maxX = 1, maxY = 1, maxZ = 1) {
-  const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2, cz = (minZ + maxZ) / 2;
-  const sx = maxX - minX, sy = maxY - minY, sz = maxZ - minZ;
+  const cx = (minX + maxX) / 2,
+    cy = (minY + maxY) / 2,
+    cz = (minZ + maxZ) / 2;
+  const sx = maxX - minX,
+    sy = maxY - minY,
+    sz = maxZ - minZ;
   return {
     min: { x: minX, y: minY, z: minZ },
     max: { x: maxX, y: maxY, z: maxZ },
@@ -18,7 +22,13 @@ function bounds(minX = 0, minY = 0, minZ = 0, maxX = 1, maxY = 1, maxZ = 1) {
 
 const SAMPLE: SceneObjectsTable = [
   { id: 'obj_00000', chunkId: 'chunk_00000', bounds: bounds(0, 0, 0, 1, 1, 1) },
-  { id: 'obj_00001', name: 'Chair', chunkId: 'chunk_00000', meshName: 'Chair_Mesh', bounds: bounds(-1, 0, -1, 0, 2, 0) },
+  {
+    id: 'obj_00001',
+    name: 'Chair',
+    chunkId: 'chunk_00000',
+    meshName: 'Chair_Mesh',
+    bounds: bounds(-1, 0, -1, 0, 2, 0),
+  },
   { id: 'obj_00002', chunkId: 'chunk_00001', bounds: bounds(5, -0.5, 5, 10, 3, 10) },
 ];
 
@@ -47,10 +57,7 @@ describe('objects-codec — round trip', () => {
     expect(out[2]!.bounds.min.x).toBeCloseTo(5, 5);
     expect(out[2]!.bounds.min.y).toBeCloseTo(-0.5, 5);
     expect(out[2]!.bounds.max.z).toBeCloseTo(10, 5);
-    expect(out[2]!.bounds.diagonal).toBeCloseTo(
-      Math.sqrt(5 * 5 + 3.5 * 3.5 + 5 * 5),
-      3,
-    );
+    expect(out[2]!.bounds.diagonal).toBeCloseTo(Math.sqrt(5 * 5 + 3.5 * 3.5 + 5 * 5), 3);
   });
 
   it('empty table encodes and decodes to []', () => {
@@ -75,7 +82,7 @@ describe('objects-codec — round trip', () => {
       bounds: bounds(i * 0.1, 0, i * 0.1, i * 0.1 + 1, 1, i * 0.1 + 1),
     }));
 
-    const binSize  = encodeObjectsTable(big).byteLength;
+    const binSize = encodeObjectsTable(big).byteLength;
     const jsonSize = new TextEncoder().encode(JSON.stringify(big)).length;
 
     // Binary should be significantly smaller (expect ≥ 40% saving).
@@ -83,9 +90,7 @@ describe('objects-codec — round trip', () => {
   });
 
   it('handles objects without optional fields (no name, no meshName)', () => {
-    const objs: SceneObjectsTable = [
-      { id: 'x', chunkId: 'c', bounds: bounds() },
-    ];
+    const objs: SceneObjectsTable = [{ id: 'x', chunkId: 'c', bounds: bounds() }];
     const out = decodeObjectsTable(encodeObjectsTable(objs));
     expect(out[0]!.name).toBeUndefined();
     expect(out[0]!.meshName).toBeUndefined();

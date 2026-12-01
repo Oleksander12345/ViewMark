@@ -1,18 +1,9 @@
 'use client';
 
-import type { ViewerPayloadDto } from '@viewmark/contracts';
+import type { PreviewPayloadDto, ViewerPayloadDto } from '@viewmark/contracts';
 import dynamic from 'next/dynamic';
+import Link from 'next/link';
 import { useEffect, useState } from 'react';
-
-/**
- * The public viewer route. Primary path is the WebGPU-native ViewMark
- * viewer that consumes a Scene Package. Babylon.js remains as a
- * dev-only fallback behind `?engine=babylon`.
- *
- * Engine selection is intentionally explicit so a regression in the
- * WebGPU path doesn't silently mask itself behind a Babylon render —
- * we want failures to be loud during this transition.
- */
 
 const WebGpuCanvas = dynamic(() => import('./webgpu-canvas').then((m) => m.WebGpuCanvas), {
   ssr: false,
@@ -26,53 +17,103 @@ const ViewerCanvas = dynamic(() => import('./viewer-canvas').then((m) => m.Viewe
 
 type EngineChoice = 'webgpu' | 'babylon';
 
-export function ViewerShell({ payload }: { payload: ViewerPayloadDto }) {
-  const engine = useEngineChoice(payload);
+export function ViewerShell({
+  payload,
+  initialCommentId,
+  initialIssueId,
+  shareSettingsHref,
+}: {
+  payload: ViewerPayloadDto | PreviewPayloadDto;
+  initialCommentId?: string;
+  initialIssueId?: string;
+  shareSettingsHref?: string;
+}) {
+  const [engine, setEngine] = useState<EngineChoice | null>(null);
+  useEffect(() => {
+    setEngine(
+      new URLSearchParams(window.location.search).get('engine') === 'babylon'
+        ? 'babylon'
+        : 'webgpu',
+    );
+  }, []);
 
   if (engine === null) return <LoadingShell label="Loading 3D viewer…" />;
 
-  if (engine === 'babylon') {
-    return <ViewerCanvas payload={payload} />;
+  const { modelVersion } = payload;
+  const resolveAssetUrl = (path: string) => new URL(`/api${path}`, window.location.origin).href;
+  const viewerAsset = modelVersion.viewerAsset && {
+    ...modelVersion.viewerAsset,
+    manifestUrl: resolveAssetUrl(modelVersion.viewerAsset.manifestUrl),
+  };
+  const scene = {
+    ...payload,
+    modelVersion: {
+      ...modelVersion,
+      modelUrl: resolveAssetUrl(modelVersion.modelUrl),
+      viewerAsset,
+    },
+  };
+  const unsupported = !hasWebGpu() || !viewerAsset;
+  const key = `${payload.shareId ?? 'preview'}:${modelVersion.id}:${initialCommentId ?? ''}:${initialIssueId ?? ''}`;
+
+  function switchRenderer() {
+    const nextEngine = engine === 'webgpu' ? 'babylon' : 'webgpu';
+    const url = new URL(window.location.href);
+    if (nextEngine === 'babylon') url.searchParams.set('engine', nextEngine);
+    else url.searchParams.delete('engine');
+    window.history.replaceState(window.history.state, '', url);
+    setEngine(nextEngine);
   }
 
-  // WebGPU primary path.
-  if (!hasWebGpu()) {
-    return <UnsupportedWebGpuScreen />;
-  }
-  if (!payload.modelVersion.viewerAsset) {
-    // Worker hasn't produced a scene package yet (older upload, or the
-    // optimizer failed). Show a clear message instead of silently
-    // falling back to the deprecated engine — keeps the transition loud.
-    return (
-      <UnsupportedWebGpuScreen
-        title="Scene package not ready"
-        body="This model hasn't been packaged for the WebGPU viewer yet. Re-upload the model, or open this URL with ?engine=babylon to use the legacy renderer."
-      />
-    );
-  }
-  return <WebGpuCanvas payload={payload} />;
-}
-
-function useEngineChoice(payload: ViewerPayloadDto): EngineChoice | null {
-  // SSR returns null until the client-side effect resolves the query string.
-  const [choice, setChoice] = useState<EngineChoice | null>(null);
-  useEffect(() => {
-    if (typeof window === 'undefined') {
-      setChoice('webgpu');
-      return;
-    }
-    const params = new URLSearchParams(window.location.search);
-    const engineParam = params.get('engine');
-    if (engineParam === 'babylon') {
-      setChoice('babylon');
-    } else {
-      setChoice('webgpu');
-    }
-    // payload referenced so a hot-reload swap of the share-link payload
-    // triggers a re-decision (e.g. viewerAsset becoming available).
-    void payload;
-  }, [payload]);
-  return choice;
+  return (
+    <div className="flex h-full min-h-0 w-full flex-col">
+      <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-b border-ink-700 bg-ink-950 px-3 py-1 text-sm">
+        {shareSettingsHref ? (
+          <span className="mr-auto text-xs text-ink-200/80">
+            To add a pin, open a review link with Allow comments enabled.{' '}
+            <Link href={shareSettingsHref} className="underline">
+              Share settings
+            </Link>
+          </span>
+        ) : (
+          <span className="mr-auto text-xs text-ink-200/80">
+            {payload.allowComments
+              ? engine === 'webgpu'
+                ? 'Choose Use compatible renderer, then Add pin to comment on a model surface.'
+                : 'Choose Add pin and select a point on the model.'
+              : 'Comments are disabled for this review link.'}
+          </span>
+        )}
+        {engine === 'webgpu' || !unsupported ? (
+          <button type="button" className="vm-btn-secondary min-h-11" onClick={switchRenderer}>
+            {engine === 'webgpu' ? 'Use compatible renderer' : 'Use WebGPU renderer'}
+          </button>
+        ) : null}
+      </div>
+      <div className="relative min-h-0 flex-1">
+        {engine === 'babylon' ? (
+          <ViewerCanvas
+            key={key}
+            payload={scene}
+            initialCommentId={initialCommentId}
+            initialIssueId={initialIssueId}
+          />
+        ) : unsupported ? (
+          <UnsupportedWebGpuScreen
+            title={viewerAsset ? 'WebGPU unavailable' : 'Scene package unavailable'}
+            body="Use the compatible renderer to open the processed model."
+          />
+        ) : (
+          <WebGpuCanvas
+            key={key}
+            payload={scene}
+            initialCommentId={initialCommentId}
+            initialIssueId={initialIssueId}
+          />
+        )}
+      </div>
+    </div>
+  );
 }
 
 function hasWebGpu(): boolean {
@@ -85,18 +126,18 @@ function LoadingShell({ label }: { label: string }) {
   );
 }
 
-function UnsupportedWebGpuScreen({
-  title = 'WebGPU required',
-  body = 'This experimental ViewMark viewer requires WebGPU. Please use Chrome or Edge with WebGPU enabled, or open this URL with ?engine=babylon for the legacy renderer.',
-}: {
-  title?: string;
-  body?: string;
-}) {
+function UnsupportedWebGpuScreen({ title, body }: { title: string; body: string }) {
   return (
     <div className="flex h-full w-full items-center justify-center bg-ink-950 p-6">
       <div className="max-w-md rounded-card border border-accent-500/30 bg-ink-900/70 p-6 text-center shadow-elevated">
         <div className="mx-auto mb-3 inline-flex h-9 w-9 items-center justify-center rounded-md bg-accent-500/20 text-accent-100 ring-1 ring-accent-400/30">
-          <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.6">
+          <svg
+            viewBox="0 0 24 24"
+            className="h-5 w-5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+          >
             <path d="M4 6h16v12H4z" />
             <path d="M8 18v3M16 18v3" strokeLinecap="round" />
           </svg>

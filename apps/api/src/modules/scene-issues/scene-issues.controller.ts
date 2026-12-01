@@ -1,4 +1,13 @@
-import { Controller, Get, Param, Patch, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  DefaultValuePipe,
+  Get,
+  Param,
+  ParseIntPipe,
+  Patch,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 
 import { AuthGuard } from '../auth/auth.guard';
 import { CurrentUserService } from '../auth/current-user.service';
@@ -19,6 +28,17 @@ export class SceneIssuesController {
     const { userId } = await this.auth.resolve();
     await this.access.assertModelVersion(userId, modelVersionId);
     return this.issues.listByModelVersion(modelVersionId);
+  }
+
+  @Get('model-versions/:modelVersionId/issues/page')
+  async listPaginated(
+    @Param('modelVersionId') modelVersionId: string,
+    @Query('limit', new DefaultValuePipe(50), ParseIntPipe) limit: number,
+    @Query('offset', new DefaultValuePipe(0), ParseIntPipe) offset: number,
+  ) {
+    const { userId } = await this.auth.resolve();
+    await this.access.assertModelVersion(userId, modelVersionId);
+    return this.issues.listByModelVersionPaginated(modelVersionId, { limit, offset });
   }
 
   @Get('model-versions/:modelVersionId/issues/summary')

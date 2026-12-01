@@ -1,0 +1,109 @@
+name: viewmark-staging
+
+x-runtime: &runtime
+  image: '${VIEWMARK_STAGING_IMAGE:?Run scripts/deploy-staging.ps1}'
+  pull_policy: never
+  init: true
+
+x-runtime-env: &runtime-env
+  DATABASE_URL: postgresql://viewmark_staging:viewmark_staging@postgres:5432/viewmark_staging
+  REDIS_HOST: redis
+  REDIS_PORT: 6379
+  STORAGE_PROVIDER: local
+  LOCAL_STORAGE_DIR: /var/lib/viewmark
+  LOCAL_STORAGE_PUBLIC_URL: http://localhost:21300/api/storage
+  LOCAL_STORAGE_UPLOAD_URL: http://localhost:21300/api/local-upload
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: viewmark_staging
+      POSTGRES_USER: viewmark_staging
+      POSTGRES_PASSWORD: viewmark_staging
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD', 'pg_isready', '-U', 'viewmark_staging', '-d', 'viewmark_staging']
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    volumes:
+      - redis:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    <<: *runtime
+    profiles: ['tools']
+    environment:
+      DATABASE_URL: postgresql://viewmark_staging:viewmark_staging@postgres:5432/viewmark_staging
+    command: ['pnpm', 'db:migrate:deploy']
+
+  api:
+    <<: *runtime
+    command: ['pnpm', '--filter', '@viewmark/api', 'start']
+    environment:
+      <<: *runtime-env
+      CORS_ORIGIN: http://localhost:21300
+    volumes:
+      - storage:/var/lib/viewmark
+    ports: ['127.0.0.1:21400:4000']
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:4000/readiness').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+      start_period: 10s
+
+  worker:
+    <<: *runtime
+    command: ['pnpm', '--filter', '@viewmark/worker', 'start']
+    environment: *runtime-env
+    volumes:
+      - storage:/var/lib/viewmark
+    depends_on:
+      api:
+        condition: service_healthy
+
+  web:
+    <<: *runtime
+    command: ['pnpm', '--filter', '@viewmark/web', 'start']
+    ports: ['127.0.0.1:21300:3000']
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3000/api/readiness').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+      start_period: 10s
+
+volumes:
+  database:
+  redis:
+  storage:

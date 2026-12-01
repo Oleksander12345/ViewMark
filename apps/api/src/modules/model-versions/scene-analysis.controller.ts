@@ -1,8 +1,5 @@
 import { Controller, Get, NotFoundException, Param, UseGuards } from '@nestjs/common';
-import type {
-  PersistedSceneAnalysisDto,
-  SceneAnalysisResponseDto,
-} from '@viewmark/contracts';
+import type { PersistedSceneAnalysisDto, SceneAnalysisResponseDto } from '@viewmark/contracts';
 
 import { AuthGuard } from '../auth/auth.guard';
 import { CurrentUserService } from '../auth/current-user.service';
@@ -28,9 +25,7 @@ export class SceneAnalysisController {
   ) {}
 
   @Get(':modelVersionId/scene-analysis')
-  async get(
-    @Param('modelVersionId') modelVersionId: string,
-  ): Promise<SceneAnalysisResponseDto> {
+  async get(@Param('modelVersionId') modelVersionId: string): Promise<SceneAnalysisResponseDto> {
     const { userId } = await this.auth.resolve();
     await this.access.assertModelVersion(userId, modelVersionId);
     const mv = await this.prisma.modelVersion.findUnique({
@@ -74,18 +69,14 @@ function parseSceneAnalysis(raw: unknown): PersistedSceneAnalysisDto | null {
   return obj as unknown as PersistedSceneAnalysisDto;
 }
 
-function parseAnalysisError(
-  raw: unknown,
-): SceneAnalysisResponseDto['error'] {
+function parseAnalysisError(raw: unknown): SceneAnalysisResponseDto['error'] {
   const obj = parseObject(raw);
   if (!obj) return null;
   if (typeof obj.message !== 'string' || typeof obj.analyzedAt !== 'string') return null;
   return { message: obj.message, analyzedAt: obj.analyzedAt };
 }
 
-function parseAiSummaryError(
-  raw: unknown,
-): SceneAnalysisResponseDto['aiSummaryError'] {
+function parseAiSummaryError(raw: unknown): SceneAnalysisResponseDto['aiSummaryError'] {
   const obj = parseObject(raw);
   if (!obj) return null;
   if (typeof obj.message !== 'string' || typeof obj.generatedAt !== 'string') return null;
@@ -98,9 +89,7 @@ function parseAiSummaryError(
  * warnings for the dashboard, never the storage key (operators see it
  * via Prisma Studio if they need it, but the dashboard doesn't need it).
  */
-function parseScenePackageSummary(
-  raw: unknown,
-): SceneAnalysisResponseDto['scenePackage'] {
+function parseScenePackageSummary(raw: unknown): SceneAnalysisResponseDto['scenePackage'] {
   const obj = parseObject(raw);
   if (!obj) return null;
   if (obj.type !== 'viewmark-scene-package') return null;

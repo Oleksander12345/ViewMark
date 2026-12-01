@@ -12,31 +12,36 @@ import { createStorageFromEnv } from '@viewmark/storage';
 
 async function main(): Promise<void> {
   const modelVersionId = process.argv[2];
-  const processedKey   = process.argv[3];
+  const processedKey = process.argv[3];
   if (!modelVersionId || !processedKey) {
     throw new Error('usage: reanalyze <modelVersionId> <processedKey>');
   }
 
   const storage = createStorageFromEnv({
     STORAGE_PROVIDER: process.env.STORAGE_PROVIDER,
-    S3_ENDPOINT:      process.env.S3_ENDPOINT,
-    S3_REGION:        process.env.S3_REGION,
+    S3_ENDPOINT: process.env.S3_ENDPOINT,
+    S3_REGION: process.env.S3_REGION,
     S3_ACCESS_KEY_ID: process.env.S3_ACCESS_KEY_ID,
     S3_SECRET_ACCESS_KEY: process.env.S3_SECRET_ACCESS_KEY,
-    S3_BUCKET:        process.env.S3_BUCKET,
+    S3_BUCKET: process.env.S3_BUCKET,
     S3_FORCE_PATH_STYLE: process.env.S3_FORCE_PATH_STYLE,
-    S3_PUBLIC_BASE_URL:  process.env.S3_PUBLIC_BASE_URL,
+    S3_PUBLIC_BASE_URL: process.env.S3_PUBLIC_BASE_URL,
   });
   const prisma = new PrismaClient();
 
-  // eslint-disable-next-line no-console
   console.log(`[reanalyze] running analysis on mv=${modelVersionId} key=${processedKey}`);
-  const result = await runSceneAnalysis({ prisma, storage, modelVersionId, processedKey, format: 'GLB' });
+  const result = await runSceneAnalysis({
+    prisma,
+    storage,
+    modelVersionId,
+    processedKey,
+    format: 'GLB',
+  });
   if (result.ok) {
-    // eslint-disable-next-line no-console
-    console.log(`[reanalyze] done — deleted ${result.persisted.deleted}, created ${result.persisted.created} issues`);
+    console.log(
+      `[reanalyze] done — deleted ${result.persisted.deleted}, created ${result.persisted.created} issues`,
+    );
   } else {
-    // eslint-disable-next-line no-console
     console.error('[reanalyze] analysis failed:', result.error);
     process.exit(1);
   }
@@ -44,7 +49,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((err) => {
-  // eslint-disable-next-line no-console
   console.error('[reanalyze] FAILED', err);
   process.exit(1);
 });

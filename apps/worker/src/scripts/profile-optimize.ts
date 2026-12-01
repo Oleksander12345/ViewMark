@@ -15,8 +15,6 @@ import { existsSync, readFileSync } from 'node:fs';
 import { optimizeGlb } from '@viewmark/scene-optimizer';
 import { createStorageFromEnv } from '@viewmark/storage';
 
-/* eslint-disable no-console */
-
 const mb = (b: number): string => `${(b / 1_048_576).toFixed(1)} MB`;
 
 type Peak = { rss: number; heapUsed: number; external: number; arrayBuffers: number };
@@ -65,11 +63,14 @@ async function main(): Promise<void> {
     console.log(`[profile] fetching ${processedKey} ...`);
     const obj = await storage.get(processedKey);
     const bufs: Buffer[] = [];
-    for await (const c of obj.body) bufs.push(Buffer.isBuffer(c) ? c : Buffer.from(c as Uint8Array));
+    for await (const c of obj.body)
+      bufs.push(Buffer.isBuffer(c) ? c : Buffer.from(c as Uint8Array));
     glb = new Uint8Array(Buffer.concat(bufs));
   }
   const inputMb = glb.byteLength / 1_048_576;
-  console.log(`[profile] GLB ${mb(glb.byteLength)} · mode=${mode} · heapLimit=${mb(require('v8').getHeapStatistics().heap_size_limit)}`);
+  console.log(
+    `[profile] GLB ${mb(glb.byteLength)} · mode=${mode} · heapLimit=${mb(require('v8').getHeapStatistics().heap_size_limit)}`,
+  );
 
   const baseline = process.memoryUsage();
   const s = sampler();
@@ -83,18 +84,28 @@ async function main(): Promise<void> {
 
   console.log(`\n=== optimize peak memory (input ${mb(glb.byteLength)}) ===`);
   console.log(`  baseline rss      : ${mb(baseline.rss)}`);
-  console.log(`  PEAK rss          : ${mb(peak.rss)}   (${(peak.rss / 1_048_576 / inputMb).toFixed(1)}× input)`);
+  console.log(
+    `  PEAK rss          : ${mb(peak.rss)}   (${(peak.rss / 1_048_576 / inputMb).toFixed(1)}× input)`,
+  );
   console.log(`  PEAK heapUsed     : ${mb(peak.heapUsed)}`);
   console.log(`  PEAK external     : ${mb(peak.external)}`);
-  console.log(`  PEAK arrayBuffers : ${mb(peak.arrayBuffers)}   <- geometry typed arrays (not bounded by heap flag)`);
+  console.log(
+    `  PEAK arrayBuffers : ${mb(peak.arrayBuffers)}   <- geometry typed arrays (not bounded by heap flag)`,
+  );
   console.log(`  duration          : ${(ms / 1000).toFixed(1)} s`);
-  console.log(`  output chunks     : ${result.chunks.size} (${mb(chunkBytes)}), objects ${result.objects.length}`);
+  console.log(
+    `  output chunks     : ${result.chunks.size} (${mb(chunkBytes)}), objects ${result.objects.length}`,
+  );
 
   // Linear projection to 1 GB input.
   const factor = 1024 / inputMb;
   console.log(`\n=== linear projection to 1 GB input (×${factor.toFixed(2)}) ===`);
-  console.log(`  projected PEAK rss: ${mb(peak.rss * factor)}  (machine has ~16 GB; other procs + OS reduce headroom)`);
-  console.log('  NOTE: projection is optimistic — gltf-transform + decimation peaks are not strictly linear.');
+  console.log(
+    `  projected PEAK rss: ${mb(peak.rss * factor)}  (machine has ~16 GB; other procs + OS reduce headroom)`,
+  );
+  console.log(
+    '  NOTE: projection is optimistic — gltf-transform + decimation peaks are not strictly linear.',
+  );
 }
 
 main().catch((err) => {

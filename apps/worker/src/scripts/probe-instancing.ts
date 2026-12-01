@@ -14,15 +14,15 @@ import {
 } from '@viewmark/scene-optimizer';
 import { createStorageFromEnv } from '@viewmark/storage';
 
-/* eslint-disable no-console */
-
 function printReport(r: GeometryProbeReport): void {
   const pct = r.primitives > 0 ? Math.round((r.instanceablePrimitives / r.primitives) * 100) : 0;
   console.log(`\n=== ${r.label} ===`);
   console.log(`  node-primitives            : ${r.primitives.toLocaleString('en-US')}`);
   console.log(`  distinct local geometries  : ${r.distinctGeometries.toLocaleString('en-US')}`);
   console.log(`  distinct Mesh objects      : ${r.distinctMeshObjects.toLocaleString('en-US')}`);
-  console.log(`  instanceable (group>=min)  : ${r.instanceablePrimitives.toLocaleString('en-US')} (${pct}% of primitives)`);
+  console.log(
+    `  instanceable (group>=min)  : ${r.instanceablePrimitives.toLocaleString('en-US')} (${pct}% of primitives)`,
+  );
   console.log('  top geometry groups (by instance count):');
   for (const g of r.topGroups) {
     console.log(
@@ -69,18 +69,31 @@ async function main(): Promise<void> {
       `${identityLost ? '⚠ decimation INCREASED distinct geometries (identity partially lost)' : 'unchanged by decimation'}`,
   );
   const aPct = after.primitives > 0 ? (after.instanceablePrimitives / after.primitives) * 100 : 0;
-  if (aPct >= 50) console.log(`  ✅ ${aPct.toFixed(0)}% instanceable after decimation → instancing worth building.`);
-  else if (aPct > 0) console.log(`  🟡 only ${aPct.toFixed(0)}% instanceable → marginal; LOD likely a safer FPS win.`);
+  if (aPct >= 50)
+    console.log(
+      `  ✅ ${aPct.toFixed(0)}% instanceable after decimation → instancing worth building.`,
+    );
+  else if (aPct > 0)
+    console.log(
+      `  🟡 only ${aPct.toFixed(0)}% instanceable → marginal; LOD likely a safer FPS win.`,
+    );
   else console.log('  ❌ no instanceable groups after decimation → descope instancing, do LOD.');
 
   // ── Byte measurement: baked merge vs instanced package ───────────────────
   console.log('\n[probe] measuring package sizes (building twice; may take a minute) ...');
   const m = await measureInstancing(glb);
   console.log('\n=== MEASUREMENT (chunk bytes) ===');
-  console.log(`  baked merge  : ${String(m.merged.chunkCount).padStart(5)} chunks, ${mb(m.merged.chunkBytes)}`);
-  console.log(`  instanced    : ${String(m.instanced.chunkCount).padStart(5)} chunks (${m.instanced.instancedChunks} instanced), ${mb(m.instanced.chunkBytes)}`);
-  console.log(`  saved        : ${mb(m.bytesSaved)} (${(m.fractionSaved * 100).toFixed(1)}% of chunk bytes)`);
-  if (!decimated) console.log('  (note: scene under decimation target — measured without decimation)');
+  console.log(
+    `  baked merge  : ${String(m.merged.chunkCount).padStart(5)} chunks, ${mb(m.merged.chunkBytes)}`,
+  );
+  console.log(
+    `  instanced    : ${String(m.instanced.chunkCount).padStart(5)} chunks (${m.instanced.instancedChunks} instanced), ${mb(m.instanced.chunkBytes)}`,
+  );
+  console.log(
+    `  saved        : ${mb(m.bytesSaved)} (${(m.fractionSaved * 100).toFixed(1)}% of chunk bytes)`,
+  );
+  if (!decimated)
+    console.log('  (note: scene under decimation target — measured without decimation)');
 }
 
 main().catch((err) => {

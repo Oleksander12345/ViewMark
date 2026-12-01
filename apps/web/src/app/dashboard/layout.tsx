@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { apiServer } from '@/lib/api-server';
 
 import { DashboardHeaderMenu } from './header-menu';
+import { DashboardSidebar } from './dashboard-sidebar';
 
 /**
  * Sticky dashboard chrome. A subtle blur + bottom border separates the
@@ -22,12 +23,13 @@ export default async function DashboardLayout({ children }: { children: ReactNod
   const activeWorkspace = session.workspaces.find((w) => w.id === session.activeWorkspaceId);
   const workspaceLabel = activeWorkspace?.name ?? 'Workspace';
   return (
-    <div className="min-h-screen">
+    <div className="min-h-screen lg:pl-60">
+      <DashboardSidebar workspaceLabel={workspaceLabel} />
       <header className="sticky top-0 z-20 border-b border-ink-700/60 bg-ink-950/75 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-6 py-3">
+        <div className="mx-auto flex max-w-[90rem] items-center justify-between gap-4 px-4 py-3 sm:px-6">
           <Link
             href="/dashboard"
-            className="group inline-flex items-center gap-2 text-ink-50"
+            className="group inline-flex items-center gap-2 text-ink-50 lg:hidden"
             aria-label="ViewMark dashboard"
           >
             <span
@@ -36,9 +38,7 @@ export default async function DashboardLayout({ children }: { children: ReactNod
             >
               VM
             </span>
-            <span className="text-base font-semibold tracking-tight">
-              ViewMark
-            </span>
+            <span className="text-base font-semibold tracking-tight">ViewMark</span>
             <span className="hidden text-[10px] uppercase tracking-[0.18em] text-ink-200/45 sm:inline">
               3D Review &amp; Intelligence
             </span>
@@ -50,7 +50,7 @@ export default async function DashboardLayout({ children }: { children: ReactNod
           />
         </div>
       </header>
-      <main className="mx-auto max-w-6xl px-6 py-8">{children}</main>
+      <main className="mx-auto max-w-[90rem] px-4 py-6 sm:px-6 sm:py-8">{children}</main>
     </div>
   );
 }

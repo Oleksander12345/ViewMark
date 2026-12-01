@@ -11,11 +11,7 @@ export const dynamic = 'force-dynamic';
  * doesn't show a misleading login form. The actual form lives in the
  * client component below.
  */
-export default async function LoginPage({
-  searchParams,
-}: {
-  searchParams: { next?: string };
-}) {
+export default async function LoginPage({ searchParams }: { searchParams: { next?: string } }) {
   const session = await apiServer.meOrNull();
   if (session) redirect(safeReturnTo(searchParams.next));
   return (

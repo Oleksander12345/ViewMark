@@ -22,7 +22,13 @@ type Props = {
  * Native `<details>` semantics → keyboard + a11y work for free. The
  * chevron rotates on open via a CSS sibling-selector + `details[open]`.
  */
-export function CollapsibleSection({ title, hint, trailing, defaultOpen = false, children }: Props) {
+export function CollapsibleSection({
+  title,
+  hint,
+  trailing,
+  defaultOpen = false,
+  children,
+}: Props) {
   const [open, setOpen] = useState(defaultOpen);
   return (
     <details

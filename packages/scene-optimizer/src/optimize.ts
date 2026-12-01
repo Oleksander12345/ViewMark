@@ -20,6 +20,7 @@ import {
   type SceneManifest,
   type SceneObject,
 } from '@viewmark/scene';
+import type { OptimizerFallbackEvent, ProcessingPlan, SceneMetadataFacts } from '@viewmark/shared';
 
 import { createGlbReadIO } from './glb-io';
 
@@ -151,6 +152,22 @@ export type OptimizeOptions = {
    * (compressed / sparse / interleaved / instancing). Default off.
    */
   streaming?: boolean;
+  /**
+   * Streaming-only chunk sink. When set, the streaming collector hands each
+   * encoded chunk to this callback (e.g. gzip + upload) and does NOT retain it
+   * in {@link OptimizeResult.chunks} — so peak RAM stays flat with scene size
+   * instead of accumulating the whole output set. The chunk's `ChunkRef` is
+   * still recorded in the manifest. Ignored by the buffered path (which
+   * accumulates as before) and by the merge path (chunk ids are renumbered at
+   * merge, so chunks must be held). Receives the raw encoded bytes.
+   */
+  onChunk?: (id: string, bytes: Uint8Array) => void | Promise<void>;
+  processingPlan?: ProcessingPlan;
+  metadataFacts?: SceneMetadataFacts;
+  onFallbackEvent?: (event: OptimizerFallbackEvent) => void;
+  modelVersionId?: string;
+  jobId?: string;
+  attempt?: number;
 };
 
 /** Minimum identical-geometry copies before a group is worth instancing. */
@@ -259,12 +276,80 @@ export async function optimizeGlbFile(
       return await streaming.optimizeGlbFileStreaming(filePath, options);
     } catch (err) {
       if (!(err instanceof streaming.StreamingUnsupportedError)) throw err;
-      // Geometry the streaming reader can't handle → buffered path below.
+      const event = createBufferedFallbackEvent(options, err.message);
+      options.onFallbackEvent?.(event);
+      if (event.actionTaken !== 'continued_buffered') {
+        throw new Error(`Buffered fallback blocked by processing policy: ${err.message}`, {
+          cause: err,
+        });
+      }
+      // Geometry the streaming reader can't handle → buffered path below, but
+      // now the fallback is visible to worker logs / runtime reports.
     }
   }
   const io = await createGlbReadIO();
   const doc = await io.read(filePath);
   return optimizeDocument(doc, options);
+}
+
+function createBufferedFallbackEvent(
+  options: OptimizeOptions,
+  fallbackReason: string,
+): OptimizerFallbackEvent {
+  const policy = options.processingPlan?.optimizerPolicy;
+  const blocked = policy === 'disallow_buffered' || policy === 'require_streaming';
+  const mem = process.memoryUsage();
+  const estimatedBufferedBytes = options.metadataFacts?.source?.sizeBytes
+    ? options.metadataFacts.source.sizeBytes * 6
+    : options.metadataFacts?.geometry?.estimatedDecodedGeometryBytes;
+  const memoryBudgetMb = options.processingPlan?.memoryBudgetMb;
+  const overBudget =
+    policy === 'allow_buffered_if_budget' &&
+    estimatedBufferedBytes !== undefined &&
+    memoryBudgetMb !== undefined &&
+    estimatedBufferedBytes > memoryBudgetMb * 1024 * 1024;
+  const actionTaken = blocked
+    ? 'blocked_by_policy'
+    : overBudget
+      ? 'reroute_required'
+      : 'continued_buffered';
+  return {
+    event: 'optimizer.buffered_fallback',
+    severity: actionTaken === 'continued_buffered' ? 'warning' : 'error',
+    ...(options.modelVersionId ? { modelVersionId: options.modelVersionId } : {}),
+    ...(options.jobId ? { jobId: options.jobId } : {}),
+    ...(options.attempt !== undefined ? { attempt: options.attempt } : {}),
+    plannedOptimizerMode: options.streaming ? 'streaming' : 'unknown',
+    actualOptimizerMode: 'buffered',
+    fallbackExpected: false,
+    fallbackReason,
+    triggeringFeature: inferFallbackFeature(fallbackReason),
+    fallbackType:
+      actionTaken === 'blocked_by_policy'
+        ? 'blocked_buffered_fallback'
+        : 'unexpected_buffered_fallback',
+    ...(policy ? { optimizerPolicy: policy } : {}),
+    ...(estimatedBufferedBytes !== undefined ? { estimatedBufferedBytes } : {}),
+    ...(memoryBudgetMb !== undefined ? { memoryBudgetMb } : {}),
+    rssBeforeMb: bytesToMb(mem.rss),
+    heapUsedMb: bytesToMb(mem.heapUsed),
+    actionTaken,
+    metadataEstimateConfidence: options.metadataFacts?.estimateConfidence,
+    metadataRiskSignals: options.metadataFacts?.riskSignals,
+  };
+}
+
+function inferFallbackFeature(reason: string): string | undefined {
+  const lower = reason.toLowerCase();
+  if (lower.includes('compressed')) return 'compressed_geometry';
+  if (lower.includes('sparse')) return 'sparse_accessor';
+  if (lower.includes('interleaved')) return 'interleaved_buffer_view';
+  if (lower.includes('instancing')) return 'instancing';
+  return undefined;
+}
+
+function bytesToMb(bytes: number): number {
+  return Math.round((bytes / 1024 / 1024) * 10) / 10;
 }
 
 export async function optimizeDocument(
@@ -301,10 +386,7 @@ export async function optimizeDocument(
       const ratio = Math.max(MIN_DECIMATION_RATIO, target / totalTriangles);
       try {
         await MeshoptSimplifier.ready;
-        await doc.transform(
-          weld(),
-          simplify({ simplifier: MeshoptSimplifier, ratio, error }),
-        );
+        await doc.transform(weld(), simplify({ simplifier: MeshoptSimplifier, ratio, error }));
         decimation = {
           fromTriangles: totalTriangles,
           toTriangles: countDocumentTriangles(root),
@@ -410,6 +492,7 @@ export async function optimizeDocument(
     materials.push({
       id,
       name: gMat.getName() || undefined,
+      ...(gMat.getDoubleSided() ? { doubleSided: true } : {}),
       ...(baseColorFactor ? { baseColorFactor } : {}),
       ...textureFields,
     });
@@ -495,7 +578,7 @@ export async function optimizeDocument(
     }
 
     const materialId = primitive.getMaterial()
-      ? materialIndex.get(primitive.getMaterial()!) ?? defaultMaterialId
+      ? (materialIndex.get(primitive.getMaterial()!) ?? defaultMaterialId)
       : defaultMaterialId;
 
     const finalUvs = uvs && uvs.length === vertexCount * 2 ? uvs : null;
@@ -579,7 +662,9 @@ function hashGeometry(
   uvs: Float32Array | null,
 ): string {
   const h = createHash('sha1');
-  h.update(Buffer.from(localPositions.buffer, localPositions.byteOffset, localPositions.byteLength));
+  h.update(
+    Buffer.from(localPositions.buffer, localPositions.byteOffset, localPositions.byteLength),
+  );
   h.update(Buffer.from(indices.buffer, indices.byteOffset, indices.byteLength));
   if (uvs) h.update(Buffer.from(uvs.buffer, uvs.byteOffset, uvs.byteLength));
   else h.update(Buffer.from('no-uv'));
@@ -600,7 +685,9 @@ export function transformPositions(positions: Float32Array, m: number[]): Float3
 }
 
 /** Sum triangles across every mesh primitive in the document. */
-function countDocumentTriangles(root: ReturnType<import('@gltf-transform/core').Document['getRoot']>): number {
+function countDocumentTriangles(
+  root: ReturnType<import('@gltf-transform/core').Document['getRoot']>,
+): number {
   let total = 0;
   for (const mesh of root.listMeshes()) {
     for (const prim of mesh.listPrimitives()) {

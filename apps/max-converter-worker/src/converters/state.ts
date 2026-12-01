@@ -1,4 +1,4 @@
-import type { PrismaClient } from '@viewmark/db';
+import { recordProcessingEvent, type PrismaClient } from '@viewmark/db';
 import type { ConversionProvider } from '@viewmark/shared';
 
 import type { TextureDiagnostics } from './report-parser';
@@ -50,10 +50,7 @@ export type AttemptContext = {
   durationMs?: number;
 };
 
-function mergeMetadata(
-  current: unknown,
-  patch: Partial<AttemptContext> | undefined,
-): unknown {
+function mergeMetadata(current: unknown, patch: Partial<AttemptContext> | undefined): unknown {
   if (!patch) return current ?? undefined;
   const base = (current && typeof current === 'object' ? (current as object) : {}) as Record<
     string,
@@ -98,6 +95,15 @@ export async function markConverting(
       },
     }),
   ]);
+  await recordProcessingEvent(prisma, {
+    processingJobId,
+    modelVersionId,
+    eventType: 'conversion_started',
+    workerName: 'max-converter-worker',
+    queueName: 'max-conversion',
+    step: 'conversion',
+    status: 'RUNNING',
+  });
 }
 
 export async function markReady(
@@ -118,8 +124,7 @@ export async function markReady(
     where: { id: args.processingJobId },
     select: { metadata: true, startedAt: true },
   });
-  const durationMs =
-    existing?.startedAt ? now.getTime() - existing.startedAt.getTime() : undefined;
+  const durationMs = existing?.startedAt ? now.getTime() - existing.startedAt.getTime() : undefined;
   const metadata = mergeMetadata(existing?.metadata, {
     ...args.contextPatch,
     finishedAt: now.toISOString(),
@@ -154,6 +159,16 @@ export async function markReady(
       data: { activeModelVersionId: args.modelVersionId },
     }),
   ]);
+  await recordProcessingEvent(prisma, {
+    processingJobId: args.processingJobId,
+    modelVersionId: args.modelVersionId,
+    eventType: 'conversion_completed',
+    workerName: 'max-converter-worker',
+    queueName: 'max-conversion',
+    step: 'conversion',
+    status: 'COMPLETED',
+    durationMs,
+  });
 }
 
 /**
@@ -212,6 +227,16 @@ export async function markConverted(
       },
     }),
   ]);
+  await recordProcessingEvent(prisma, {
+    processingJobId: args.processingJobId,
+    modelVersionId: args.modelVersionId,
+    eventType: 'conversion_completed',
+    workerName: 'max-converter-worker',
+    queueName: 'max-conversion',
+    step: 'conversion',
+    status: 'COMPLETED',
+    durationMs,
+  });
 }
 
 export async function markFailed(
@@ -229,8 +254,7 @@ export async function markFailed(
     where: { id: args.processingJobId },
     select: { metadata: true, startedAt: true },
   });
-  const durationMs =
-    existing?.startedAt ? now.getTime() - existing.startedAt.getTime() : undefined;
+  const durationMs = existing?.startedAt ? now.getTime() - existing.startedAt.getTime() : undefined;
   const metadata = mergeMetadata(existing?.metadata, {
     ...args.contextPatch,
     finishedAt: now.toISOString(),
@@ -257,4 +281,15 @@ export async function markFailed(
       },
     }),
   ]);
+  await recordProcessingEvent(prisma, {
+    processingJobId: args.processingJobId,
+    modelVersionId: args.modelVersionId,
+    eventType: 'conversion_failed',
+    workerName: 'max-converter-worker',
+    queueName: 'max-conversion',
+    step: 'conversion',
+    status: 'FAILED',
+    durationMs,
+    errorMessage: args.message,
+  });
 }

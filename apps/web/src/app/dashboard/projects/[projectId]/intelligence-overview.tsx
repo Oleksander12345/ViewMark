@@ -42,28 +42,29 @@ export function IntelligenceOverview({ project, activeVersion, sceneAnalysis, is
   const share = deriveShareReadiness(project, activeVersion);
 
   return (
-    <section
-      aria-label="Intelligence overview"
-      className="vm-card vm-card-body"
-    >
+    <section aria-label="Intelligence overview" className="vm-card vm-card-body">
       <div className="flex items-baseline justify-between gap-3">
         <div>
           <h2 className="vm-section-title">Intelligence overview</h2>
           <p className="vm-section-hint">
-            Live status across conversion, scene QA, AI review, and the
-            client-facing link.
+            Live status across conversion, scene QA, AI review, and the client-facing link.
           </p>
         </div>
         <span className="vm-label">Live</span>
       </div>
 
       <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-        <Chip label="Conversion" tone={conversionTone(conversion.kind)} dot={chipDot(conversion.kind)}>
+        <Chip
+          label="Conversion"
+          tone={conversionTone(conversion.kind)}
+          dot={chipDot(conversion.kind)}
+        >
           {chipText(conversion)}
         </Chip>
 
         <Chip label="Scene Health" tone={healthTone(sceneHealth)}>
           {healthLabel(sceneHealth)}
+          <div className="mt-1 text-[11px] text-ink-200/70">Rendering complexity</div>
         </Chip>
 
         <Chip label="Design QA" tone={countsTone(counts)}>
@@ -81,7 +82,11 @@ export function IntelligenceOverview({ project, activeVersion, sceneAnalysis, is
           {aiLabel(ai.kind)}
         </Chip>
 
-        <Chip label="Client Review Link" tone={share.ready ? 'ok' : 'muted'} dot={share.ready ? 'ready' : 'disabled'}>
+        <Chip
+          label="Client Review Link"
+          tone={share.ready ? 'ok' : 'muted'}
+          dot={share.ready ? 'ready' : 'disabled'}
+        >
           {share.ready ? 'Ready to share' : shareReasonLabel(share.reason)}
         </Chip>
       </div>
@@ -151,9 +156,7 @@ function Chip({
         <div className="vm-label">{label}</div>
         {dot ? <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${DOT[dot]}`} /> : null}
       </div>
-      <div className={`mt-1.5 text-sm font-semibold leading-snug ${t.text}`}>
-        {children}
-      </div>
+      <div className={`mt-1.5 text-sm font-semibold leading-snug ${t.text}`}>{children}</div>
     </div>
   );
 }
@@ -166,9 +169,7 @@ function Severity({ n, tone }: { n: number; tone: 'critical' | 'warning' | 'info
         ? 'text-severity-warning-300'
         : 'text-severity-info-300';
   return (
-    <span className={`font-semibold tabular-nums ${n === 0 ? 'opacity-40' : ''} ${cls}`}>
-      {n}
-    </span>
+    <span className={`font-semibold tabular-nums ${n === 0 ? 'opacity-40' : ''} ${cls}`}>{n}</span>
   );
 }
 

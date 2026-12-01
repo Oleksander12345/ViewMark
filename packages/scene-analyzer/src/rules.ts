@@ -71,6 +71,8 @@ export const RULE_THRESHOLDS = {
   floating: {
     /** Trigger when mesh.min.y - floorY > this. */
     minHeight: 0.5,
+    /** Allow for minor contact imprecision when testing support surfaces. */
+    supportTolerance: 0.02,
     /** Escalate furniture-named objects to WARNING above this height. */
     warningHeight: 1.0,
     /** Generic non-named objects must be at least this big. */
@@ -142,15 +144,7 @@ export const RULE_THRESHOLDS = {
      * Room-envelope names that must never participate — walls, floors,
      * ceilings always "intersect" everything inside the room.
      */
-    excludeKeywords: [
-      'wall',
-      'floor',
-      'ceiling',
-      'room',
-      'baseboard',
-      'molding',
-      'envelope',
-    ],
+    excludeKeywords: ['wall', 'floor', 'ceiling', 'room', 'baseboard', 'molding', 'envelope'],
   },
 } as const;
 
@@ -220,8 +214,7 @@ export function runRules(
   // 4. Mobile performance warning, only when no heavier rule already covered it.
   const alreadyHeavy = out.some(
     (i) =>
-      i.type === 'scene.geometry.tri-count-heavy' ||
-      i.type === 'scene.geometry.mesh-count-high',
+      i.type === 'scene.geometry.tri-count-heavy' || i.type === 'scene.geometry.mesh-count-high',
   );
   if (
     !alreadyHeavy &&
@@ -462,6 +455,15 @@ function runFloatingObjectRule(
   const out: RuleIssueCandidate[] = [];
   const cfg = RULE_THRESHOLDS.floating;
   const seen = new Set<string>();
+  const floorSurface =
+    bounded.find((mesh) => mesh.name === floor.floorMeshName)?.bounds.max.y ?? floor.floorY;
+  const groundedSupports = bounded.filter(
+    ({ name, bounds }) =>
+      name !== floor.floorMeshName &&
+      !nameMatchesAny(name, RULE_THRESHOLDS.intersection.excludeKeywords) &&
+      bounds.min.y <= floorSurface + cfg.supportTolerance &&
+      bounds.max.y >= floor.floorY + cfg.minHeight - cfg.supportTolerance,
+  );
 
   for (const m of bounded) {
     if (m.name === floor.floorMeshName) continue;
@@ -478,9 +480,19 @@ function runFloatingObjectRule(
     // objects must be medium-sized to avoid flagging tiny dust or huge
     // wall envelopes that slipped past the name filter.
     if (!isFurniture && !isMediumSize) continue;
+    // A leg can support a slab even when their boxes partially intersect.
+    // The independent intersection rule still reports that overlap.
+    const hasSupport = groundedSupports.some(
+      ({ bounds }) =>
+        bounds.center.y < m.bounds.min.y &&
+        bounds.max.y >= m.bounds.min.y - cfg.supportTolerance &&
+        bounds.max.y <= m.bounds.center.y + cfg.supportTolerance &&
+        Math.min(bounds.max.x, m.bounds.max.x) > Math.max(bounds.min.x, m.bounds.min.x) &&
+        Math.min(bounds.max.z, m.bounds.max.z) > Math.max(bounds.min.z, m.bounds.min.z),
+    );
+    if (hasSupport) continue;
 
-    const severity =
-      isFurniture && heightAboveFloor > cfg.warningHeight ? 'WARNING' : 'INFO';
+    const severity = isFurniture && heightAboveFloor > cfg.warningHeight ? 'WARNING' : 'INFO';
     out.push({
       type: 'scene.geometry.floating-object',
       severity,

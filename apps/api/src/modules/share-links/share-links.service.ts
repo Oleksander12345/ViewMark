@@ -1,16 +1,23 @@
 import {
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
-  ServiceUnavailableException,
 } from '@nestjs/common';
-import type { ShareLinkDto, ViewerIssuesPageDto, ViewerPayloadDto, ViewerSceneIssueDto } from '@viewmark/contracts';
+import type {
+  PreviewPayloadDto,
+  ShareLinkDto,
+  ViewerIssuesPageDto,
+  ViewerPayloadDto,
+  ViewerSceneIssueDto,
+} from '@viewmark/contracts';
 import { nanoid } from 'nanoid';
 
-import { CommentsService } from '../comments/comments.service';
+import { CommentsService, toPublicComment } from '../comments/comments.service';
 import { FilesService } from '../files/files.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectsService } from '../projects/projects.service';
+import { readViewerAsset, resolveViewerAssets } from './viewer-assets';
 
 @Injectable()
 export class ShareLinksService {
@@ -39,7 +46,28 @@ export class ShareLinksService {
     return toShareLinkDto(row);
   }
 
-  async resolveForViewer(shareId: string): Promise<ViewerPayloadDto> {
+  async list(workspaceId: string, projectId: string): Promise<ShareLinkDto[]> {
+    await this.projects.get(workspaceId, projectId);
+    const rows = await this.prisma.shareLink.findMany({
+      where: { projectId },
+      orderBy: { createdAt: 'desc' },
+    });
+    return rows.map(toShareLinkDto);
+  }
+
+  async revoke(workspaceId: string, projectId: string, shareId: string): Promise<void> {
+    const link = await this.prisma.shareLink.findFirst({
+      where: { shareId, projectId, project: { workspaceId } },
+      select: { id: true },
+    });
+    if (!link) throw new NotFoundException('Share link not found');
+    await this.prisma.shareLink.updateMany({
+      where: { id: link.id, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+  }
+
+  private async readyShare(shareId: string) {
     const link = await this.prisma.shareLink.findUnique({
       where: { shareId },
       include: {
@@ -51,7 +79,7 @@ export class ShareLinksService {
       },
     });
     if (!link || link.revokedAt) throw new NotFoundException('Share link not found');
-    if (link.expiresAt && link.expiresAt < new Date()) {
+    if (link.expiresAt && link.expiresAt <= new Date()) {
       throw new ForbiddenException('Share link expired');
     }
 
@@ -65,102 +93,113 @@ export class ShareLinksService {
       );
     }
 
-    // Prefer the processed asset when available; fall back to the original.
-    const key = modelVersion.processedKey ?? modelVersion.originalKey;
-    if (!key) {
-      throw new ServiceUnavailableException(
-        'Processed file is registered in the database but has no storage key. Re-process this model version.',
-      );
-    }
+    return { link, modelVersion };
+  }
 
-    // Two distinct failure modes we surface as 503 instead of generic 500:
-    //   1. storage unreachable (MinIO/S3 down, wrong endpoint, bad creds)
-    //   2. key exists in DB but the object is missing from the bucket
-    //      (someone wiped the bucket, or a previous failed conversion
-    //      half-committed state).
-    let objectExists: boolean;
-    try {
-      objectExists = await this.files.exists(key);
-    } catch (err) {
-      const detail = err instanceof Error ? err.message : String(err);
-      throw new ServiceUnavailableException(
-        `Storage provider is not reachable while resolving ${key}: ${detail}`,
-      );
-    }
-    if (!objectExists) {
-      throw new ServiceUnavailableException(
-        `Processed file is missing from storage (key ${key}). The bucket may have been wiped, or the conversion did not actually upload the result.`,
-      );
-    }
-
-    let modelUrl: string;
-    try {
-      modelUrl = await this.files.getPublicUrl(key);
-    } catch (err) {
-      const detail = err instanceof Error ? err.message : String(err);
-      throw new ServiceUnavailableException(
-        `Processed file exists but a public URL could not be generated: ${detail}`,
-      );
-    }
-
-    // Resolve the WebGPU scene-package manifest (when the worker has
-    // produced one). Failure here is non-fatal — the viewer will fall
-    // back to the GLB path until a fresh package is uploaded.
-    const viewerAsset = await this.resolveViewerAsset(modelVersion.metadata);
-
-    const comments = await this.comments.list(modelVersion.id);
-
-    // Only OPEN issues are exposed to the public viewer. Status/source are
-    // intentionally omitted from the trimmed shape — the viewer doesn't
-    // need them, and excluding them keeps the payload small.
-    //
-    // `ai.summary` is excluded entirely: it carries a client-friendly
-    // restatement plus designer-facing recommendations that should not
-    // leak through a share link until the designer has reviewed it.
-    //
-    // Lazy loading: the payload carries only the top-50 most severe issues
-    // (enough for the pin overlay); the full list is fetched lazily through
-    // GET /share-links/:shareId/issues when the side panel opens.
-    const PAYLOAD_ISSUES_CAP = 50;
-    const issueCount = await this.prisma.sceneIssue.count({
-      where: { modelVersionId: modelVersion.id, status: 'OPEN', type: { not: 'ai.summary' } },
-    });
-    const issuesRaw = await this.prisma.sceneIssue.findMany({
-      where: {
-        modelVersionId: modelVersion.id,
-        status: 'OPEN',
-        type: { not: 'ai.summary' },
-      },
-      orderBy: [{ severity: 'desc' }, { createdAt: 'desc' }],
-      take: PAYLOAD_ISSUES_CAP,
-    });
-    const issues = issuesRaw.map((row) => toViewerIssueDto(row));
-
+  async resolveForViewer(shareId: string): Promise<ViewerPayloadDto> {
+    const { link, modelVersion } = await this.readyShare(shareId);
+    const assets = await resolveViewerAssets(
+      this.files,
+      modelVersion,
+      `/share-links/${shareId}/assets/${modelVersion.id}`,
+    );
+    const comments = link.allowComments
+      ? (await this.comments.list(modelVersion.id)).map(toPublicComment)
+      : [];
+    const { issues, total } = await this.viewerIssues(modelVersion.id, 1, 50);
     return {
       shareId: link.shareId,
       projectName: link.project.name,
       allowComments: link.allowComments,
       modelVersion: {
         id: modelVersion.id,
-        projectId: modelVersion.projectId,
         version: modelVersion.version,
-        status: modelVersion.status,
         sourceFormat: modelVersion.sourceFormat,
-        originalFileName: modelVersion.originalFileName,
-        originalSize: modelVersion.originalSize,
-        errorMessage: modelVersion.errorMessage,
-        conversionProvider: modelVersion.conversionProvider,
-        conversionStartedAt: modelVersion.conversionStartedAt?.toISOString() ?? null,
-        conversionFinishedAt: modelVersion.conversionFinishedAt?.toISOString() ?? null,
-        createdAt: modelVersion.createdAt.toISOString(),
-        updatedAt: modelVersion.updatedAt.toISOString(),
-        modelUrl,
-        viewerAsset,
+        ...assets,
       },
       comments,
       issues,
-      issueCount,
+      issueCount: total,
     };
+  }
+
+  async readShareAsset(shareId: string, modelVersionId: string, path: string) {
+    const { modelVersion } = await this.readyShare(shareId);
+    if (modelVersion.id !== modelVersionId) {
+      throw new NotFoundException('Scene asset not found');
+    }
+    return readViewerAsset(this.files, modelVersion, path);
+  }
+
+  async resolveForPreview(
+    workspaceId: string,
+    projectId: string,
+    versionId?: string,
+    issueId?: string,
+  ): Promise<PreviewPayloadDto> {
+    const project = await this.projects.get(workspaceId, projectId);
+    const modelVersion = await this.previewVersion(
+      projectId,
+      versionId ?? project.activeModelVersionId,
+    );
+    const assets = await resolveViewerAssets(
+      this.files,
+      modelVersion,
+      `/projects/${project.id}/preview/assets/${modelVersion.id}`,
+    );
+    const [comments, { issues, total }, selectedIssue] = await Promise.all([
+      this.comments.list(modelVersion.id),
+      this.viewerIssues(modelVersion.id, 1, 50),
+      issueId
+        ? this.prisma.sceneIssue.findFirst({
+            where: { id: issueId, modelVersionId: modelVersion.id, type: { not: 'ai.summary' } },
+          })
+        : null,
+    ]);
+    if (selectedIssue && !issues.some((issue) => issue.id === selectedIssue.id)) {
+      issues.unshift(toViewerIssueDto(selectedIssue));
+    }
+    return {
+      shareId: null,
+      projectName: project.name,
+      allowComments: false,
+      modelVersion: {
+        id: modelVersion.id,
+        version: modelVersion.version,
+        sourceFormat: modelVersion.sourceFormat,
+        ...assets,
+      },
+      comments,
+      issues,
+      issueCount: total,
+    };
+  }
+
+  async readPreviewAsset(
+    workspaceId: string,
+    projectId: string,
+    modelVersionId: string,
+    path: string,
+  ) {
+    await this.projects.get(workspaceId, projectId);
+    const modelVersion = await this.previewVersion(projectId, modelVersionId);
+    return readViewerAsset(this.files, modelVersion, path);
+  }
+
+  private async previewVersion(projectId: string, modelVersionId: string | null) {
+    if (!modelVersionId) throw new ConflictException('There is no ready model to preview yet.');
+    const modelVersion = await this.prisma.modelVersion.findFirst({
+      where: { id: modelVersionId, projectId },
+    });
+    if (!modelVersion) throw new NotFoundException('Model version not found');
+    if (modelVersion.status !== 'READY') {
+      throw new ConflictException(
+        modelVersion.status === 'FAILED'
+          ? 'Model processing failed.'
+          : 'The model is still processing.',
+      );
+    }
+    return modelVersion;
   }
 
   /**
@@ -173,20 +212,12 @@ export class ShareLinksService {
     page: number,
     pageSize: number,
   ): Promise<ViewerIssuesPageDto> {
-    const link = await this.prisma.shareLink.findUnique({
-      where: { shareId },
-      include: { project: { include: { activeModelVersion: true } } },
-    });
-    if (!link || link.revokedAt) throw new NotFoundException('Share link not found');
-    if (link.expiresAt && link.expiresAt < new Date()) {
-      throw new ForbiddenException('Share link expired');
-    }
-    const modelVersion = link.project.activeModelVersion;
-    if (!modelVersion || modelVersion.status !== 'READY') {
-      throw new NotFoundException('Model version is not ready');
-    }
-    const modelVersionId = modelVersion.id;
+    const { modelVersion } = await this.readyShare(shareId);
+    const { total, issues } = await this.viewerIssues(modelVersion.id, page, pageSize);
+    return { shareId, total, page, pageSize, totalPages: Math.ceil(total / pageSize), issues };
+  }
 
+  private async viewerIssues(modelVersionId: string, page: number, pageSize: number) {
     const where = {
       modelVersionId,
       status: 'OPEN' as const,
@@ -200,39 +231,7 @@ export class ShareLinksService {
       take: pageSize,
     });
 
-    return {
-      shareId,
-      total,
-      page,
-      pageSize,
-      totalPages: Math.ceil(total / pageSize),
-      issues: rows.map((row) => toViewerIssueDto(row)),
-    };
-  }
-
-  /**
-   * Read `metadata.viewerAsset` and turn the storage key into a public
-   * manifest URL. The viewer fetches the manifest first, then the chunk
-   * URIs resolved relative to it — we don't need to sign every chunk
-   * individually because they live under the same bucket prefix.
-   */
-  private async resolveViewerAsset(
-    metadata: unknown,
-  ): Promise<{ type: 'viewmark-scene-package'; version: number; manifestUrl: string } | null> {
-    if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return null;
-    const v = (metadata as Record<string, unknown>).viewerAsset;
-    if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
-    const obj = v as Record<string, unknown>;
-    if (obj.type !== 'viewmark-scene-package') return null;
-    const version = typeof obj.version === 'number' ? obj.version : null;
-    const manifestKey = typeof obj.manifestKey === 'string' ? obj.manifestKey : null;
-    if (version == null || !manifestKey) return null;
-    try {
-      const manifestUrl = await this.files.getPublicUrl(manifestKey);
-      return { type: 'viewmark-scene-package', version, manifestUrl };
-    } catch {
-      return null; // viewer falls back to GLB
-    }
+    return { total, issues: rows.map(toViewerIssueDto) };
   }
 }
 

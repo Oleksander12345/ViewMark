@@ -87,10 +87,7 @@ describe('scene.geometry.below-floor', () => {
     // min.y = -0.5, max.y = 0.0 → centre.y = -0.25.
     // Floor is at y=0 (detected from Floor_01). sceneMinY = -0.5 and
     // floor(min.y=0) is within nearSceneMinYWithin=0.5 of that → still found.
-    const analysis = makeAnalysis([
-      floor(),
-      box('Stray_Cube', 1, -0.5, 1, 2, 0.0, 2),
-    ]);
+    const analysis = makeAnalysis([floor(), box('Stray_Cube', 1, -0.5, 1, 2, 0.0, 2)]);
     const issues = runRules(analysis);
     const i = issues.find((x) => x.type === 'scene.geometry.below-floor');
     expect(i).toBeDefined();
@@ -134,10 +131,7 @@ describe('scene.geometry.below-floor', () => {
 
 describe('scene.geometry.floating-object', () => {
   it('flags a furniture-named object floating above the floor', () => {
-    const analysis = makeAnalysis([
-      floor(),
-      box('Chair_03', 1, 1.5, 1, 1.6, 2.4, 1.6),
-    ]);
+    const analysis = makeAnalysis([floor(), box('Chair_03', 1, 1.5, 1, 1.6, 2.4, 1.6)]);
     const issues = runRules(analysis);
     const i = issues.find((x) => x.type === 'scene.geometry.floating-object');
     expect(i?.meshName).toBe('Chair_03');
@@ -174,9 +168,7 @@ describe('scene.geometry.floating-object', () => {
       box('Object_X', 1, 1.5, 1, 2, 2.5, 2), // diagonal ≈ 1.73 m
     ]);
     const issues = runRules(analysis);
-    expect(
-      issues.find((x) => x.type === 'scene.geometry.floating-object')?.severity,
-    ).toBe('INFO');
+    expect(issues.find((x) => x.type === 'scene.geometry.floating-object')?.severity).toBe('INFO');
   });
 
   it('does NOT flag tiny non-furniture meshes (likely dust / hardware)', () => {
@@ -186,6 +178,51 @@ describe('scene.geometry.floating-object', () => {
     ]);
     const issues = runRules(analysis);
     expect(issues.some((x) => x.type === 'scene.geometry.floating-object')).toBe(false);
+  });
+});
+
+describe('bench support and intersection', () => {
+  function benchIssues(legTop: number) {
+    return runRules(
+      makeAnalysis([
+        // The converted GLB has a slightly larger floor extent than the OBJ.
+        box('Floor', -4, -0.10000035, -2.5, 4, 0.10000035, 2.5),
+        box('BenchTop', -3.3, 0.9, -1.35, -0.7, 1.1, -0.45),
+        box('BenchLeft', -3.09, 0, -1.225, -2.91, legTop, -0.575),
+        box('BenchRight', -1.09, 0, -1.225, -0.91, legTop, -0.575),
+      ]),
+    ).filter(
+      (issue) =>
+        issue.type === 'scene.geometry.floating-object' ||
+        issue.type === 'scene.geometry.intersections',
+    );
+  }
+
+  it('accepts a supported top with touching undersides', () => {
+    expect(benchIssues(0.9)).toEqual([]);
+  });
+
+  it('reports the workshop leg overlaps without calling the supported top floating', () => {
+    const issues = benchIssues(1);
+    expect(issues).toHaveLength(2);
+    expect(issues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'scene.geometry.intersections',
+          metadata: expect.objectContaining({ meshA: 'BenchLeft', meshB: 'BenchTop' }),
+        }),
+        expect.objectContaining({
+          type: 'scene.geometry.intersections',
+          metadata: expect.objectContaining({ meshA: 'BenchRight', meshB: 'BenchTop' }),
+        }),
+      ]),
+    );
+  });
+
+  it('flags the top when both legs stop below it', () => {
+    expect(benchIssues(0.8)).toEqual([
+      expect.objectContaining({ type: 'scene.geometry.floating-object', meshName: 'BenchTop' }),
+    ]);
   });
 });
 
@@ -210,9 +247,7 @@ describe('scene.geometry.intersections', () => {
       box('Z_Cube', 1, 0.05, 1, 2, 1, 2),
       box('A_Cube', 1.5, 0.05, 1.5, 2.5, 1, 2.5),
     ]);
-    const issues = runRules(analysis).filter(
-      (x) => x.type === 'scene.geometry.intersections',
-    );
+    const issues = runRules(analysis).filter((x) => x.type === 'scene.geometry.intersections');
     expect(issues).toHaveLength(1);
     expect(issues[0]!.metadata?.meshA).toBe('A_Cube'); // stable alphabetical order
   });
@@ -224,9 +259,7 @@ describe('scene.geometry.intersections', () => {
       // Chair overlaps the wall, but the wall is excluded by name.
       box('Chair_A', 4, 0.05, 4.6, 5, 1, 5.1),
     ]);
-    const issues = runRules(analysis).filter(
-      (x) => x.type === 'scene.geometry.intersections',
-    );
+    const issues = runRules(analysis).filter((x) => x.type === 'scene.geometry.intersections');
     expect(issues).toHaveLength(0);
   });
 
@@ -238,9 +271,7 @@ describe('scene.geometry.intersections', () => {
       meshes.push(box(`Mesh_${i.toString().padStart(2, '0')}`, 1, 0.05, 1, 3, 2, 3));
     }
     const analysis = makeAnalysis(meshes);
-    const issues = runRules(analysis).filter(
-      (x) => x.type === 'scene.geometry.intersections',
-    );
+    const issues = runRules(analysis).filter((x) => x.type === 'scene.geometry.intersections');
     expect(issues.length).toBeLessThanOrEqual(50);
     expect(issues.length).toBeGreaterThan(0);
   });
@@ -252,9 +283,7 @@ describe('scene.geometry.intersections', () => {
       // Touches Chair_A on the x=2 face with no real overlap.
       box('Chair_B', 2, 0.05, 1, 3, 1, 2),
     ]);
-    const issues = runRules(analysis).filter(
-      (x) => x.type === 'scene.geometry.intersections',
-    );
+    const issues = runRules(analysis).filter((x) => x.type === 'scene.geometry.intersections');
     expect(issues).toHaveLength(0);
   });
 });

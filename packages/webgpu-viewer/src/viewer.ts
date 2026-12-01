@@ -1,6 +1,7 @@
-import type { Bounds, SceneManifest } from '@viewmark/scene';
+import type { Bounds, ChunkRef, SceneManifest } from '@viewmark/scene';
 
 import {
+  computeEye,
   computeViewProjection,
   defaultCamera,
   dolly,
@@ -10,14 +11,19 @@ import {
   type OrbitCameraState,
 } from './camera';
 import {
+  addChunkToScene,
+  buildGpuChunk,
   createSceneResources,
   disposeSceneResources,
   loadSceneTextures,
+  removeChunkFromScene,
   type ChunkSource,
   type GpuChunk,
   type GpuSceneResources,
   type TextureLoadFailure,
 } from './gpu-resources';
+import { type ViewerCameraState } from './chunk-priority';
+import { StreamingScheduler } from './streaming-scheduler';
 import {
   aabbIntersectsFrustum,
   extractFrustumPlanes,
@@ -30,7 +36,9 @@ import {
   type ScreenPoint,
 } from './math';
 import {
+  fetchSceneChunk,
   loadObjectsTable,
+  loadSceneManifest,
   loadScenePackage,
   type LoadOptions,
   type LoadedScene,
@@ -90,12 +98,50 @@ export type WebGpuViewerOptions = {
 /** Idle gap (ms) after the last camera input before full resolution is restored. */
 const INTERACTION_IDLE_MS = 180;
 
+/**
+ * Opt-in spatial streaming for {@link WebGpuViewer.loadScenePackage}. When
+ * `streaming` is true the viewer fetches the manifest only, then pulls chunks
+ * on demand — camera-first, under an optional VRAM budget — instead of
+ * downloading + GPU-uploading every chunk up front. This is what lets a
+ * 2-5 GB Scene Package open in a browser. Default (omitted/false) keeps the
+ * eager load-everything path, which is correct and lower-risk for small scenes.
+ */
+export type StreamingLoadOptions = {
+  streaming?: boolean;
+  /** Max concurrent chunk fetches while streaming. Default {@link DEFAULT_STREAM_INFLIGHT}. */
+  maxInflightChunks?: number;
+  /**
+   * Approximate VRAM byte budget. When the loaded chunk set exceeds it, the
+   * farthest / out-of-view chunks are evicted (and re-fetched if they return
+   * to view). 0 / undefined = load-and-keep (no eviction).
+   */
+  vramBudgetBytes?: number;
+};
+
+/** Default concurrent chunk fetches on the streaming path. */
+const DEFAULT_STREAM_INFLIGHT = 8;
+
+/**
+ * Estimate a chunk's GPU footprint from its manifest counts, for the streaming
+ * VRAM budget. Mirrors what {@link buildGpuChunk} allocates: positions
+ * (vec3 f32) + a UV buffer that's always present (real or zero-filled vec2 f32)
+ * + an index buffer (≈ triangleCount·3 · u32) + one 64-byte instance matrix.
+ * Deliberately an over-estimate (assumes u32 indices) so the budget stays safe.
+ */
+export function estimateChunkVramBytes(chunk: ChunkRef): number {
+  const verts = chunk.vertexCount;
+  const tris = chunk.triangleCount;
+  return verts * 12 + verts * 8 + tris * 3 * 4 + 64;
+}
+
 export type WebGpuPickHit = {
   objectId: string;
   chunkId: string;
   meshName?: string;
-  /** Distance from ray origin to first AABB intersection. */
+  /** Distance from ray origin to the first AABB intersection. */
   distance: number;
+  /** World-space point at the first AABB intersection. */
+  position: { x: number; y: number; z: number };
 };
 
 export type WebGpuViewerStats = {
@@ -181,7 +227,8 @@ export class WebGpuViewer {
   private format: GPUTextureFormat = 'bgra8unorm';
   private depthTexture: GPUTexture | null = null;
   private depthView: GPUTextureView | null = null;
-  private pipeline: GPURenderPipeline | null = null;
+  private pipelines: { singleSided: GPURenderPipeline; doubleSided: GPURenderPipeline } | null =
+    null;
   private cameraLayout: GPUBindGroupLayout | null = null;
   private materialLayout: GPUBindGroupLayout | null = null;
   private cameraBuffer: GPUBuffer | null = null;
@@ -189,6 +236,16 @@ export class WebGpuViewer {
   private scene: GpuSceneResources | null = null;
   /** Stored so re-runs of the texture load can resolve relative URIs. */
   private lastManifestUrl: string | null = null;
+
+  // --- spatial streaming (opt-in) -----------------------------------------
+  /** Non-null while a scene is loaded in streaming mode. Drives the per-frame fetch/evict. */
+  private scheduler: StreamingScheduler | null = null;
+  /** Manifest chunk refs by id — needed to resolve a chunk's URI + build it on arrival. */
+  private streamChunkRefs: Map<string, ChunkRef> | null = null;
+  /** Aborts in-flight chunk fetches when the scene is replaced / disposed. */
+  private streamAbort: AbortController | null = null;
+  /** Set when the camera moved or a fetch resolved, so the next tick re-plans. */
+  private streamReplan = false;
   /** BVH over object AABBs for O(log n) picking; rebuilt when objects change. */
   private bvh: Bvh | null = null;
   private bvhObjects: GpuSceneResources['objects'] | null = null;
@@ -295,6 +352,7 @@ export class WebGpuViewer {
       this.input.detach();
       this.input = null;
     }
+    this.resetStreaming();
     disposeSceneResources(this.scene);
     this.scene = null;
     this.depthTexture?.destroy();
@@ -349,6 +407,9 @@ export class WebGpuViewer {
   /** Flag that the scene needs a repaint on the next render-loop tick. */
   markDirty(): void {
     this.dirty = true;
+    // A repaint usually means the camera moved → streaming should re-plan
+    // which chunks are now in view. Cheap: the tick gate collapses repeats.
+    if (this.scheduler) this.streamReplan = true;
   }
 
   /**
@@ -378,8 +439,12 @@ export class WebGpuViewer {
 
   async loadScenePackage(
     manifestUrl: string,
-    options?: Pick<LoadOptions, 'signal' | 'concurrency' | 'onChunkProgress'>,
+    options?: Pick<LoadOptions, 'signal' | 'concurrency' | 'onChunkProgress'> &
+      StreamingLoadOptions,
   ): Promise<SceneManifest> {
+    if (options?.streaming) {
+      return this.loadScenePackageStreaming(manifestUrl, options);
+    }
     const loaded = await loadScenePackage(manifestUrl, {
       ...options,
       instrument: this.opts.logTimings,
@@ -415,7 +480,7 @@ export class WebGpuViewer {
       this.statsState.objectCount = res.objects.length;
       if (this.opts.logTimings && typeof console !== 'undefined') {
         const src = res.fromCache ? '(IndexedDB cache)' : '(network)';
-        // eslint-disable-next-line no-console
+
         console.log(
           `[ViewMark perf] objects sidecar ${src}: fetch ${res.fetchMs.toFixed(1)} ms · decode ${res.parseMs.toFixed(1)} ms · ${(res.bytes / 1_048_576).toFixed(2)} MB · ${res.objects.length} objects (off first-frame path)`,
         );
@@ -423,7 +488,6 @@ export class WebGpuViewer {
     } catch (err) {
       // Non-fatal: rendering is unaffected; picking/anchoring stay disabled.
       if (typeof console !== 'undefined') {
-        // eslint-disable-next-line no-console
         console.warn('[ViewMark] objects sidecar load failed:', err);
       }
     }
@@ -460,6 +524,7 @@ export class WebGpuViewer {
     if (!this.device || !this.materialLayout) {
       throw new Error('Viewer not initialised. Call init() before loadScenePackage.');
     }
+    this.resetStreaming();
     disposeSceneResources(this.scene);
 
     const t0 = perf();
@@ -491,6 +556,159 @@ export class WebGpuViewer {
     this.statsState.timeToFirstFrameMs = null; // reset; updated on first frame
 
     this.frameOnBounds(loaded.manifest.bounds);
+  }
+
+  // -------------------------------------------------------------------------
+  // Spatial streaming (opt-in)
+  // -------------------------------------------------------------------------
+
+  /**
+   * Streaming load: fetch the manifest, stand up an empty GPU scene (materials
+   * + shared resources, no geometry), and let the render loop pull chunks in
+   * camera-first via {@link StreamingScheduler}. The first frame paints as soon
+   * as the nearest chunks arrive, so a 2-5 GB package is interactive long
+   * before it's fully downloaded — and never holds more than the VRAM budget.
+   */
+  private async loadScenePackageStreaming(
+    manifestUrl: string,
+    options: StreamingLoadOptions & Pick<LoadOptions, 'signal'>,
+  ): Promise<SceneManifest> {
+    if (!this.device || !this.materialLayout) {
+      throw new Error('Viewer not initialised. Call init() before loadScenePackage.');
+    }
+    // Tear down any prior scene + abort its in-flight fetches.
+    this.resetStreaming();
+    disposeSceneResources(this.scene);
+    this.scene = null;
+
+    const abort = new AbortController();
+    this.streamAbort = abort;
+    if (options.signal) {
+      if (options.signal.aborted) abort.abort();
+      else options.signal.addEventListener('abort', () => abort.abort(), { once: true });
+    }
+
+    const t0 = perf();
+    const manifest = await loadSceneManifest(manifestUrl, abort.signal);
+    this.lastManifestUrl = manifestUrl;
+
+    // Empty scene: materials + shared dummy texture/sampler, zero chunks. The
+    // scheduler fills geometry in over subsequent frames.
+    this.scene = createSceneResources(this.device, manifest, [], this.materialLayout);
+
+    this.streamChunkRefs = new Map(manifest.chunks.map((c) => [c.id, c]));
+    this.scheduler = new StreamingScheduler(
+      manifest.chunks.map((c) => ({
+        id: c.id,
+        bounds: c.bounds,
+        bytes: estimateChunkVramBytes(c),
+      })),
+      {
+        maxInflight: Math.max(1, options.maxInflightChunks ?? DEFAULT_STREAM_INFLIGHT),
+        maxLoadedBytes: options.vramBudgetBytes ?? 0,
+      },
+    );
+    this.streamReplan = true;
+
+    // Stats: the manifest is loaded; chunk geometry streams in afterwards.
+    this.statsState.manifestLoadMs = perf() - t0;
+    this.statsState.chunksLoadMs = null;
+    this.statsState.gpuUploadMs = null;
+    this.statsState.textureLoadMs = null;
+    this.statsState.textureFailures = [];
+    this.statsState.chunkCount = manifest.chunks.length;
+    this.statsState.objectCount = manifest.stats.objectCount;
+    this.statsState.vertexCount = manifest.stats.vertexCount;
+    this.statsState.triangleCount = manifest.stats.triangleCount;
+    this.statsState.textureCount = manifest.stats.textureCount;
+    this.statsState.timeToFirstFrameMs = null;
+
+    this.frameOnBounds(manifest.bounds);
+
+    // Textures bind to the already-built materials; objects sidecar is lazy.
+    if (this.scene && this.device && this.materialLayout) {
+      void this.kickOffTextureLoad(manifest, manifestUrl);
+    }
+    if (manifest.objectsUri) void this.kickOffObjectsLoad(manifest, manifestUrl);
+
+    return manifest;
+  }
+
+  /**
+   * Per-frame streaming step: plan against the current camera, evict over-budget
+   * chunks (freeing VRAM first), then kick off fetches for newly-visible ones.
+   * Gated by `streamReplan` so a still camera with no in-flight work costs nothing.
+   */
+  private streamTick(): void {
+    if (!this.scheduler || !this.scene || !this.device) return;
+    if (!this.streamReplan) return;
+    this.streamReplan = false;
+
+    const plan = this.scheduler.plan(this.streamingCameraState());
+
+    for (const id of plan.evict) {
+      removeChunkFromScene(this.scene, id);
+      this.scheduler.markEvicted(id);
+    }
+    if (plan.evict.length > 0) this.markDirty();
+
+    for (const id of plan.fetch) {
+      this.scheduler.markInflight(id);
+      void this.fetchAndAddChunk(id);
+    }
+  }
+
+  /** Fetch one chunk, upload it, and splice it into the live scene. */
+  private async fetchAndAddChunk(id: string): Promise<void> {
+    const ref = this.streamChunkRefs?.get(id);
+    const url = this.lastManifestUrl;
+    const abort = this.streamAbort;
+    if (!ref || !url) {
+      this.scheduler?.markFailed(id);
+      return;
+    }
+    try {
+      const loaded = await fetchSceneChunk(url, { id, uri: ref.uri }, { signal: abort?.signal });
+      // The scene may have been replaced/disposed (or this stream aborted)
+      // while the fetch was in flight — bail without touching stale state.
+      if (abort?.signal.aborted || this.streamAbort !== abort || !this.scene || !this.device) {
+        return;
+      }
+      addChunkToScene(this.scene, buildGpuChunk(this.device, { ref, binary: loaded.binary }));
+      this.scheduler?.markLoaded(id);
+      this.streamReplan = true; // a freed slot / new geometry → re-plan next tick
+      this.markDirty();
+    } catch (err) {
+      if (abort?.signal.aborted) return; // expected on teardown, not a failure
+      this.scheduler?.markFailed(id);
+      if (typeof console !== 'undefined') {
+        console.warn(`[ViewMark] streaming chunk ${id} failed:`, err);
+      }
+    }
+  }
+
+  /** Project the orbit camera into the POJO the scheduler/priority core needs. */
+  private streamingCameraState(): ViewerCameraState {
+    const eye = computeEye(this.camera);
+    const t = this.camera.target;
+    const dx = t[0] - eye[0];
+    const dy = t[1] - eye[1];
+    const dz = t[2] - eye[2];
+    const len = Math.hypot(dx, dy, dz) || 1;
+    return {
+      eyeWorld: [eye[0], eye[1], eye[2]],
+      forwardWorld: [dx / len, dy / len, dz / len],
+      halfFovRadians: (this.camera.fovYDeg * Math.PI) / 180 / 2,
+    };
+  }
+
+  /** Drop streaming state + abort in-flight fetches. Idempotent. */
+  private resetStreaming(): void {
+    this.streamAbort?.abort();
+    this.streamAbort = null;
+    this.scheduler = null;
+    this.streamChunkRefs = null;
+    this.streamReplan = false;
   }
 
   // -------------------------------------------------------------------------
@@ -560,8 +778,10 @@ export class WebGpuViewer {
 
   /**
    * Bounding-box picking via a BVH over object AABBs — O(log n) instead of
-   * walking all 12k objects per click. v1 is precise enough for "click →
-   * create comment / select issue" UX; exact triangle picking will land in v2.
+   * walking all 12k objects per click. The returned point is the ray's entry
+   * point on the object bounds; exact triangle picking remains a separate
+   * enhancement because retaining full CPU geometry breaks the streaming RAM
+   * budget for large scenes.
    */
   pick(screenX: number, screenY: number): WebGpuPickHit | null {
     if (!this.canvas || !this.scene) return null;
@@ -593,6 +813,11 @@ export class WebGpuViewer {
       chunkId: obj.chunkId,
       ...(obj.meshName ? { meshName: obj.meshName } : {}),
       distance: hit.t,
+      position: {
+        x: ray.origin[0] + ray.direction[0] * hit.t,
+        y: ray.origin[1] + ray.direction[1] * hit.t,
+        z: ray.origin[2] + ray.direction[2] * hit.t,
+      },
     };
   }
 
@@ -619,6 +844,9 @@ export class WebGpuViewer {
     this.statsState.firstFrameStartedAt = perf();
     const tick = () => {
       if (!this.running) return;
+      // Streaming: plan + issue chunk fetches/evictions for the current camera
+      // before deciding whether to repaint. No-op when not in streaming mode.
+      if (this.scheduler) this.streamTick();
       // Restore full resolution once the camera has been still for a beat.
       if (this.interacting && perf() - this.lastInteractionTs > INTERACTION_IDLE_MS) {
         this.interacting = false;
@@ -656,7 +884,7 @@ export class WebGpuViewer {
   // -------------------------------------------------------------------------
 
   private renderOnce(): void {
-    if (!this.device || !this.context || !this.pipeline || !this.scene || !this.depthView) {
+    if (!this.device || !this.context || !this.pipelines || !this.scene || !this.depthView) {
       return;
     }
 
@@ -715,7 +943,8 @@ export class WebGpuViewer {
         : {}),
     });
 
-    pass.setPipeline(this.pipeline);
+    let activePipeline = this.pipelines.singleSided;
+    pass.setPipeline(activePipeline);
     pass.setBindGroup(0, this.cameraBindGroup!);
 
     // World-units → pixels factor for screen-space LOD selection.
@@ -739,6 +968,11 @@ export class WebGpuViewer {
         (chunk.materialId && this.scene.materials.get(chunk.materialId)) ||
         this.scene.materials.get('mat_default');
       if (!mat) continue;
+      const pipeline = mat.doubleSided ? this.pipelines.doubleSided : this.pipelines.singleSided;
+      if (pipeline !== activePipeline) {
+        pass.setPipeline(pipeline);
+        activePipeline = pipeline;
+      }
       pass.setBindGroup(1, mat.bindGroup);
       pass.setVertexBuffer(0, chunk.vbo);
       pass.setVertexBuffer(1, chunk.uvBuffer);
@@ -831,13 +1065,17 @@ export class WebGpuViewer {
     // Pass 1 — classify each instance into a LOD level (or -1 = culled).
     let visible = 0;
     for (let i = 0; i < n; i++) {
-      const cx = centers[i * 3]!, cy = centers[i * 3 + 1]!, cz = centers[i * 3 + 2]!;
+      const cx = centers[i * 3]!,
+        cy = centers[i * 3 + 1]!,
+        cz = centers[i * 3 + 2]!;
       const r = radii[i]!;
       if (cull && !sphereIntersectsFrustum(cx, cy, cz, r, this.frustum)) {
         level[i] = -1;
         continue;
       }
-      const dx = cx - eye[0], dy = cy - eye[1], dz = cz - eye[2];
+      const dx = cx - eye[0],
+        dy = cy - eye[1],
+        dz = cz - eye[2];
       const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-6;
       const pixelRadius = (r * projScale) / dist;
       let lv = pixelRadius < LOD2_PIXEL_RADIUS ? 2 : pixelRadius < LOD1_PIXEL_RADIUS ? 1 : 0;
@@ -859,7 +1097,8 @@ export class WebGpuViewer {
     }
 
     // Pass 2 — repack visible matrices grouped by level.
-    if (this.instanceScratch.length < visible * 16) this.instanceScratch = new Float32Array(visible * 16);
+    if (this.instanceScratch.length < visible * 16)
+      this.instanceScratch = new Float32Array(visible * 16);
     const scratch = this.instanceScratch;
     for (let i = 0; i < n; i++) {
       const lv = level[i]!;
@@ -899,7 +1138,9 @@ export class WebGpuViewer {
     if (chunk.lodExtraIbos.length === 0) return base;
     const c = chunk.ref.bounds.center;
     const r = chunk.ref.bounds.diagonal * 0.5;
-    const dx = c.x - eye[0], dy = c.y - eye[1], dz = c.z - eye[2];
+    const dx = c.x - eye[0],
+      dy = c.y - eye[1],
+      dz = c.z - eye[2];
     const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-6;
     const pixelRadius = (r * projScale) / dist;
     const last = chunk.lodExtraIbos.length; // level index of coarsest
@@ -980,10 +1221,10 @@ export class WebGpuViewer {
       `  chunks ${s.chunkCount} · verts ${s.vertexCount.toLocaleString('en-US')} · tris ${s.triangleCount.toLocaleString('en-US')} · textures ${s.textureCount}`,
       `  adapter ${s.adapterName ?? '—'} / ${s.deviceName ?? '—'}`,
     ];
-    // eslint-disable-next-line no-console
+
     console.log(lines.join('\n'));
     // Structured copy for those who prefer the object form.
-    // eslint-disable-next-line no-console
+
     console.log('[ViewMark perf] raw:', {
       manifestFetchMs: s.manifestFetchMs,
       manifestParseMs: s.manifestParseMs,
@@ -1032,7 +1273,11 @@ export class WebGpuViewer {
 
     this.cameraLayout = this.device.createBindGroupLayout({
       entries: [
-        { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+        {
+          binding: 0,
+          visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
+          buffer: { type: 'uniform' },
+        },
       ],
     });
     this.materialLayout = this.device.createBindGroupLayout({
@@ -1048,7 +1293,7 @@ export class WebGpuViewer {
     });
 
     const module = this.device.createShaderModule({ code: VIEWER_SHADER_WGSL });
-    this.pipeline = this.device.createRenderPipeline({
+    const descriptor: GPURenderPipelineDescriptor = {
       layout: this.device.createPipelineLayout({
         bindGroupLayouts: [this.cameraLayout, this.materialLayout],
       }),
@@ -1057,7 +1302,7 @@ export class WebGpuViewer {
         entryPoint: 'vs',
         // Three vertex buffers — positions, UVs, and per-instance world
         // matrices. UVs come in their own buffer (real or the shared zero-UV)
-        // so the layout stays single-pipeline. The instance buffer (stepMode
+        // so both pipelines share the layout. The instance buffer (stepMode
         // 'instance') carries a column-major mat4 as four vec4 columns; it is
         // a single identity for non-instanced chunks (drawn instanceCount=1).
         buffers: [
@@ -1092,7 +1337,14 @@ export class WebGpuViewer {
         depthCompare: 'less',
         depthWriteEnabled: true,
       },
-    });
+    };
+    this.pipelines = {
+      singleSided: this.device.createRenderPipeline(descriptor),
+      doubleSided: this.device.createRenderPipeline({
+        ...descriptor,
+        primitive: { topology: 'triangle-list', cullMode: 'none' },
+      }),
+    };
 
     this.cameraBuffer = this.device.createBuffer({
       size: 80, // mat4 (64) + vec3 (12) + pad (4) → aligned
@@ -1181,8 +1433,12 @@ function createStatsState(): StatsState {
 
 function unionObjectBounds(objects: Array<{ bounds: Bounds }>): Bounds | null {
   if (objects.length === 0) return null;
-  let minX = Infinity, minY = Infinity, minZ = Infinity;
-  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  let minX = Infinity,
+    minY = Infinity,
+    minZ = Infinity;
+  let maxX = -Infinity,
+    maxY = -Infinity,
+    maxZ = -Infinity;
   for (const o of objects) {
     if (o.bounds.min.x < minX) minX = o.bounds.min.x;
     if (o.bounds.min.y < minY) minY = o.bounds.min.y;
@@ -1191,7 +1447,9 @@ function unionObjectBounds(objects: Array<{ bounds: Bounds }>): Bounds | null {
     if (o.bounds.max.y > maxY) maxY = o.bounds.max.y;
     if (o.bounds.max.z > maxZ) maxZ = o.bounds.max.z;
   }
-  const sx = maxX - minX, sy = maxY - minY, sz = maxZ - minZ;
+  const sx = maxX - minX,
+    sy = maxY - minY,
+    sz = maxZ - minZ;
   return {
     min: { x: minX, y: minY, z: minZ },
     max: { x: maxX, y: maxY, z: maxZ },

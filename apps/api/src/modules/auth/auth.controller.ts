@@ -10,21 +10,12 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import type { AuthSessionDto } from '@viewmark/contracts';
-import {
-  loginSchema,
-  registerSchema,
-  type LoginInput,
-  type RegisterInput,
-} from '@viewmark/shared';
+import { loginSchema, registerSchema, type LoginInput, type RegisterInput } from '@viewmark/shared';
 import type { Request, Response } from 'express';
 
 import { ZodValidationPipe } from '../../common/zod.pipe';
 import { AuthGuard } from './auth.guard';
-import {
-  AuthService,
-  SESSION_COOKIE_NAME,
-  type AuthenticatedRequestContext,
-} from './auth.service';
+import { AuthService, SESSION_COOKIE_NAME, type AuthenticatedRequestContext } from './auth.service';
 
 /**
  * Cookies are HTTP-only + SameSite=Lax + Secure in production. With the
@@ -33,11 +24,7 @@ import {
  * assume the deployment terminates TLS in front of both apps under one
  * hostname, so the cookie is set with `secure: true`.
  */
-function setSessionCookie(
-  res: Response,
-  token: string,
-  expiresAt: Date,
-): void {
+function setSessionCookie(res: Response, token: string, expiresAt: Date): void {
   res.cookie(SESSION_COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: 'lax',
@@ -60,7 +47,10 @@ type ReqWithUser = Request & { user?: AuthenticatedRequestContext };
 
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly auth: AuthService) {}
+  constructor(
+    private readonly auth: AuthService,
+    private readonly guard: AuthGuard,
+  ) {}
 
   @Post('register')
   async register(
@@ -85,13 +75,11 @@ export class AuthController {
 
   @Post('logout')
   @HttpCode(204)
-  async logout(
-    @Req() req: ReqWithUser,
-    @Res({ passthrough: true }) res: Response,
-  ): Promise<void> {
+  async logout(@Req() req: ReqWithUser, @Res({ passthrough: true }) res: Response): Promise<void> {
     // Don't require a valid session for logout — clearing the cookie should
     // always succeed so the user can recover from a server-side revocation.
-    const sessionId = req.user?.sessionId ?? null;
+    const session = await this.guard.tryResolve(req);
+    const sessionId = session?.sessionId ?? null;
     await this.auth.logout(sessionId);
     clearSessionCookie(res);
   }

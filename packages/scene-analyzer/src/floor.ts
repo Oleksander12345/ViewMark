@@ -48,12 +48,12 @@ export function detectFloor(
   const sceneMinY = analysis.bounds?.min.y ?? 0;
 
   const bounded = analysis.perMesh.filter(
-    (m): m is PerMeshEntry & { bounds: NonNullable<PerMeshEntry['bounds']> } =>
-      Boolean(m.bounds),
+    (m): m is PerMeshEntry & { bounds: NonNullable<PerMeshEntry['bounds']> } => Boolean(m.bounds),
   );
 
   const candidates = bounded.filter((m) => {
-    const heightOK = m.bounds.size.y <= thresholds.flatHeightMax;
+    // Converted vertex positions can drift by a few micrometers at the cutoff.
+    const heightOK = m.bounds.size.y <= thresholds.flatHeightMax + 1e-5;
     const areaOK = m.bounds.size.x * m.bounds.size.z >= thresholds.flatAreaMin;
     const lowEnough = m.bounds.min.y - sceneMinY <= thresholds.nearSceneMinYWithin;
     return heightOK && areaOK && lowEnough;

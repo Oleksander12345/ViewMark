@@ -42,6 +42,8 @@ import {
   type SceneObject,
 } from '@viewmark/scene';
 
+import { MeshoptSimplifier } from 'meshoptimizer';
+
 import {
   openGlb,
   listMeshInstances,
@@ -68,8 +70,6 @@ import {
   type OptimizerWarning,
 } from './optimize';
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
-
 /** Thrown when the streaming reader can't handle a GLB; caller falls back. */
 export class StreamingUnsupportedError extends Error {
   constructor(reason: string) {
@@ -78,11 +78,66 @@ export class StreamingUnsupportedError extends Error {
   }
 }
 
-const SUPPORTED_MIME: Record<string, { mime: 'image/png' | 'image/jpeg' | 'image/webp'; ext: string }> = {
+const SUPPORTED_MIME: Record<
+  string,
+  { mime: 'image/png' | 'image/jpeg' | 'image/webp'; ext: string }
+> = {
   'image/png': { mime: 'image/png', ext: 'png' },
   'image/jpeg': { mime: 'image/jpeg', ext: 'jpg' },
   'image/webp': { mime: 'image/webp', ext: 'webp' },
 };
+
+/** Floor on the per-scene decimation ratio (matches the buffered path). */
+const MIN_DECIMATION_RATIO = 0.05;
+
+/** Geometry of one merged bucket — what `mergeBucket` returns / `decimateBucket` reduces. */
+type BucketGeometry = {
+  positions: Float32Array;
+  uvs: Float32Array | null;
+  indices: Uint32Array;
+  vertexCount: number;
+  triangleCount: number;
+  bounds: Bounds;
+};
+
+/**
+ * meshopt-decimate a merged bucket toward `ratio` of its triangles, then compact
+ * away the vertices the simplification dropped so the chunk carries no orphans
+ * (otherwise decimation would shrink the index buffer but keep every position).
+ * Requires `MeshoptSimplifier.ready`. Returns the input unchanged when there's
+ * nothing to gain.
+ */
+function decimateBucket(m: BucketGeometry, ratio: number, error: number): BucketGeometry {
+  const target = Math.max(3, Math.floor((m.indices.length * ratio) / 3) * 3);
+  if (target >= m.indices.length) return m;
+  const [simplified] = MeshoptSimplifier.simplify(m.indices, m.positions, 3, target, error);
+  if (simplified.length >= m.indices.length) return m;
+
+  const remap = new Map<number, number>();
+  const newIndices = new Uint32Array(simplified.length);
+  const posList: number[] = [];
+  const uvList: number[] | null = m.uvs ? [] : null;
+  for (let i = 0; i < simplified.length; i++) {
+    const old = simplified[i]!;
+    let n = remap.get(old);
+    if (n === undefined) {
+      n = remap.size;
+      remap.set(old, n);
+      posList.push(m.positions[old * 3]!, m.positions[old * 3 + 1]!, m.positions[old * 3 + 2]!);
+      if (uvList && m.uvs) uvList.push(m.uvs[old * 2]!, m.uvs[old * 2 + 1]!);
+    }
+    newIndices[i] = n;
+  }
+  const positions = new Float32Array(posList);
+  return {
+    positions,
+    uvs: uvList ? new Float32Array(uvList) : null,
+    indices: newIndices,
+    vertexCount: remap.size,
+    triangleCount: Math.floor(newIndices.length / 3),
+    bounds: computeBoundsFromPositions(positions),
+  };
+}
 
 /** Lightweight per-primitive record built in Pass A — no geometry. */
 type PrimDesc = {
@@ -112,10 +167,16 @@ export async function optimizeGlbFileStreaming(
     const warnings: OptimizerWarning[] = [];
 
     if (json.animations?.length) {
-      warnings.push({ code: 'animation.unsupported', message: `${json.animations.length} animation(s) dropped — v1 viewer is static.` });
+      warnings.push({
+        code: 'animation.unsupported',
+        message: `${json.animations.length} animation(s) dropped — v1 viewer is static.`,
+      });
     }
     if (json.skins?.length) {
-      warnings.push({ code: 'skinning.unsupported', message: `${json.skins.length} skin(s) dropped — v1 viewer has no skeleton support.` });
+      warnings.push({
+        code: 'skinning.unsupported',
+        message: `${json.skins.length} skin(s) dropped — v1 viewer has no skeleton support.`,
+      });
     }
 
     // ── Material + texture registry (from JSON; texture bytes read via fd) ──
@@ -129,7 +190,10 @@ export async function optimizeGlbFileStreaming(
       if (!mesh) continue;
       for (const prim of mesh.primitives ?? []) {
         if (prim.attributes?.POSITION == null) {
-          warnings.push({ code: 'geometry.skipped', message: 'Primitive without POSITION attribute skipped.' });
+          warnings.push({
+            code: 'geometry.skipped',
+            message: 'Primitive without POSITION attribute skipped.',
+          });
           continue;
         }
         if (!isStreamablePrimitive(json, prim)) {
@@ -140,14 +204,17 @@ export async function optimizeGlbFileStreaming(
           warnings.push({ code: 'geometry.skipped', message: 'Empty primitive skipped.' });
           continue;
         }
-        const idxCount =
-          prim.indices != null ? json.accessors[prim.indices].count : vertexCount;
+        const idxCount = prim.indices != null ? json.accessors[prim.indices].count : vertexCount;
         const mm = positionMinMax(json, prim);
         const worldBounds = mm
           ? worldBoundsFromLocalMinMax(mm.min, mm.max, inst.worldMatrix)
-          : computeBoundsFromPositions(transformPositions(await readPositions(fd, view, prim), inst.worldMatrix));
+          : computeBoundsFromPositions(
+              transformPositions(await readPositions(fd, view, prim), inst.worldMatrix),
+            );
         const materialId =
-          prim.material != null ? materialIdByIndex.get(prim.material) ?? defaultMaterialId : defaultMaterialId;
+          prim.material != null
+            ? (materialIdByIndex.get(prim.material) ?? defaultMaterialId)
+            : defaultMaterialId;
         descs.push({
           prim,
           worldMatrix: inst.worldMatrix,
@@ -162,18 +229,28 @@ export async function optimizeGlbFileStreaming(
     }
 
     const totalTriangles = descs.reduce((s, d) => s + d.triangleCount, 0);
-    if (options.decimate !== false && totalTriangles > (options.decimate?.targetTriangles ?? DEFAULT_DECIMATION_TARGET)) {
+    const decimateTarget =
+      options.decimate === false
+        ? Infinity
+        : (options.decimate?.targetTriangles ?? DEFAULT_DECIMATION_TARGET);
+    const decimateError = options.decimate === false ? 0 : (options.decimate?.error ?? 0.05);
+    // Per-bucket decimation toward a global ratio, so the whole scene lands near
+    // the triangle budget. Unlike the buffered path's global weld+simplify, the
+    // buckets concatenate primitives without welding, so it's a touch less
+    // effective at primitive seams — but it never holds the whole scene.
+    const decimateRatio =
+      totalTriangles > decimateTarget
+        ? Math.max(MIN_DECIMATION_RATIO, decimateTarget / totalTriangles)
+        : 1;
+    if (decimateRatio < 1) {
       warnings.push({
-        code: 'decimation.skipped-streaming',
-        message: `Streaming path does not decimate (${totalTriangles.toLocaleString('en-US')} triangles) — relying on per-chunk LOD. Use the buffered path for global decimation.`,
+        code: 'geometry.decimated',
+        message: `Decimated ${totalTriangles.toLocaleString('en-US')} triangles by ~${Math.round((1 - decimateRatio) * 100)}% per chunk toward the ${decimateTarget.toLocaleString('en-US')} budget.`,
       });
     }
 
     const lodConfig = resolveLodConfig(options.lod);
-    if (lodConfig) {
-      const { MeshoptSimplifier } = await import('meshoptimizer');
-      await MeshoptSimplifier.ready;
-    }
+    if (lodConfig || decimateRatio < 1) await MeshoptSimplifier.ready;
 
     const sceneBounds = descs.length ? unionBounds(descs.map((d) => d.bounds)) : unionBounds([]);
 
@@ -205,28 +282,38 @@ export async function optimizeGlbFileStreaming(
         merged.push({ positions, uvs, indices, vertexCount: d.vertexCount });
         perPrimBounds.push(computeBoundsFromPositions(positions));
       }
+      // Decimate the merged bucket toward the global budget (no-op when
+      // decimateRatio === 1). `geom` is what actually lands in the chunk.
       const m = mergeBucket(merged);
+      const geom = decimateRatio < 1 ? decimateBucket(m, decimateRatio, decimateError) : m;
       const id = `chunk_${String(nextChunkIdx++).padStart(5, '0')}`;
-      chunks.set(
-        id,
-        encodeChunk({
-          positions: m.positions,
-          normals: null,
-          uvs: m.uvs,
-          indices: m.indices,
-          quantize: true,
-          lodIndices: lodConfig ? buildLodIndices(m.positions, m.indices, lodConfig) : undefined,
-        }),
-      );
+      const encoded = encodeChunk({
+        positions: geom.positions,
+        normals: null,
+        uvs: geom.uvs,
+        indices: geom.indices,
+        quantize: true,
+        lodIndices: lodConfig
+          ? buildLodIndices(geom.positions, geom.indices, lodConfig)
+          : undefined,
+      });
+      // Stream the chunk straight to the caller's sink when provided so the
+      // output set never accumulates in RAM (flat peak); otherwise retain it.
+      if (options.onChunk) await options.onChunk(id, encoded);
+      else chunks.set(id, encoded);
       chunkRefs.push({
         id,
         uri: `chunks/${id}.bin`,
-        bounds: m.bounds,
-        vertexCount: m.vertexCount,
-        triangleCount: m.triangleCount,
+        bounds: geom.bounds,
+        vertexCount: geom.vertexCount,
+        triangleCount: geom.triangleCount,
         materialId,
       });
-      bucket.forEach((d, i) => {
+      // Stats reflect the geometry that actually ships (post-decimation), so the
+      // manifest's totals match the chunks. Objects keep per-primitive bounds for
+      // picking but carry no triangle count of their own.
+      for (let i = 0; i < bucket.length; i++) {
+        const d = bucket[i]!;
         objects.push({
           id: `obj_${nextObjectIdx++}`,
           ...(d.nodeName ? { name: d.nodeName } : {}),
@@ -234,10 +321,10 @@ export async function optimizeGlbFileStreaming(
           ...(d.meshName ? { meshName: d.meshName } : {}),
           bounds: perPrimBounds[i]!,
         });
-        stats.meshCount += 1;
-        stats.vertexCount += d.vertexCount;
-        stats.triangleCount += d.triangleCount;
-      });
+      }
+      stats.meshCount += bucket.length;
+      stats.vertexCount += geom.vertexCount;
+      stats.triangleCount += geom.triangleCount;
     };
 
     for (const [materialId, groupDescs] of groups) {
@@ -256,7 +343,8 @@ export async function optimizeGlbFileStreaming(
       await flush(bucket, materialId);
     }
 
-    const bounds = chunkRefs.length > 0 ? unionBounds(chunkRefs.map((c) => c.bounds)) : unionBounds([]);
+    const bounds =
+      chunkRefs.length > 0 ? unionBounds(chunkRefs.map((c) => c.bounds)) : unionBounds([]);
     const manifest: SceneManifest = {
       version: CURRENT_MANIFEST_VERSION,
       generator: options.generator ?? '@viewmark/scene-optimizer@0.1.0',
@@ -311,27 +399,52 @@ async function buildRegistry(
 ): Promise<{
   materials: VmMaterial[];
   materialIdByIndex: Map<number, string>;
-  textures: Map<string, { id: string; bytes: Uint8Array; mimeType: 'image/png' | 'image/jpeg' | 'image/webp'; ext: string }>;
+  textures: Map<
+    string,
+    {
+      id: string;
+      bytes: Uint8Array;
+      mimeType: 'image/png' | 'image/jpeg' | 'image/webp';
+      ext: string;
+    }
+  >;
 }> {
   const json: GltfJson = view.json;
   const materials: VmMaterial[] = [{ id: 'mat_default', baseColorFactor: [0.8, 0.8, 0.8, 1] }];
   const materialIdByIndex = new Map<number, string>();
-  const textures = new Map<string, { id: string; bytes: Uint8Array; mimeType: 'image/png' | 'image/jpeg' | 'image/webp'; ext: string }>();
+  const textures = new Map<
+    string,
+    {
+      id: string;
+      bytes: Uint8Array;
+      mimeType: 'image/png' | 'image/jpeg' | 'image/webp';
+      ext: string;
+    }
+  >();
   const textureByImage = new Map<number, { id: string; ext: string }>();
   let nextTexIdx = 0;
 
-  const extractTexture = async (imageIdx: number, label: string): Promise<{ id: string; ext: string } | null> => {
+  const extractTexture = async (
+    imageIdx: number,
+    label: string,
+  ): Promise<{ id: string; ext: string } | null> => {
     const cached = textureByImage.get(imageIdx);
     if (cached) return cached;
     const image = json.images?.[imageIdx];
     if (!image) return null;
     const support = SUPPORTED_MIME[image.mimeType];
     if (!support) {
-      warnings.push({ code: 'texture.unsupported-mime', message: `Material "${label}" base-color texture skipped: unsupported MIME "${image.mimeType || 'unknown'}".` });
+      warnings.push({
+        code: 'texture.unsupported-mime',
+        message: `Material "${label}" base-color texture skipped: unsupported MIME "${image.mimeType || 'unknown'}".`,
+      });
       return null;
     }
     if (image.bufferView == null) {
-      warnings.push({ code: 'texture.missing-image', message: `Material "${label}" base-color texture had no embedded image data.` });
+      warnings.push({
+        code: 'texture.missing-image',
+        message: `Material "${label}" base-color texture had no embedded image data.`,
+      });
       return null;
     }
     const bv = json.bufferViews[image.bufferView];
@@ -354,7 +467,9 @@ async function buildRegistry(
     const label = gMat.name || id;
     const pbr = gMat.pbrMetallicRoughness ?? {};
     const bc = pbr.baseColorFactor as number[] | undefined;
-    const baseColorFactor: VmMaterial['baseColorFactor'] = bc ? [bc[0]!, bc[1]!, bc[2]!, bc[3]!] : undefined;
+    const baseColorFactor: VmMaterial['baseColorFactor'] = bc
+      ? [bc[0]!, bc[1]!, bc[2]!, bc[3]!]
+      : undefined;
 
     let textureFields = {};
     const bct = pbr.baseColorTexture;
@@ -371,7 +486,13 @@ async function buildRegistry(
         }
       }
     }
-    materials.push({ id, name: gMat.name || undefined, ...(baseColorFactor ? { baseColorFactor } : {}), ...textureFields });
+    materials.push({
+      id,
+      name: gMat.name || undefined,
+      ...(gMat.doubleSided === true ? { doubleSided: true } : {}),
+      ...(baseColorFactor ? { baseColorFactor } : {}),
+      ...textureFields,
+    });
   }
 
   return { materials, materialIdByIndex, textures };

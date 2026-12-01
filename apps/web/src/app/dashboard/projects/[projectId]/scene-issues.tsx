@@ -1,11 +1,8 @@
 'use client';
 
 import type { SceneIssueDto } from '@viewmark/contracts';
-import type {
-  SceneIssueSeverity,
-  SceneIssueSource,
-  SceneIssueStatus,
-} from '@viewmark/shared';
+import type { SceneIssueSeverity, SceneIssueSource, SceneIssueStatus } from '@viewmark/shared';
+import Link from 'next/link';
 import { useMemo, useState } from 'react';
 
 import { api } from '@/lib/api';
@@ -19,6 +16,7 @@ import {
 } from '@/lib/intelligence';
 
 type Props = {
+  projectId: string;
   modelVersionId: string | null;
   issues: SceneIssueDto[];
   onIssuesChanged: (next: SceneIssueDto[]) => void;
@@ -65,7 +63,7 @@ const GROUP_META: Record<IssueGroupKey, { label: string; text: string }> = {
  * severity. The `ai.summary` issue lives in its own card above this
  * section and is dropped by `groupIssuesBySeverity` here.
  */
-export function SceneIssuesSection({ modelVersionId, issues, onIssuesChanged }: Props) {
+export function SceneIssuesSection({ projectId, modelVersionId, issues, onIssuesChanged }: Props) {
   const [filters, setFilters] = useState<IssueFilters>(DEFAULT_ISSUE_FILTERS);
 
   const visible = useMemo(() => filterIssues(issues, filters), [issues, filters]);
@@ -76,10 +74,7 @@ export function SceneIssuesSection({ modelVersionId, issues, onIssuesChanged }: 
     (i) => !(i.source === 'AI' && i.type === 'ai.summary'),
   ).length;
 
-  async function applyAction(
-    action: 'resolve' | 'ignore' | 'reopen',
-    issueId: string,
-  ) {
+  async function applyAction(action: 'resolve' | 'ignore' | 'reopen', issueId: string) {
     const fn =
       action === 'resolve'
         ? api.resolveSceneIssue
@@ -91,16 +86,13 @@ export function SceneIssuesSection({ modelVersionId, issues, onIssuesChanged }: 
   }
 
   return (
-    <section
-      aria-label="Design QA"
-      className="vm-card vm-card-body"
-    >
+    <section aria-label="Design QA" className="vm-card vm-card-body">
       <header className="flex flex-wrap items-baseline justify-between gap-3">
         <div>
           <h2 className="vm-section-title">Design QA</h2>
           <p className="vm-section-hint">
-            Issues detected by the deterministic scene analyzer. The AI
-            Review Summary is shown separately above.
+            Rules flag areas that may need inspection. Resolve, Ignore and Reopen update the review
+            status. To change geometry, upload a new model version.
           </p>
         </div>
         {modelVersionId ? (
@@ -141,7 +133,11 @@ export function SceneIssuesSection({ modelVersionId, issues, onIssuesChanged }: 
                     <ul className="mt-2 space-y-2">
                       {rows.map((issue) => (
                         <li key={issue.id}>
-                          <IssueRow issue={issue} onAction={applyAction} />
+                          <IssueRow
+                            issue={issue}
+                            previewHref={`/dashboard/projects/${projectId}/preview?version=${issue.modelVersionId}&issue=${issue.id}`}
+                            onAction={applyAction}
+                          />
                         </li>
                       ))}
                     </ul>
@@ -255,9 +251,11 @@ function GroupHeading({ kind, count }: { kind: IssueGroupKey; count: number }) {
 
 function IssueRow({
   issue,
+  previewHref,
   onAction,
 }: {
   issue: SceneIssueDto;
+  previewHref: string;
   onAction: (action: 'resolve' | 'ignore' | 'reopen', id: string) => Promise<void>;
 }) {
   return (
@@ -290,6 +288,11 @@ function IssueRow({
           <IssueDetails issue={issue} />
         </div>
         <div className="flex shrink-0 flex-col gap-1">
+          {issue.position ? (
+            <Link href={previewHref} className="vm-btn-ghost">
+              Show in Preview
+            </Link>
+          ) : null}
           {issue.status !== 'RESOLVED' ? (
             <button onClick={() => onAction('resolve', issue.id)} className="vm-btn-ghost">
               Resolve
