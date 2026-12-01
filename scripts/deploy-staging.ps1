@@ -12,6 +12,7 @@ $ErrorActionPreference = 'Stop'
 $repository = 'Oleksander12345/ViewMark'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $composeFile = Join-Path $repoRoot 'docker-compose.staging.yml'
+$observabilityFile = Join-Path $repoRoot 'docker-compose.observability.yml'
 $preservedImage = $env:VIEWMARK_STAGING_IMAGE
 $preservedEnvFileSetting = $env:COMPOSE_DISABLE_ENV_FILE
 
@@ -28,7 +29,7 @@ function Invoke-StagingDocker {
 }
 
 function Invoke-StagingCompose {
-    Invoke-StagingDocker compose --project-name viewmark-staging --file $composeFile @args
+    Invoke-StagingDocker compose --project-name viewmark-staging --file $composeFile --file $observabilityFile @args
 }
 
 Push-Location -LiteralPath $repoRoot
@@ -76,6 +77,7 @@ try {
         Invoke-StagingCompose run --rm --no-deps migrate pnpm --filter '@viewmark/db' exec prisma migrate status
     }
 
+    Invoke-StagingCompose up --detach --wait --wait-timeout 120 observability
     Invoke-StagingCompose up --detach --wait --wait-timeout 120 api worker web
 
     $direct = Invoke-RestMethod -Uri 'http://127.0.0.1:21400/readiness' -TimeoutSec 5

@@ -1,5 +1,6 @@
 import { runAiSummary, type AiSummaryProvider } from '@viewmark/ai-summary';
 import { recordProcessingEvent, type PrismaClient } from '@viewmark/db';
+import type { TraceCarrier } from '@viewmark/observability';
 import { parseManifest } from '@viewmark/scene';
 import { runSceneAnalysis } from '@viewmark/scene-analyzer';
 import { runScenePackageBuild } from '@viewmark/scene-optimizer';
@@ -31,6 +32,7 @@ import { prepareGltfArchive } from './gltf-archive';
 export type ModelProcessingJobData = {
   modelVersionId: string;
   processingJobId: string;
+  traceContext?: TraceCarrier;
 };
 
 /** Which lane this worker runs in. The normal lane hands heavy jobs off to the

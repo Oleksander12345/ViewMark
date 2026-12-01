@@ -3,14 +3,21 @@ import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
+import { startTelemetry } from '@viewmark/observability';
 
 import { AppModule } from './app.module';
 import { useApiBodyParsers } from './common/body-parsers';
+import { observeHttp } from './common/observability';
 
 async function bootstrap() {
+  startTelemetry('viewmark-api');
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     bodyParser: false,
   });
+  if (process.env.VIEWMARK_METRICS_ENABLED === '1' || process.env.VIEWMARK_OTLP_ENDPOINT) {
+    app.use(observeHttp);
+    app.enableShutdownHooks();
+  }
 
   // Parse `Cookie:` headers into `req.cookies` so AuthGuard can read the
   // session cookie without a custom regex.

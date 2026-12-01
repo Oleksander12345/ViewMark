@@ -1,5 +1,6 @@
 import { createAiSummaryProvider } from '@viewmark/ai-summary';
 import { prisma, startProcessingHeartbeat } from '@viewmark/db';
+import { startTelemetry, stopTelemetry } from '@viewmark/observability';
 import {
   buildRedisConnectionOptions,
   describeRedisConnection,
@@ -15,6 +16,7 @@ import {
   type ProcessModelLane,
   type ProcessModelResult,
 } from './jobs/process-model';
+import { observeWorkerJob, startWorkerMetrics } from './observability';
 
 export type StartWorkerOptions = {
   /** BullMQ queue to consume. */
@@ -67,6 +69,8 @@ function buildStorage(): ReturnType<typeof createStorageFromEnv> {
 export function startModelProcessingWorker(
   opts: StartWorkerOptions,
 ): Worker<ModelProcessingJobData> {
+  startTelemetry('viewmark-worker');
+  const metrics = startWorkerMetrics();
   const storage = buildStorage();
   const aiSummary = createAiSummaryProvider(process.env);
 
@@ -85,21 +89,22 @@ export function startModelProcessingWorker(
 
   const worker = new Worker<ModelProcessingJobData, ProcessModelResult>(
     opts.queueName,
-    async (job: Job<ModelProcessingJobData>) => {
-      const heartbeat = startProcessingHeartbeat(prisma, job.data.processingJobId, heartbeatMs);
-      try {
-        return await processModelJob({
-          job,
-          prisma,
-          storage,
-          aiSummary,
-          lane: opts.lane,
-          enqueueToHeavyLane: opts.enqueueToHeavyLane,
-        });
-      } finally {
-        heartbeat.stop();
-      }
-    },
+    async (job: Job<ModelProcessingJobData>) =>
+      observeWorkerJob(job, opts.queueName, async () => {
+        const heartbeat = startProcessingHeartbeat(prisma, job.data.processingJobId, heartbeatMs);
+        try {
+          return await processModelJob({
+            job,
+            prisma,
+            storage,
+            aiSummary,
+            lane: opts.lane,
+            enqueueToHeavyLane: opts.enqueueToHeavyLane,
+          });
+        } finally {
+          heartbeat.stop();
+        }
+      }),
     {
       connection: redisConnection(),
       concurrency: opts.concurrency,
@@ -156,6 +161,8 @@ export function startModelProcessingWorker(
   const shutdown = async () => {
     console.log(`[${opts.tag}] shutting down...`);
     await worker.close();
+    metrics?.close();
+    await stopTelemetry();
     await prisma.$disconnect();
     process.exit(0);
   };

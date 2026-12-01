@@ -8,6 +8,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import type { ProcessingCapacityDto } from '@viewmark/contracts';
 import { recordProcessingEvent } from '@viewmark/db';
+import { captureTraceContext } from '@viewmark/observability';
 import {
   ALL_QUEUE_NAMES,
   buildRedisConnectionOptions,
@@ -21,6 +22,7 @@ import {
   type RedisConnectionOptions,
 } from '@viewmark/shared';
 
+import { observeQueueDepth } from '../../common/observability';
 import { getModelProcessingQueue, getQueue, type ProcessingQueueJobData } from '../../common/queue';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -169,9 +171,14 @@ export class ProcessingService implements OnModuleInit, OnModuleDestroy {
     });
 
     try {
+      const traceContext = captureTraceContext();
       await getQueue(this.conn, route.queue).add(
         route.jobName,
-        { modelVersionId, processingJobId: job.id } satisfies ProcessingQueueJobData,
+        {
+          modelVersionId,
+          processingJobId: job.id,
+          ...(traceContext && { traceContext }),
+        } satisfies ProcessingQueueJobData,
         {
           jobId: queueJobId,
           attempts: route.attempts,
@@ -238,6 +245,7 @@ export class ProcessingService implements OnModuleInit, OnModuleDestroy {
       };
       return this.cacheDecision(decision).catch(() => decision);
     }
+    observeQueueDepth(depth);
 
     const accepting = computeQueueAccepting(
       depth,

@@ -11,8 +11,8 @@ x-runtime-env: &runtime-env
   REDIS_PORT: 6379
   STORAGE_PROVIDER: local
   LOCAL_STORAGE_DIR: /var/lib/viewmark
-  LOCAL_STORAGE_PUBLIC_URL: http://localhost:21300/api/storage
-  LOCAL_STORAGE_UPLOAD_URL: http://localhost:21300/api/local-upload
+  LOCAL_STORAGE_PUBLIC_URL: http://localhost:${VIEWMARK_WEB_PORT:-21300}/api/storage
+  LOCAL_STORAGE_UPLOAD_URL: http://localhost:${VIEWMARK_WEB_PORT:-21300}/api/local-upload
 
 services:
   postgres:
@@ -51,10 +51,10 @@ services:
     command: ['pnpm', '--filter', '@viewmark/api', 'start']
     environment:
       <<: *runtime-env
-      CORS_ORIGIN: http://localhost:21300
+      CORS_ORIGIN: http://localhost:${VIEWMARK_WEB_PORT:-21300}
     volumes:
       - storage:/var/lib/viewmark
-    ports: ['127.0.0.1:21400:4000']
+    ports: ['127.0.0.1:${VIEWMARK_API_PORT:-21400}:4000']
     depends_on:
       postgres:
         condition: service_healthy
@@ -86,7 +86,7 @@ services:
   web:
     <<: *runtime
     command: ['pnpm', '--filter', '@viewmark/web', 'start']
-    ports: ['127.0.0.1:21300:3000']
+    ports: ['127.0.0.1:${VIEWMARK_WEB_PORT:-21300}:3000']
     depends_on:
       api:
         condition: service_healthy
