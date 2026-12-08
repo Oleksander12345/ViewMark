@@ -19,6 +19,7 @@
     "@viewmark/ai-summary": "workspace:*",
     "@viewmark/contracts": "workspace:*",
     "@viewmark/db": "workspace:*",
+    "@viewmark/observability": "workspace:*",
     "@viewmark/scene-analyzer": "workspace:*",
     "@viewmark/shared": "workspace:*",
     "@viewmark/storage": "workspace:*",

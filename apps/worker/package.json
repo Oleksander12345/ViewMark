@@ -16,6 +16,7 @@
     "@viewmark/ai-summary": "workspace:*",
     "@viewmark/converter-core": "workspace:^",
     "@viewmark/db": "workspace:*",
+    "@viewmark/observability": "workspace:*",
     "@viewmark/scene": "workspace:*",
     "@viewmark/scene-analyzer": "workspace:*",
     "@viewmark/scene-optimizer": "workspace:*",

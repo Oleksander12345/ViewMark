@@ -1,4 +1,5 @@
 import { Queue } from 'bullmq';
+import type { TraceCarrier } from '@viewmark/observability';
 import { JOB_NAMES, QUEUE_NAMES, type RedisConnectionOptions } from '@viewmark/shared';
 
 export { JOB_NAMES, QUEUE_NAMES };
@@ -7,6 +8,7 @@ export { JOB_NAMES, QUEUE_NAMES };
 export type ProcessingQueueJobData = {
   modelVersionId: string;
   processingJobId: string;
+  traceContext?: TraceCarrier;
 };
 
 // Back-compat aliases (existing call sites / tests).

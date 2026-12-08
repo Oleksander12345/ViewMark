@@ -1,5 +1,6 @@
 import 'dotenv/config';
 
+import { captureTraceContext } from '@viewmark/observability';
 import { Queue } from 'bullmq';
 import {
   JOB_NAMES,
@@ -21,13 +22,17 @@ function makeHeavyLaneProducer(): (data: ModelProcessingJobData) => Promise<void
     connection: redisConnection(),
   });
   return async (data) => {
-    await heavyQueue.add(JOB_NAMES.PROCESS_MODEL, data, {
-      jobId: processingQueueJobId('MODEL_PROCESSING', data.modelVersionId),
-      attempts: route.attempts,
-      backoff: { type: 'exponential', delay: route.backoffDelayMs },
-      removeOnComplete: 200,
-      removeOnFail: 500,
-    });
+    await heavyQueue.add(
+      JOB_NAMES.PROCESS_MODEL,
+      { ...data, traceContext: captureTraceContext() ?? data.traceContext },
+      {
+        jobId: processingQueueJobId('MODEL_PROCESSING', data.modelVersionId),
+        attempts: route.attempts,
+        backoff: { type: 'exponential', delay: route.backoffDelayMs },
+        removeOnComplete: 200,
+        removeOnFail: 500,
+      },
+    );
   };
 }
 

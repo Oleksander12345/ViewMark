@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 
 import { HealthController } from './common/health.controller';
+import { ApiTelemetryLifecycle, MetricsController } from './common/observability';
 
 import { AiSummaryModule } from './modules/ai-summary/ai-summary.module';
 import { AuthModule } from './modules/auth/auth.module';
@@ -18,7 +19,8 @@ import { StorageModule } from './modules/storage/storage.module';
 import { WorkspacesModule } from './modules/workspaces/workspaces.module';
 
 @Module({
-  controllers: [HealthController],
+  controllers: [HealthController, MetricsController],
+  providers: [ApiTelemetryLifecycle],
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
     PrismaModule,
