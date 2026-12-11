@@ -2,6 +2,7 @@ import { PrismaClient } from '@prisma/client';
 
 export * from '@prisma/client';
 export * from './processing-events';
+export * from './processing-context';
 export * from './heartbeat';
 
 declare global {

@@ -7,8 +7,13 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { ProcessingCapacityDto } from '@viewmark/contracts';
-import { recordProcessingEvent } from '@viewmark/db';
-import { captureTraceContext } from '@viewmark/observability';
+import {
+  processingContextFor,
+  processingDatabaseScope,
+  recordProcessingEvent,
+  type ProcessingContext,
+} from '@viewmark/db';
+import { captureTraceContext, processingLog } from '@viewmark/observability';
 import {
   ALL_QUEUE_NAMES,
   buildRedisConnectionOptions,
@@ -112,6 +117,25 @@ export class ProcessingService implements OnModuleInit, OnModuleDestroy {
   async enqueueForModelVersion(
     modelVersionId: string,
     sourceFormat: ModelSourceFormat,
+    actorId?: string,
+  ): Promise<{ processingJobId: string; queueJobId: string; type: ProcessingJobType }> {
+    const operation = processingContextFor(modelVersionId, actorId);
+    return processingDatabaseScope.run({ context: operation, observe: processingLog }, async () => {
+      try {
+        const result = await this.enqueue(modelVersionId, sourceFormat, operation);
+        processingLog('api.processing.accepted', { ...operation, job_type: result.type });
+        return result;
+      } catch (error) {
+        processingLog('api.processing.enqueue_failed', operation, true);
+        throw error;
+      }
+    });
+  }
+
+  private async enqueue(
+    modelVersionId: string,
+    sourceFormat: ModelSourceFormat,
+    operation: ProcessingContext,
   ): Promise<{ processingJobId: string; queueJobId: string; type: ProcessingJobType }> {
     const route = routeForFormat(sourceFormat);
     const type = route.jobType;
@@ -177,6 +201,8 @@ export class ProcessingService implements OnModuleInit, OnModuleDestroy {
         {
           modelVersionId,
           processingJobId: job.id,
+          processId: operation.process_id,
+          ...(operation.actor_id && { actorCorrelationId: operation.actor_id }),
           ...(traceContext && { traceContext }),
         } satisfies ProcessingQueueJobData,
         {

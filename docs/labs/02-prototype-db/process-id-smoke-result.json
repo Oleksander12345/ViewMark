@@ -1,0 +1,90 @@
+{
+  "transport": "Redis/BullMQ",
+  "process_id": "cef449c1a90163f364471cbbcab32cc05e372acd3f40164b4cbb7c8395ad57c6",
+  "actor_id": "a6523dca4da614d7aa12ec34e44f62ea5a160cce189bea04c4de76c2b8c1cbaf",
+  "fixture_bytes": 544,
+  "worker_outcome": "READY",
+  "events": [
+    {
+      "service": "api",
+      "event": "db.processing_event.create",
+      "lifecycle_event": "queued",
+      "outcome": "success",
+      "process_id": "cef449c1a90163f364471cbbcab32cc05e372acd3f40164b4cbb7c8395ad57c6",
+      "ts": "2026-12-11T12:08:39.545Z"
+    },
+    {
+      "service": "api",
+      "event": "api.processing.accepted",
+      "process_id": "cef449c1a90163f364471cbbcab32cc05e372acd3f40164b4cbb7c8395ad57c6",
+      "ts": "2026-12-11T12:08:39.548Z"
+    },
+    {
+      "service": "worker",
+      "event": "db.processing_event.create",
+      "lifecycle_event": "started",
+      "outcome": "success",
+      "process_id": "cef449c1a90163f364471cbbcab32cc05e372acd3f40164b4cbb7c8395ad57c6",
+      "ts": "2026-12-11T12:08:39.558Z"
+    },
+    {
+      "service": "worker",
+      "event": "db.processing_event.create",
+      "lifecycle_event": "analysis_started",
+      "outcome": "success",
+      "process_id": "cef449c1a90163f364471cbbcab32cc05e372acd3f40164b4cbb7c8395ad57c6",
+      "ts": "2026-12-11T12:08:39.572Z"
+    },
+    {
+      "service": "worker",
+      "event": "db.processing_event.create",
+      "lifecycle_event": "analysis_completed",
+      "outcome": "success",
+      "process_id": "cef449c1a90163f364471cbbcab32cc05e372acd3f40164b4cbb7c8395ad57c6",
+      "ts": "2026-12-11T12:08:39.611Z"
+    },
+    {
+      "service": "worker",
+      "event": "db.processing_event.create",
+      "lifecycle_event": "package_started",
+      "outcome": "success",
+      "process_id": "cef449c1a90163f364471cbbcab32cc05e372acd3f40164b4cbb7c8395ad57c6",
+      "ts": "2026-12-11T12:08:39.613Z"
+    },
+    {
+      "service": "worker",
+      "event": "db.processing_event.create",
+      "lifecycle_event": "package_completed",
+      "outcome": "success",
+      "process_id": "cef449c1a90163f364471cbbcab32cc05e372acd3f40164b4cbb7c8395ad57c6",
+      "ts": "2026-12-11T12:08:39.657Z"
+    },
+    {
+      "service": "worker",
+      "event": "db.processing_event.create",
+      "lifecycle_event": "ready",
+      "outcome": "success",
+      "process_id": "cef449c1a90163f364471cbbcab32cc05e372acd3f40164b4cbb7c8395ad57c6",
+      "ts": "2026-12-11T12:08:39.677Z"
+    },
+    {
+      "service": "worker",
+      "event": "worker.job.finished",
+      "outcome": "READY",
+      "process_id": "cef449c1a90163f364471cbbcab32cc05e372acd3f40164b4cbb7c8395ad57c6",
+      "ts": "2026-12-11T12:08:39.677Z"
+    }
+  ],
+  "postgres": [
+    {
+      "eventType": "queued",
+      "status": "QUEUED",
+      "process_and_actor_match": true
+    },
+    {
+      "eventType": "ready",
+      "status": "READY",
+      "process_and_actor_match": true
+    }
+  ]
+}

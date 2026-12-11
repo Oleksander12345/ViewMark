@@ -32,6 +32,8 @@ import { prepareGltfArchive } from './gltf-archive';
 export type ModelProcessingJobData = {
   modelVersionId: string;
   processingJobId: string;
+  processId?: string;
+  actorCorrelationId?: string;
   traceContext?: TraceCarrier;
 };
 
@@ -260,7 +262,7 @@ export async function processModelJob({
           queueName: heavyQueueName,
         });
         try {
-          await enqueueToHeavyLane({ modelVersionId, processingJobId });
+          await enqueueToHeavyLane(job.data);
         } catch {
           // DB row is QUEUED with queueName=heavy → the reconciler re-enqueues it
           // to the heavy lane. Don't fail the job over a transient enqueue error.

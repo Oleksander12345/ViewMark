@@ -8,6 +8,8 @@ export { JOB_NAMES, QUEUE_NAMES };
 export type ProcessingQueueJobData = {
   modelVersionId: string;
   processingJobId: string;
+  processId?: string;
+  actorCorrelationId?: string;
   traceContext?: TraceCarrier;
 };
 

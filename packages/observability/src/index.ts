@@ -76,3 +76,9 @@ export function telemetryLog(event: string, attributes: Attributes, failed = fal
     context: context.active(),
   });
 }
+
+export function processingLog(event: string, attributes: Attributes, failed = false): void {
+  const write = failed ? console.error : console.log;
+  write(JSON.stringify({ ...attributes, event, ts: new Date().toISOString() }));
+  telemetryLog(event, attributes, failed);
+}
