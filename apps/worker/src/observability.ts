@@ -1,3 +1,4 @@
+import { processingContextFor, processingDatabaseScope } from '@viewmark/db';
 import {
   Counter,
   createRegistry,
@@ -5,7 +6,7 @@ import {
   Histogram,
   SpanKind,
   SpanStatusCode,
-  telemetryLog,
+  processingLog,
   trace,
 } from '@viewmark/observability';
 import type { Job } from 'bullmq';
@@ -52,6 +53,10 @@ export async function observeWorkerJob(
   queue: string,
   run: () => Promise<ProcessModelResult>,
 ): Promise<ProcessModelResult> {
+  const operation = {
+    process_id: job.data.processId ?? processingContextFor(job.data.modelVersionId).process_id,
+    ...(job.data.actorCorrelationId && { actor_id: job.data.actorCorrelationId }),
+  };
   const attributes = {
     'messaging.system': 'bullmq',
     'messaging.destination.name': queue,
@@ -71,7 +76,10 @@ export async function observeWorkerJob(
           queueTime.observe({ queue }, Math.max(0, Date.now() - job.timestamp) / 1000);
         }
         try {
-          const result = await run();
+          const result = await processingDatabaseScope.run(
+            { context: operation, observe: processingLog },
+            run,
+          );
           outcome = result.status;
           return result;
         } finally {
@@ -81,9 +89,9 @@ export async function observeWorkerJob(
           span.setAttribute('viewmark.job.outcome', outcome);
           const failed = outcome === 'FAILED' || outcome === 'REQUIRES_ATTENTION';
           if (failed) span.setStatus({ code: SpanStatusCode.ERROR });
-          telemetryLog(
+          processingLog(
             'worker.job.finished',
-            { ...attributes, outcome, duration_ms: duration },
+            { ...attributes, ...operation, outcome, duration_ms: duration },
             failed,
           );
           span.end();

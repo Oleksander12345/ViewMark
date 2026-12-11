@@ -87,7 +87,11 @@ describe('ModelVersionsService.completeUpload ZIP classification', () => {
     expect(prisma.modelVersion.update).not.toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ sourceFormat: 'GLTF_ARCHIVE' }) }),
     );
-    expect(processing.enqueueForModelVersion).toHaveBeenCalledWith('mv_zip', 'MAX_ARCHIVE');
+    expect(processing.enqueueForModelVersion).toHaveBeenCalledWith(
+      'mv_zip',
+      'MAX_ARCHIVE',
+      undefined,
+    );
     expect(result.sourceFormat).toBe('MAX_ARCHIVE');
   });
 
@@ -100,20 +104,33 @@ describe('ModelVersionsService.completeUpload ZIP classification', () => {
       where: { id: 'mv_zip' },
       data: { sourceFormat: 'GLTF_ARCHIVE' },
     });
-    expect(processing.enqueueForModelVersion).toHaveBeenCalledWith('mv_zip', 'GLTF_ARCHIVE');
+    expect(processing.enqueueForModelVersion).toHaveBeenCalledWith(
+      'mv_zip',
+      'GLTF_ARCHIVE',
+      undefined,
+    );
     expect(result.sourceFormat).toBe('GLTF_ARCHIVE');
   });
 
   it('reclassifies an obj zip as OBJ_ARCHIVE and enqueues dcc conversion', async () => {
     const { service, prisma, processing } = makeService('obj');
 
-    const result = await service.completeUpload('workspace_zip', 'project_zip', 'mv_zip');
+    const result = await service.completeUpload(
+      'workspace_zip',
+      'project_zip',
+      'mv_zip',
+      'user_zip',
+    );
 
     expect(prisma.modelVersion.update).toHaveBeenCalledWith({
       where: { id: 'mv_zip' },
       data: { sourceFormat: 'OBJ_ARCHIVE' },
     });
-    expect(processing.enqueueForModelVersion).toHaveBeenCalledWith('mv_zip', 'OBJ_ARCHIVE');
+    expect(processing.enqueueForModelVersion).toHaveBeenCalledWith(
+      'mv_zip',
+      'OBJ_ARCHIVE',
+      'user_zip',
+    );
     expect(result.sourceFormat).toBe('OBJ_ARCHIVE');
   });
 

@@ -79,6 +79,7 @@ export class ModelVersionsService {
     workspaceId: string,
     projectId: string,
     file: UploadedModelFile,
+    actorId?: string,
   ): Promise<ModelVersionDto> {
     const project = await this.projects.get(workspaceId, projectId);
     const { sourceFormat, extension } = this.files.validateModelUpload(file);
@@ -86,7 +87,11 @@ export class ModelVersionsService {
     const updated = await this.uploads.reserve(project.id, sourceFormat, extension, file);
     await this.files.storeOriginal(updated.originalKey, file);
 
-    await this.processing.enqueueForModelVersion(updated.id, sourceFormat as ModelSourceFormat);
+    await this.processing.enqueueForModelVersion(
+      updated.id,
+      sourceFormat as ModelSourceFormat,
+      actorId,
+    );
 
     // Re-read to surface the latest status the enqueue step set (QUEUED).
     const final = await this.prisma.modelVersion.findUnique({ where: { id: updated.id } });
@@ -131,6 +136,7 @@ export class ModelVersionsService {
     workspaceId: string,
     projectId: string,
     modelVersionId: string,
+    actorId?: string,
   ): Promise<ModelVersionDto> {
     const project = await this.projects.get(workspaceId, projectId);
     const mv = await this.prisma.modelVersion.findUnique({ where: { id: modelVersionId } });
@@ -182,7 +188,7 @@ export class ModelVersionsService {
     }
 
     await this.processing.assertCapacityAvailable();
-    await this.processing.enqueueForModelVersion(mv.id, sourceFormat);
+    await this.processing.enqueueForModelVersion(mv.id, sourceFormat, actorId);
 
     const final = await this.prisma.modelVersion.findUnique({ where: { id: mv.id } });
     return toDto(final ?? mv);

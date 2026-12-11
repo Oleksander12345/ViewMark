@@ -76,8 +76,8 @@ export class ModelVersionsController {
     @Param('projectId') projectId: string,
     @Param('modelVersionId') modelVersionId: string,
   ) {
-    const { workspaceId } = await this.auth.resolve();
-    return this.modelVersions.completeUpload(workspaceId, projectId, modelVersionId);
+    const { workspaceId, userId } = await this.auth.resolve();
+    return this.modelVersions.completeUpload(workspaceId, projectId, modelVersionId, userId);
   }
 
   @Post('projects/:projectId/model-versions/upload')
@@ -91,13 +91,18 @@ export class ModelVersionsController {
     @UploadedFile() file: MulterFile | undefined,
   ) {
     if (!file) throw new BadRequestException('Missing file upload (field "file")');
-    const { workspaceId } = await this.auth.resolve();
-    return this.modelVersions.upload(workspaceId, projectId, {
-      buffer: file.buffer,
-      originalName: file.originalname,
-      mimeType: file.mimetype,
-      size: file.size,
-    });
+    const { workspaceId, userId } = await this.auth.resolve();
+    return this.modelVersions.upload(
+      workspaceId,
+      projectId,
+      {
+        buffer: file.buffer,
+        originalName: file.originalname,
+        mimeType: file.mimetype,
+        size: file.size,
+      },
+      userId,
+    );
   }
 
   @Get('model-versions/:modelVersionId')
