@@ -1,0 +1,13 @@
+{
+  "browser": "159.0.8154.58",
+  "fixture_bytes": 544,
+  "checks": [
+    "upload",
+    "ready",
+    "share",
+    "guest_glb",
+    "surface_pin",
+    "reply_from_separate_guest",
+    "comment_and_reply_after_reload"
+  ]
+}

@@ -30,7 +30,8 @@
     "check:policy": "node scripts/check-repository-policy.mjs",
     "test:quality": "node --test scripts/quality.test.mjs",
     "coverage:routing": "node scripts/run-routing-coverage.mjs",
-    "test:ci": "pnpm -r --workspace-concurrency=1 run test"
+    "test:ci": "pnpm -r --workspace-concurrency=1 run test",
+    "test:all": "node scripts/test-all.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
