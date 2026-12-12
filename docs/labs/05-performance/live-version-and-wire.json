@@ -1,0 +1,86 @@
+{
+  "baseline": "8e9985391131185330ddd17fc58c0b9bdf90bd9c",
+  "candidate_fingerprint": "0dba8a829a51d6190515e5e0a1505ca5b76c08c3",
+  "wires": [
+    {
+      "stage": "baseline",
+      "fixture": "atrium",
+      "leg": "proxy",
+      "wire": {
+        "encoding": "identity",
+        "wire_bytes": 8728,
+        "decoded_sha256": "5871f0696fd0ee267a53991bde676080e00db42a72693aa318a181412adc2803"
+      }
+    },
+    {
+      "stage": "baseline",
+      "fixture": "atrium",
+      "leg": "direct",
+      "wire": {
+        "encoding": "identity",
+        "wire_bytes": 8728,
+        "decoded_sha256": "5871f0696fd0ee267a53991bde676080e00db42a72693aa318a181412adc2803"
+      }
+    },
+    {
+      "stage": "baseline",
+      "fixture": "stress",
+      "leg": "proxy",
+      "wire": {
+        "encoding": "identity",
+        "wire_bytes": 8806608,
+        "decoded_sha256": "a932b9ed9a1d7fbae2beacd4fe58da181269842ee764309a08c298eadaa47d06"
+      }
+    },
+    {
+      "stage": "baseline",
+      "fixture": "stress",
+      "leg": "direct",
+      "wire": {
+        "encoding": "identity",
+        "wire_bytes": 8806608,
+        "decoded_sha256": "a932b9ed9a1d7fbae2beacd4fe58da181269842ee764309a08c298eadaa47d06"
+      }
+    },
+    {
+      "stage": "candidate",
+      "fixture": "atrium",
+      "leg": "proxy",
+      "wire": {
+        "encoding": "identity",
+        "wire_bytes": 8728,
+        "decoded_sha256": "5871f0696fd0ee267a53991bde676080e00db42a72693aa318a181412adc2803"
+      }
+    },
+    {
+      "stage": "candidate",
+      "fixture": "atrium",
+      "leg": "direct",
+      "wire": {
+        "encoding": "identity",
+        "wire_bytes": 8728,
+        "decoded_sha256": "5871f0696fd0ee267a53991bde676080e00db42a72693aa318a181412adc2803"
+      }
+    },
+    {
+      "stage": "candidate",
+      "fixture": "stress",
+      "leg": "proxy",
+      "wire": {
+        "encoding": "gzip",
+        "wire_bytes": 347546,
+        "decoded_sha256": "a932b9ed9a1d7fbae2beacd4fe58da181269842ee764309a08c298eadaa47d06"
+      }
+    },
+    {
+      "stage": "candidate",
+      "fixture": "stress",
+      "leg": "direct",
+      "wire": {
+        "encoding": "gzip",
+        "wire_bytes": 347546,
+        "decoded_sha256": "a932b9ed9a1d7fbae2beacd4fe58da181269842ee764309a08c298eadaa47d06"
+      }
+    }
+  ]
+}
