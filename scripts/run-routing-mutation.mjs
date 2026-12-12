@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, symlink, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, realpath, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const sandbox = await mkdtemp(join(tmpdir(), 'viewmark-routing-mutation-'));
 const shared = join(root, 'packages', 'shared');
+// The pnpm shim resolves relative paths from the junction on Windows.
+const vitest = await realpath(join(shared, 'node_modules', 'vitest', 'vitest.mjs'));
 
 await mkdir(join(sandbox, 'src'));
 await mkdir(join(sandbox, 'test'));
@@ -21,7 +23,12 @@ await symlink(
 
 await writeFile(
   join(sandbox, 'package.json'),
-  '{"private":true,"scripts":{"test":"vitest run test/routing.test.ts --pool=forks --poolOptions.forks.singleFork"}}\n',
+  JSON.stringify({
+    private: true,
+    scripts: {
+      test: `node "${vitest}" run test/routing.test.ts --pool=forks --poolOptions.forks.singleFork`,
+    },
+  }) + '\n',
 );
 await writeFile(
   join(sandbox, 'stryker.config.json'),
