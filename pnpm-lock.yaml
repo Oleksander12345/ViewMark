@@ -62,6 +62,9 @@ importers:
       '@viewmark/storage':
         specifier: workspace:*
         version: link:../../packages/storage
+      '@viewmark/viewer-assets':
+        specifier: workspace:*
+        version: link:../../packages/viewer-assets
       bcryptjs:
         specifier: ^2.4.3
         version: 2.4.3
@@ -581,6 +584,22 @@ importers:
       '@aws-sdk/s3-request-presigner':
         specifier: ^3.600.0
         version: 3.1048.0
+    devDependencies:
+      '@types/node':
+        specifier: ^20.11.0
+        version: 20.19.41
+      typescript:
+        specifier: ^5.4.5
+        version: 5.9.3
+      vitest:
+        specifier: ^1.6.0
+        version: 1.6.1(@types/node@20.19.41)
+
+  packages/viewer-assets:
+    dependencies:
+      '@viewmark/contracts':
+        specifier: workspace:*
+        version: link:../contracts
     devDependencies:
       '@types/node':
         specifier: ^20.11.0

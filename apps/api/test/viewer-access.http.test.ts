@@ -10,12 +10,12 @@ import { CurrentUserService } from '../src/modules/auth/current-user.service';
 import { WorkspaceAccessService } from '../src/modules/auth/workspace-access.service';
 import { CommentsController } from '../src/modules/comments/comments.controller';
 import { CommentsService } from '../src/modules/comments/comments.service';
-import { FilesService } from '../src/modules/files/files.service';
 import { PrismaService } from '../src/modules/prisma/prisma.service';
 import { ProjectsService } from '../src/modules/projects/projects.service';
 import { PreviewController } from '../src/modules/share-links/preview.controller';
 import { ShareLinksController } from '../src/modules/share-links/share-links.controller';
 import { ShareLinksService } from '../src/modules/share-links/share-links.service';
+import type { ViewerAssetStorage } from '@viewmark/viewer-assets';
 
 const model = {
   id: 'scene-v2',
@@ -85,9 +85,9 @@ const db = {
   commentReply: { create: vi.fn() },
 };
 const files = {
-  exists: vi.fn(() => true),
-  read: vi.fn(() => ({ body: Readable.from(['asset']), size: 5 })),
-};
+  exists: vi.fn(() => Promise.resolve(true)),
+  read: vi.fn(() => Promise.resolve({ body: Readable.from(['asset']), size: 5 })),
+} satisfies ViewerAssetStorage;
 const resolveSession = vi.fn((id: string) => {
   if (id !== 'owner' && id !== 'other') return null;
   return { userId: id, activeWorkspaceId: `${id}-workspace` };
@@ -119,12 +119,7 @@ Reflect.defineMetadata(
 
 const prisma = db as unknown as PrismaService;
 const comments = new CommentsService(prisma);
-const viewers = new ShareLinksService(
-  prisma,
-  new ProjectsService(prisma),
-  comments,
-  files as unknown as FilesService,
-);
+const viewers = new ShareLinksService(prisma, new ProjectsService(prisma), comments, files);
 
 @Module({
   controllers: [PreviewController, ShareLinksController, CommentsController],
@@ -146,6 +141,7 @@ describe('viewer access over HTTP with isolated DB and storage fixtures', () => 
   const preview = '/projects/project/preview';
   const asset = `${preview}/assets/${model.id}/model.glb`;
   const review = '/share-links/review';
+  const guestAsset = `${review}/assets/${model.id}/model.glb`;
   const commentBody = { body: 'Move the light', position: { x: 1, y: 2, z: 3 } };
 
   beforeAll(async () => {
@@ -198,6 +194,43 @@ describe('viewer access over HTTP with isolated DB and storage fixtures', () => 
     expect((await request(`${preview}?version=foreign`, 'owner')).status).toBe(404);
     expect(files.read).not.toHaveBeenCalled();
     expect(files.exists).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['gzip', 'gzip'],
+    ['gzip;q=0, identity', null],
+    ['gzip;q=0.5, identity;q=1', null],
+  ])('streams the same GLB bytes for Accept-Encoding: %s', async (accept, encoding) => {
+    const glb = Buffer.alloc(1024 ** 2, 7);
+    Buffer.from('glTF').copy(glb);
+    files.read.mockResolvedValueOnce({ body: Readable.from([glb]), size: glb.length });
+
+    const result = await fetch(`${origin}${guestAsset}`, {
+      headers: { 'Accept-Encoding': accept },
+    });
+
+    expect(result.status).toBe(200);
+    expect(result.headers.get('content-encoding')).toBe(encoding);
+    expect(result.headers.get('content-length')).toBe(encoding ? null : String(glb.length));
+    expect(result.headers.get('vary')).toContain('Accept-Encoding');
+    expect(result.headers.get('cache-control')).toBe('private, no-store');
+    expect(result.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(Buffer.from(await result.arrayBuffer()).equals(glb)).toBe(true);
+  });
+
+  it('preserves identity transfer for a small GLB and scene-package files', async () => {
+    const headers = { 'Accept-Encoding': 'gzip' };
+    const small = await fetch(`${origin}${guestAsset}`, { headers });
+    expect(small.headers.get('content-encoding')).toBeNull();
+    expect(await small.text()).toBe('asset');
+
+    const manifest = Buffer.alloc(2 * 1024 ** 2, 32);
+    files.read.mockResolvedValueOnce({ body: Readable.from([manifest]), size: manifest.length });
+    const packageAsset = await fetch(`${origin}${review}/assets/${model.id}/scene/manifest.json`, {
+      headers,
+    });
+    expect(packageAsset.headers.get('content-encoding')).toBeNull();
+    expect((await packageAsset.arrayBuffer()).byteLength).toBe(manifest.length);
   });
 
   it('reports pending preview without fetching the model', async () => {

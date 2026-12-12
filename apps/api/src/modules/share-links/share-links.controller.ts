@@ -10,9 +10,12 @@ import {
   Patch,
   Post,
   Query,
+  Req,
+  Res,
   UseGuards,
 } from '@nestjs/common';
 import { createShareLinkSchema, type CreateShareLinkInput } from '@viewmark/shared';
+import type { Request, Response } from 'express';
 
 import { ZodValidationPipe } from '../../common/zod.pipe';
 import { AuthGuard } from '../auth/auth.guard';
@@ -74,8 +77,19 @@ export class ShareLinksController {
     @Param('shareId') shareId: string,
     @Param('modelVersionId') modelVersionId: string,
     @Param('0') path: string,
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
   ) {
-    return this.shareLinks.readShareAsset(shareId, modelVersionId, path);
+    const encoding =
+      request.method === 'GET' &&
+      !request.get('Range') &&
+      request.acceptsEncodings('gzip', 'identity') === 'gzip'
+        ? 'gzip'
+        : 'identity';
+    const asset = await this.shareLinks.readShareAsset(shareId, modelVersionId, path, encoding);
+    response.vary('Accept-Encoding');
+    if (asset.encoding === 'gzip') response.setHeader('Content-Encoding', 'gzip');
+    return asset.file;
   }
 
   /**

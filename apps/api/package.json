@@ -23,6 +23,7 @@
     "@viewmark/scene-analyzer": "workspace:*",
     "@viewmark/shared": "workspace:*",
     "@viewmark/storage": "workspace:*",
+    "@viewmark/viewer-assets": "workspace:*",
     "bcryptjs": "^2.4.3",
     "bullmq": "^5.8.0",
     "cookie-parser": "^1.4.6",
