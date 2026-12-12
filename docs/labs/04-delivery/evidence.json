@@ -1,0 +1,157 @@
+{
+  "main_at_packaging": {
+    "sha": "8e9985391131185330ddd17fc58c0b9bdf90bd9c",
+    "protected": true,
+    "ci": "https://github.com/Oleksander12345/ViewMark/actions/runs/48959076413"
+  },
+  "red_pr_merge_block": {
+    "observed_utc": "2026-12-12T10:04:21.679691+00:00",
+    "pull_request": "https://github.com/Oleksander12345/ViewMark/pull/10",
+    "head_sha": "bbadf93b57179f4a047d0cdace722ca7e5de2ccc",
+    "base_sha": "8e9985391131185330ddd17fc58c0b9bdf90bd9c",
+    "state_when_observed": "OPEN",
+    "merge_state_when_observed": "BLOCKED",
+    "mergeability_without_policy": "MERGEABLE",
+    "draft": false,
+    "final_state": "CLOSED",
+    "merged": false,
+    "protection": {
+      "admins": true,
+      "checks": [
+        {
+          "app_id": 15368,
+          "context": "quality"
+        },
+        {
+          "app_id": 15368,
+          "context": "docker"
+        }
+      ],
+      "strict": true
+    },
+    "ci": "https://github.com/Oleksander12345/ViewMark/actions/runs/48961008048",
+    "jobs": [
+      {
+        "name": "quality",
+        "conclusion": "failure",
+        "databaseId": 150589958723,
+        "url": "https://github.com/Oleksander12345/ViewMark/actions/runs/48961008048/job/150589958723"
+      },
+      {
+        "name": "docker",
+        "conclusion": "skipped",
+        "databaseId": 150590080971,
+        "url": "https://github.com/Oleksander12345/ViewMark/actions/runs/48961008048/job/150590080971"
+      }
+    ],
+    "failed_step": "Repository and squash commit policy",
+    "policy_error": "PR title must follow Conventional Commits (squash merge policy).",
+    "policy_exit": 1
+  },
+  "historical_loopback_cd": {
+    "public": false,
+    "events": [
+      {
+        "utc": "2026-12-01T10:47:36.6956768+00:00",
+        "outcome": "DeployStarted",
+        "revision": "3e3d25b01bee2349aa270016bcb816d351b565a6",
+        "runId": "46628303774",
+        "previousSha": "552e85bc2de282d2159c63a9a8640fb2364b8c81"
+      },
+      {
+        "utc": "2026-12-01T10:50:52.6425637+00:00",
+        "outcome": "Deployed",
+        "revision": "3e3d25b01bee2349aa270016bcb816d351b565a6",
+        "runId": "46628303774",
+        "observedSha": "3e3d25b01bee2349aa270016bcb816d351b565a6",
+        "directReady": true,
+        "proxyReady": true
+      },
+      {
+        "utc": "2026-12-01T10:51:04.9750636+00:00",
+        "outcome": "AlreadyDeployed",
+        "revision": "3e3d25b01bee2349aa270016bcb816d351b565a6",
+        "runId": "46628303774",
+        "observedSha": "3e3d25b01bee2349aa270016bcb816d351b565a6",
+        "directReady": true,
+        "proxyReady": true
+      }
+    ]
+  },
+  "public_https_smoke": {
+    "deployment": "manual",
+    "observed_at_utc": "2026-12-12T12:35:51.6756457+00:00",
+    "funnel_node": "viewmark-lab4-staging",
+    "scope": "Public HTTPS",
+    "image": "sha256:ce3a36ff7803552cef589d0778a2c5514b36ef715bc44a956a7ad2756eb1e533",
+    "checks": {
+      "browser": "159.0.8154.58",
+      "version_url": "https://viewmark-lab4-staging.tail788e0e.ts.net/api/version",
+      "version_status": 200,
+      "sha": "8e9985391131185330ddd17fc58c0b9bdf90bd9c",
+      "guest_url": "https://viewmark-lab4-staging.tail788e0e.ts.net/viewer/WvCoShdwRw07Za87?engine=babylon",
+      "viewer_status": 200,
+      "glb_status": 200,
+      "glb_bytes": 544,
+      "canvas_visible": true,
+      "anonymous": true
+    }
+  },
+  "migration_entrypoint_shell_test": {
+    "mode": "stubbed pnpm, no database",
+    "checks": [
+      {
+        "name": "check_only",
+        "exit": 0,
+        "commands": [
+          "--filter @viewmark/db exec prisma migrate status"
+        ]
+      },
+      {
+        "name": "wrong_sha",
+        "exit": 64,
+        "commands": []
+      },
+      {
+        "name": "invalid_mode",
+        "exit": 64,
+        "commands": []
+      },
+      {
+        "name": "approved_start",
+        "exit": 0,
+        "commands": [
+          "db:migrate:deploy",
+          "--filter @viewmark/db exec prisma migrate status"
+        ]
+      },
+      {
+        "name": "migration_failure",
+        "exit": 17,
+        "commands": [
+          "db:migrate:deploy"
+        ]
+      }
+    ]
+  },
+  "open_checks": [
+    {
+      "id": "public_cd_new_sha",
+      "status": "open"
+    },
+    {
+      "id": "blue_green_rejected_candidate_keeps_active_release",
+      "status": "open"
+    },
+    {
+      "id": "live_migration_at_release_start",
+      "status": "open"
+    }
+  ],
+  "raw_evidence_sha256": {
+    "merge_block": "fcb65eaf5f6a1fecd813c5822bc673424576f7a93ddb8e242ba27f6d1a6b499e",
+    "loopback_cd": "37b580feae296109605e5251355baec7fed0acc2814f90bf82a4b9fb7d393993",
+    "public_smoke": "1ac4a73309422f2dfd4a289febc492ceb3adc33dfb090f6ab558171850dbf870",
+    "schema_shell_test": "ae8ed127f2ed997c51cdd3549a609d63c1b77e5a8abad20c217730490330c649"
+  }
+}
