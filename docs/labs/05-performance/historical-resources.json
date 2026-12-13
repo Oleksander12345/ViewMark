@@ -1,0 +1,1342 @@
+[
+  {
+    "stage": "baseline",
+    "fixture": "atrium",
+    "repeat": 1,
+    "service": "api",
+    "cpu_ms": 602.177,
+    "peak_node_rss_mib": 179.7109,
+    "samples": [
+      {
+        "containerUptimeSec": 10931.93,
+        "cgroupCpuUsec": 41469121.0,
+        "maxNodeRssKiB": 182336.0
+      },
+      {
+        "containerUptimeSec": 10932.35,
+        "cgroupCpuUsec": 41689028.0,
+        "maxNodeRssKiB": 182976.0
+      },
+      {
+        "containerUptimeSec": 10932.73,
+        "cgroupCpuUsec": 42045957.0,
+        "maxNodeRssKiB": 184024.0
+      },
+      {
+        "containerUptimeSec": 10932.83,
+        "cgroupCpuUsec": 42071298.0,
+        "maxNodeRssKiB": 184024.0
+      }
+    ]
+  },
+  {
+    "stage": "baseline",
+    "fixture": "atrium",
+    "repeat": 1,
+    "service": "web",
+    "cpu_ms": 393.587,
+    "peak_node_rss_mib": 110.6406,
+    "samples": [
+      {
+        "containerUptimeSec": 10931.94,
+        "cgroupCpuUsec": 37511658.0,
+        "maxNodeRssKiB": 109296.0
+      },
+      {
+        "containerUptimeSec": 10932.37,
+        "cgroupCpuUsec": 37673526.0,
+        "maxNodeRssKiB": 110192.0
+      },
+      {
+        "containerUptimeSec": 10932.74,
+        "cgroupCpuUsec": 37875628.0,
+        "maxNodeRssKiB": 113296.0
+      },
+      {
+        "containerUptimeSec": 10932.84,
+        "cgroupCpuUsec": 37905245.0,
+        "maxNodeRssKiB": 113296.0
+      }
+    ]
+  },
+  {
+    "stage": "baseline",
+    "fixture": "atrium",
+    "repeat": 2,
+    "service": "api",
+    "cpu_ms": 564.564,
+    "peak_node_rss_mib": 193.7773,
+    "samples": [
+      {
+        "containerUptimeSec": 10935.47,
+        "cgroupCpuUsec": 44126198.0,
+        "maxNodeRssKiB": 198044.0
+      },
+      {
+        "containerUptimeSec": 10935.85,
+        "cgroupCpuUsec": 44372836.0,
+        "maxNodeRssKiB": 198428.0
+      },
+      {
+        "containerUptimeSec": 10936.23,
+        "cgroupCpuUsec": 44690762.0,
+        "maxNodeRssKiB": 197924.0
+      }
+    ]
+  },
+  {
+    "stage": "baseline",
+    "fixture": "atrium",
+    "repeat": 2,
+    "service": "web",
+    "cpu_ms": 331.591,
+    "peak_node_rss_mib": 116.7656,
+    "samples": [
+      {
+        "containerUptimeSec": 10935.49,
+        "cgroupCpuUsec": 38485098.0,
+        "maxNodeRssKiB": 118032.0
+      },
+      {
+        "containerUptimeSec": 10935.88,
+        "cgroupCpuUsec": 38651537.0,
+        "maxNodeRssKiB": 118672.0
+      },
+      {
+        "containerUptimeSec": 10936.25,
+        "cgroupCpuUsec": 38816689.0,
+        "maxNodeRssKiB": 119568.0
+      }
+    ]
+  },
+  {
+    "stage": "baseline",
+    "fixture": "atrium",
+    "repeat": 3,
+    "service": "api",
+    "cpu_ms": 536.49,
+    "peak_node_rss_mib": 193.5352,
+    "samples": [
+      {
+        "containerUptimeSec": 10938.53,
+        "cgroupCpuUsec": 46560437.0,
+        "maxNodeRssKiB": 198052.0
+      },
+      {
+        "containerUptimeSec": 10938.98,
+        "cgroupCpuUsec": 46875093.0,
+        "maxNodeRssKiB": 198180.0
+      },
+      {
+        "containerUptimeSec": 10939.33,
+        "cgroupCpuUsec": 47096927.0,
+        "maxNodeRssKiB": 198180.0
+      }
+    ]
+  },
+  {
+    "stage": "baseline",
+    "fixture": "atrium",
+    "repeat": 3,
+    "service": "web",
+    "cpu_ms": 312.838,
+    "peak_node_rss_mib": 129.5156,
+    "samples": [
+      {
+        "containerUptimeSec": 10938.55,
+        "cgroupCpuUsec": 39219782.0,
+        "maxNodeRssKiB": 125840.0
+      },
+      {
+        "containerUptimeSec": 10938.99,
+        "cgroupCpuUsec": 39383752.0,
+        "maxNodeRssKiB": 128784.0
+      },
+      {
+        "containerUptimeSec": 10939.32,
+        "cgroupCpuUsec": 39532620.0,
+        "maxNodeRssKiB": 132624.0
+      }
+    ]
+  },
+  {
+    "stage": "baseline",
+    "fixture": "stress",
+    "repeat": 1,
+    "service": "api",
+    "cpu_ms": 5716.41,
+    "peak_node_rss_mib": 220.7852,
+    "samples": [
+      {
+        "containerUptimeSec": 11117.85,
+        "cgroupCpuUsec": 56861274.0,
+        "maxNodeRssKiB": 198564.0
+      },
+      {
+        "containerUptimeSec": 11118.33,
+        "cgroupCpuUsec": 57276628.0,
+        "maxNodeRssKiB": 202788.0
+      },
+      {
+        "containerUptimeSec": 11118.73,
+        "cgroupCpuUsec": 57634538.0,
+        "maxNodeRssKiB": 211748.0
+      },
+      {
+        "containerUptimeSec": 11119.27,
+        "cgroupCpuUsec": 58019852.0,
+        "maxNodeRssKiB": 216740.0
+      },
+      {
+        "containerUptimeSec": 11119.7,
+        "cgroupCpuUsec": 58377936.0,
+        "maxNodeRssKiB": 217124.0
+      },
+      {
+        "containerUptimeSec": 11120.1,
+        "cgroupCpuUsec": 58727241.0,
+        "maxNodeRssKiB": 217124.0
+      },
+      {
+        "containerUptimeSec": 11120.57,
+        "cgroupCpuUsec": 59038006.0,
+        "maxNodeRssKiB": 222756.0
+      },
+      {
+        "containerUptimeSec": 11121.04,
+        "cgroupCpuUsec": 59414792.0,
+        "maxNodeRssKiB": 225828.0
+      },
+      {
+        "containerUptimeSec": 11121.48,
+        "cgroupCpuUsec": 59772477.0,
+        "maxNodeRssKiB": 225828.0
+      },
+      {
+        "containerUptimeSec": 11121.89,
+        "cgroupCpuUsec": 60018522.0,
+        "maxNodeRssKiB": 225828.0
+      },
+      {
+        "containerUptimeSec": 11122.38,
+        "cgroupCpuUsec": 60307108.0,
+        "maxNodeRssKiB": 226084.0
+      },
+      {
+        "containerUptimeSec": 11122.92,
+        "cgroupCpuUsec": 60767028.0,
+        "maxNodeRssKiB": 225956.0
+      },
+      {
+        "containerUptimeSec": 11123.32,
+        "cgroupCpuUsec": 61047614.0,
+        "maxNodeRssKiB": 225956.0
+      },
+      {
+        "containerUptimeSec": 11123.79,
+        "cgroupCpuUsec": 61361396.0,
+        "maxNodeRssKiB": 225828.0
+      },
+      {
+        "containerUptimeSec": 11124.24,
+        "cgroupCpuUsec": 61666842.0,
+        "maxNodeRssKiB": 225828.0
+      },
+      {
+        "containerUptimeSec": 11124.68,
+        "cgroupCpuUsec": 61953186.0,
+        "maxNodeRssKiB": 225828.0
+      },
+      {
+        "containerUptimeSec": 11125.11,
+        "cgroupCpuUsec": 62250484.0,
+        "maxNodeRssKiB": 225828.0
+      },
+      {
+        "containerUptimeSec": 11125.52,
+        "cgroupCpuUsec": 62546436.0,
+        "maxNodeRssKiB": 225828.0
+      },
+      {
+        "containerUptimeSec": 11125.77,
+        "cgroupCpuUsec": 62577684.0,
+        "maxNodeRssKiB": 225828.0
+      }
+    ]
+  },
+  {
+    "stage": "baseline",
+    "fixture": "stress",
+    "repeat": 1,
+    "service": "web",
+    "cpu_ms": 5636.092,
+    "peak_node_rss_mib": 157.4453,
+    "samples": [
+      {
+        "containerUptimeSec": 11117.85,
+        "cgroupCpuUsec": 47097762.0,
+        "maxNodeRssKiB": 122216.0
+      },
+      {
+        "containerUptimeSec": 11118.37,
+        "cgroupCpuUsec": 47503604.0,
+        "maxNodeRssKiB": 142184.0
+      },
+      {
+        "containerUptimeSec": 11118.82,
+        "cgroupCpuUsec": 47902446.0,
+        "maxNodeRssKiB": 139316.0
+      },
+      {
+        "containerUptimeSec": 11119.32,
+        "cgroupCpuUsec": 48468021.0,
+        "maxNodeRssKiB": 142524.0
+      },
+      {
+        "containerUptimeSec": 11119.74,
+        "cgroupCpuUsec": 48888743.0,
+        "maxNodeRssKiB": 131328.0
+      },
+      {
+        "containerUptimeSec": 11120.14,
+        "cgroupCpuUsec": 49205883.0,
+        "maxNodeRssKiB": 133148.0
+      },
+      {
+        "containerUptimeSec": 11120.57,
+        "cgroupCpuUsec": 49575918.0,
+        "maxNodeRssKiB": 141092.0
+      },
+      {
+        "containerUptimeSec": 11121.03,
+        "cgroupCpuUsec": 49865788.0,
+        "maxNodeRssKiB": 142696.0
+      },
+      {
+        "containerUptimeSec": 11121.46,
+        "cgroupCpuUsec": 50200598.0,
+        "maxNodeRssKiB": 146032.0
+      },
+      {
+        "containerUptimeSec": 11121.88,
+        "cgroupCpuUsec": 50438723.0,
+        "maxNodeRssKiB": 146032.0
+      },
+      {
+        "containerUptimeSec": 11122.43,
+        "cgroupCpuUsec": 50682081.0,
+        "maxNodeRssKiB": 147696.0
+      },
+      {
+        "containerUptimeSec": 11122.85,
+        "cgroupCpuUsec": 50918562.0,
+        "maxNodeRssKiB": 150256.0
+      },
+      {
+        "containerUptimeSec": 11123.27,
+        "cgroupCpuUsec": 51111864.0,
+        "maxNodeRssKiB": 137928.0
+      },
+      {
+        "containerUptimeSec": 11123.75,
+        "cgroupCpuUsec": 51430065.0,
+        "maxNodeRssKiB": 161224.0
+      },
+      {
+        "containerUptimeSec": 11124.19,
+        "cgroupCpuUsec": 51695597.0,
+        "maxNodeRssKiB": 138740.0
+      },
+      {
+        "containerUptimeSec": 11124.61,
+        "cgroupCpuUsec": 52115777.0,
+        "maxNodeRssKiB": 133076.0
+      },
+      {
+        "containerUptimeSec": 11125.02,
+        "cgroupCpuUsec": 52309873.0,
+        "maxNodeRssKiB": 144468.0
+      },
+      {
+        "containerUptimeSec": 11125.45,
+        "cgroupCpuUsec": 52600707.0,
+        "maxNodeRssKiB": 131064.0
+      },
+      {
+        "containerUptimeSec": 11125.76,
+        "cgroupCpuUsec": 52733854.0,
+        "maxNodeRssKiB": 141816.0
+      }
+    ]
+  },
+  {
+    "stage": "baseline",
+    "fixture": "stress",
+    "repeat": 2,
+    "service": "api",
+    "cpu_ms": 4895.15,
+    "peak_node_rss_mib": 222.4102,
+    "samples": [
+      {
+        "containerUptimeSec": 11135.29,
+        "cgroupCpuUsec": 69090340.0,
+        "maxNodeRssKiB": 227620.0
+      },
+      {
+        "containerUptimeSec": 11135.68,
+        "cgroupCpuUsec": 69267717.0,
+        "maxNodeRssKiB": 227748.0
+      },
+      {
+        "containerUptimeSec": 11136.1,
+        "cgroupCpuUsec": 69439734.0,
+        "maxNodeRssKiB": 227748.0
+      },
+      {
+        "containerUptimeSec": 11136.49,
+        "cgroupCpuUsec": 69599542.0,
+        "maxNodeRssKiB": 227748.0
+      },
+      {
+        "containerUptimeSec": 11136.9,
+        "cgroupCpuUsec": 69782696.0,
+        "maxNodeRssKiB": 227748.0
+      },
+      {
+        "containerUptimeSec": 11137.32,
+        "cgroupCpuUsec": 69998393.0,
+        "maxNodeRssKiB": 227748.0
+      },
+      {
+        "containerUptimeSec": 11137.74,
+        "cgroupCpuUsec": 70269759.0,
+        "maxNodeRssKiB": 227748.0
+      },
+      {
+        "containerUptimeSec": 11138.15,
+        "cgroupCpuUsec": 70533986.0,
+        "maxNodeRssKiB": 227748.0
+      },
+      {
+        "containerUptimeSec": 11138.65,
+        "cgroupCpuUsec": 70995338.0,
+        "maxNodeRssKiB": 227748.0
+      },
+      {
+        "containerUptimeSec": 11139.09,
+        "cgroupCpuUsec": 71364369.0,
+        "maxNodeRssKiB": 227748.0
+      },
+      {
+        "containerUptimeSec": 11139.5,
+        "cgroupCpuUsec": 71649599.0,
+        "maxNodeRssKiB": 227748.0
+      },
+      {
+        "containerUptimeSec": 11139.93,
+        "cgroupCpuUsec": 71970529.0,
+        "maxNodeRssKiB": 227748.0
+      },
+      {
+        "containerUptimeSec": 11140.35,
+        "cgroupCpuUsec": 72206253.0,
+        "maxNodeRssKiB": 227748.0
+      },
+      {
+        "containerUptimeSec": 11140.78,
+        "cgroupCpuUsec": 72567889.0,
+        "maxNodeRssKiB": 227748.0
+      },
+      {
+        "containerUptimeSec": 11141.19,
+        "cgroupCpuUsec": 72802130.0,
+        "maxNodeRssKiB": 227748.0
+      },
+      {
+        "containerUptimeSec": 11141.61,
+        "cgroupCpuUsec": 73194507.0,
+        "maxNodeRssKiB": 227748.0
+      },
+      {
+        "containerUptimeSec": 11142.0,
+        "cgroupCpuUsec": 73364774.0,
+        "maxNodeRssKiB": 227748.0
+      },
+      {
+        "containerUptimeSec": 11142.43,
+        "cgroupCpuUsec": 73680236.0,
+        "maxNodeRssKiB": 227748.0
+      },
+      {
+        "containerUptimeSec": 11142.88,
+        "cgroupCpuUsec": 73952557.0,
+        "maxNodeRssKiB": 227748.0
+      },
+      {
+        "containerUptimeSec": 11143.08,
+        "cgroupCpuUsec": 73985490.0,
+        "maxNodeRssKiB": 227748.0
+      }
+    ]
+  },
+  {
+    "stage": "baseline",
+    "fixture": "stress",
+    "repeat": 2,
+    "service": "web",
+    "cpu_ms": 4701.781,
+    "peak_node_rss_mib": 158.9961,
+    "samples": [
+      {
+        "containerUptimeSec": 11135.3,
+        "cgroupCpuUsec": 53305370.0,
+        "maxNodeRssKiB": 148728.0
+      },
+      {
+        "containerUptimeSec": 11135.7,
+        "cgroupCpuUsec": 53531790.0,
+        "maxNodeRssKiB": 150008.0
+      },
+      {
+        "containerUptimeSec": 11136.1,
+        "cgroupCpuUsec": 53671716.0,
+        "maxNodeRssKiB": 159736.0
+      },
+      {
+        "containerUptimeSec": 11136.52,
+        "cgroupCpuUsec": 53831824.0,
+        "maxNodeRssKiB": 162812.0
+      },
+      {
+        "containerUptimeSec": 11136.93,
+        "cgroupCpuUsec": 54057210.0,
+        "maxNodeRssKiB": 136920.0
+      },
+      {
+        "containerUptimeSec": 11137.35,
+        "cgroupCpuUsec": 54329199.0,
+        "maxNodeRssKiB": 135352.0
+      },
+      {
+        "containerUptimeSec": 11137.75,
+        "cgroupCpuUsec": 54554951.0,
+        "maxNodeRssKiB": 158516.0
+      },
+      {
+        "containerUptimeSec": 11138.17,
+        "cgroupCpuUsec": 54759507.0,
+        "maxNodeRssKiB": 162740.0
+      },
+      {
+        "containerUptimeSec": 11138.67,
+        "cgroupCpuUsec": 55118940.0,
+        "maxNodeRssKiB": 150044.0
+      },
+      {
+        "containerUptimeSec": 11139.08,
+        "cgroupCpuUsec": 55435390.0,
+        "maxNodeRssKiB": 149616.0
+      },
+      {
+        "containerUptimeSec": 11139.49,
+        "cgroupCpuUsec": 55735973.0,
+        "maxNodeRssKiB": 149524.0
+      },
+      {
+        "containerUptimeSec": 11139.93,
+        "cgroupCpuUsec": 56168062.0,
+        "maxNodeRssKiB": 134400.0
+      },
+      {
+        "containerUptimeSec": 11140.34,
+        "cgroupCpuUsec": 56425051.0,
+        "maxNodeRssKiB": 128600.0
+      },
+      {
+        "containerUptimeSec": 11140.77,
+        "cgroupCpuUsec": 56723766.0,
+        "maxNodeRssKiB": 153560.0
+      },
+      {
+        "containerUptimeSec": 11141.18,
+        "cgroupCpuUsec": 56947745.0,
+        "maxNodeRssKiB": 140836.0
+      },
+      {
+        "containerUptimeSec": 11141.61,
+        "cgroupCpuUsec": 57284992.0,
+        "maxNodeRssKiB": 139720.0
+      },
+      {
+        "containerUptimeSec": 11142.0,
+        "cgroupCpuUsec": 57484454.0,
+        "maxNodeRssKiB": 149960.0
+      },
+      {
+        "containerUptimeSec": 11142.43,
+        "cgroupCpuUsec": 57731091.0,
+        "maxNodeRssKiB": 146072.0
+      },
+      {
+        "containerUptimeSec": 11142.85,
+        "cgroupCpuUsec": 57967345.0,
+        "maxNodeRssKiB": 151464.0
+      },
+      {
+        "containerUptimeSec": 11143.08,
+        "cgroupCpuUsec": 58007151.0,
+        "maxNodeRssKiB": 153000.0
+      }
+    ]
+  },
+  {
+    "stage": "baseline",
+    "fixture": "stress",
+    "repeat": 3,
+    "service": "api",
+    "cpu_ms": 5080.854,
+    "peak_node_rss_mib": 224.0352,
+    "samples": [
+      {
+        "containerUptimeSec": 11152.26,
+        "cgroupCpuUsec": 79927954.0,
+        "maxNodeRssKiB": 229412.0
+      },
+      {
+        "containerUptimeSec": 11152.67,
+        "cgroupCpuUsec": 80117477.0,
+        "maxNodeRssKiB": 229412.0
+      },
+      {
+        "containerUptimeSec": 11153.08,
+        "cgroupCpuUsec": 80377207.0,
+        "maxNodeRssKiB": 229412.0
+      },
+      {
+        "containerUptimeSec": 11153.5,
+        "cgroupCpuUsec": 80629028.0,
+        "maxNodeRssKiB": 229412.0
+      },
+      {
+        "containerUptimeSec": 11153.92,
+        "cgroupCpuUsec": 80951345.0,
+        "maxNodeRssKiB": 229412.0
+      },
+      {
+        "containerUptimeSec": 11154.34,
+        "cgroupCpuUsec": 81230443.0,
+        "maxNodeRssKiB": 229412.0
+      },
+      {
+        "containerUptimeSec": 11154.74,
+        "cgroupCpuUsec": 81414302.0,
+        "maxNodeRssKiB": 229412.0
+      },
+      {
+        "containerUptimeSec": 11155.14,
+        "cgroupCpuUsec": 81703343.0,
+        "maxNodeRssKiB": 229412.0
+      },
+      {
+        "containerUptimeSec": 11155.53,
+        "cgroupCpuUsec": 81991648.0,
+        "maxNodeRssKiB": 229412.0
+      },
+      {
+        "containerUptimeSec": 11155.94,
+        "cgroupCpuUsec": 82208734.0,
+        "maxNodeRssKiB": 229412.0
+      },
+      {
+        "containerUptimeSec": 11156.32,
+        "cgroupCpuUsec": 82537061.0,
+        "maxNodeRssKiB": 229412.0
+      },
+      {
+        "containerUptimeSec": 11156.74,
+        "cgroupCpuUsec": 82859175.0,
+        "maxNodeRssKiB": 229412.0
+      },
+      {
+        "containerUptimeSec": 11157.13,
+        "cgroupCpuUsec": 83104966.0,
+        "maxNodeRssKiB": 229412.0
+      },
+      {
+        "containerUptimeSec": 11157.54,
+        "cgroupCpuUsec": 83410691.0,
+        "maxNodeRssKiB": 229412.0
+      },
+      {
+        "containerUptimeSec": 11157.93,
+        "cgroupCpuUsec": 83741920.0,
+        "maxNodeRssKiB": 229412.0
+      },
+      {
+        "containerUptimeSec": 11158.36,
+        "cgroupCpuUsec": 84076962.0,
+        "maxNodeRssKiB": 229412.0
+      },
+      {
+        "containerUptimeSec": 11158.74,
+        "cgroupCpuUsec": 84401881.0,
+        "maxNodeRssKiB": 229412.0
+      },
+      {
+        "containerUptimeSec": 11159.16,
+        "cgroupCpuUsec": 84766396.0,
+        "maxNodeRssKiB": 229412.0
+      },
+      {
+        "containerUptimeSec": 11159.54,
+        "cgroupCpuUsec": 84978198.0,
+        "maxNodeRssKiB": 229412.0
+      },
+      {
+        "containerUptimeSec": 11159.68,
+        "cgroupCpuUsec": 85008808.0,
+        "maxNodeRssKiB": 229412.0
+      }
+    ]
+  },
+  {
+    "stage": "baseline",
+    "fixture": "stress",
+    "repeat": 3,
+    "service": "web",
+    "cpu_ms": 4303.966,
+    "peak_node_rss_mib": 166.9219,
+    "samples": [
+      {
+        "containerUptimeSec": 11152.25,
+        "cgroupCpuUsec": 58665667.0,
+        "maxNodeRssKiB": 143408.0
+      },
+      {
+        "containerUptimeSec": 11152.65,
+        "cgroupCpuUsec": 58828345.0,
+        "maxNodeRssKiB": 153392.0
+      },
+      {
+        "containerUptimeSec": 11153.05,
+        "cgroupCpuUsec": 59011731.0,
+        "maxNodeRssKiB": 170928.0
+      },
+      {
+        "containerUptimeSec": 11153.48,
+        "cgroupCpuUsec": 59263806.0,
+        "maxNodeRssKiB": 149828.0
+      },
+      {
+        "containerUptimeSec": 11153.9,
+        "cgroupCpuUsec": 59530393.0,
+        "maxNodeRssKiB": 153484.0
+      },
+      {
+        "containerUptimeSec": 11154.33,
+        "cgroupCpuUsec": 59794525.0,
+        "maxNodeRssKiB": 152728.0
+      },
+      {
+        "containerUptimeSec": 11154.73,
+        "cgroupCpuUsec": 59958538.0,
+        "maxNodeRssKiB": 147936.0
+      },
+      {
+        "containerUptimeSec": 11155.14,
+        "cgroupCpuUsec": 60222494.0,
+        "maxNodeRssKiB": 153824.0
+      },
+      {
+        "containerUptimeSec": 11155.55,
+        "cgroupCpuUsec": 60561577.0,
+        "maxNodeRssKiB": 153824.0
+      },
+      {
+        "containerUptimeSec": 11155.95,
+        "cgroupCpuUsec": 60758132.0,
+        "maxNodeRssKiB": 151644.0
+      },
+      {
+        "containerUptimeSec": 11156.33,
+        "cgroupCpuUsec": 60980656.0,
+        "maxNodeRssKiB": 157820.0
+      },
+      {
+        "containerUptimeSec": 11156.77,
+        "cgroupCpuUsec": 61226845.0,
+        "maxNodeRssKiB": 163836.0
+      },
+      {
+        "containerUptimeSec": 11157.16,
+        "cgroupCpuUsec": 61468326.0,
+        "maxNodeRssKiB": 155468.0
+      },
+      {
+        "containerUptimeSec": 11157.58,
+        "cgroupCpuUsec": 61781042.0,
+        "maxNodeRssKiB": 152568.0
+      },
+      {
+        "containerUptimeSec": 11157.98,
+        "cgroupCpuUsec": 61995253.0,
+        "maxNodeRssKiB": 154868.0
+      },
+      {
+        "containerUptimeSec": 11158.4,
+        "cgroupCpuUsec": 62263110.0,
+        "maxNodeRssKiB": 154868.0
+      },
+      {
+        "containerUptimeSec": 11158.83,
+        "cgroupCpuUsec": 62536266.0,
+        "maxNodeRssKiB": 154868.0
+      },
+      {
+        "containerUptimeSec": 11159.26,
+        "cgroupCpuUsec": 62776920.0,
+        "maxNodeRssKiB": 158872.0
+      },
+      {
+        "containerUptimeSec": 11159.64,
+        "cgroupCpuUsec": 62942751.0,
+        "maxNodeRssKiB": 158872.0
+      },
+      {
+        "containerUptimeSec": 11159.74,
+        "cgroupCpuUsec": 62969633.0,
+        "maxNodeRssKiB": 158872.0
+      }
+    ]
+  },
+  {
+    "stage": "candidate",
+    "fixture": "atrium",
+    "repeat": 1,
+    "service": "api",
+    "cpu_ms": 628.142,
+    "peak_node_rss_mib": 191.2656,
+    "samples": [
+      {
+        "containerUptimeSec": 13016.86,
+        "cgroupCpuUsec": 24292804.0,
+        "maxNodeRssKiB": 188688.0
+      },
+      {
+        "containerUptimeSec": 13017.26,
+        "cgroupCpuUsec": 24571488.0,
+        "maxNodeRssKiB": 189072.0
+      },
+      {
+        "containerUptimeSec": 13017.64,
+        "cgroupCpuUsec": 24882696.0,
+        "maxNodeRssKiB": 195856.0
+      },
+      {
+        "containerUptimeSec": 13017.78,
+        "cgroupCpuUsec": 24920946.0,
+        "maxNodeRssKiB": 195856.0
+      }
+    ]
+  },
+  {
+    "stage": "candidate",
+    "fixture": "atrium",
+    "repeat": 1,
+    "service": "web",
+    "cpu_ms": 349.925,
+    "peak_node_rss_mib": 119.2773,
+    "samples": [
+      {
+        "containerUptimeSec": 13016.87,
+        "cgroupCpuUsec": 21114117.0,
+        "maxNodeRssKiB": 115740.0
+      },
+      {
+        "containerUptimeSec": 13017.28,
+        "cgroupCpuUsec": 21250728.0,
+        "maxNodeRssKiB": 118428.0
+      },
+      {
+        "containerUptimeSec": 13017.65,
+        "cgroupCpuUsec": 21431235.0,
+        "maxNodeRssKiB": 122140.0
+      },
+      {
+        "containerUptimeSec": 13017.8,
+        "cgroupCpuUsec": 21464042.0,
+        "maxNodeRssKiB": 122140.0
+      }
+    ]
+  },
+  {
+    "stage": "candidate",
+    "fixture": "atrium",
+    "repeat": 2,
+    "service": "api",
+    "cpu_ms": 499.967,
+    "peak_node_rss_mib": 204.6055,
+    "samples": [
+      {
+        "containerUptimeSec": 13020.62,
+        "cgroupCpuUsec": 27217420.0,
+        "maxNodeRssKiB": 209260.0
+      },
+      {
+        "containerUptimeSec": 13021.03,
+        "cgroupCpuUsec": 27461528.0,
+        "maxNodeRssKiB": 209388.0
+      },
+      {
+        "containerUptimeSec": 13021.42,
+        "cgroupCpuUsec": 27717387.0,
+        "maxNodeRssKiB": 209516.0
+      }
+    ]
+  },
+  {
+    "stage": "candidate",
+    "fixture": "atrium",
+    "repeat": 2,
+    "service": "web",
+    "cpu_ms": 342.512,
+    "peak_node_rss_mib": 124.457,
+    "samples": [
+      {
+        "containerUptimeSec": 13020.62,
+        "cgroupCpuUsec": 21943166.0,
+        "maxNodeRssKiB": 124828.0
+      },
+      {
+        "containerUptimeSec": 13021.05,
+        "cgroupCpuUsec": 22143650.0,
+        "maxNodeRssKiB": 125396.0
+      },
+      {
+        "containerUptimeSec": 13021.41,
+        "cgroupCpuUsec": 22285678.0,
+        "maxNodeRssKiB": 127444.0
+      }
+    ]
+  },
+  {
+    "stage": "candidate",
+    "fixture": "atrium",
+    "repeat": 3,
+    "service": "api",
+    "cpu_ms": 554.788,
+    "peak_node_rss_mib": 209.3828,
+    "samples": [
+      {
+        "containerUptimeSec": 13024.52,
+        "cgroupCpuUsec": 29832927.0,
+        "maxNodeRssKiB": 214408.0
+      },
+      {
+        "containerUptimeSec": 13024.94,
+        "cgroupCpuUsec": 30072741.0,
+        "maxNodeRssKiB": 214408.0
+      },
+      {
+        "containerUptimeSec": 13025.35,
+        "cgroupCpuUsec": 30387715.0,
+        "maxNodeRssKiB": 214408.0
+      }
+    ]
+  },
+  {
+    "stage": "candidate",
+    "fixture": "atrium",
+    "repeat": 3,
+    "service": "web",
+    "cpu_ms": 320.401,
+    "peak_node_rss_mib": 137.207,
+    "samples": [
+      {
+        "containerUptimeSec": 13024.53,
+        "cgroupCpuUsec": 22893831.0,
+        "maxNodeRssKiB": 135508.0
+      },
+      {
+        "containerUptimeSec": 13024.95,
+        "cgroupCpuUsec": 23071240.0,
+        "maxNodeRssKiB": 140500.0
+      },
+      {
+        "containerUptimeSec": 13025.34,
+        "cgroupCpuUsec": 23214232.0,
+        "maxNodeRssKiB": 140500.0
+      }
+    ]
+  },
+  {
+    "stage": "candidate",
+    "fixture": "stress",
+    "repeat": 1,
+    "service": "api",
+    "cpu_ms": 6613.326,
+    "peak_node_rss_mib": 236.5312,
+    "samples": [
+      {
+        "containerUptimeSec": 13116.67,
+        "cgroupCpuUsec": 38976649.0,
+        "maxNodeRssKiB": 215200.0
+      },
+      {
+        "containerUptimeSec": 13117.07,
+        "cgroupCpuUsec": 39407893.0,
+        "maxNodeRssKiB": 230304.0
+      },
+      {
+        "containerUptimeSec": 13117.48,
+        "cgroupCpuUsec": 40245666.0,
+        "maxNodeRssKiB": 241440.0
+      },
+      {
+        "containerUptimeSec": 13117.9,
+        "cgroupCpuUsec": 41165643.0,
+        "maxNodeRssKiB": 241440.0
+      },
+      {
+        "containerUptimeSec": 13118.29,
+        "cgroupCpuUsec": 42019813.0,
+        "maxNodeRssKiB": 241440.0
+      },
+      {
+        "containerUptimeSec": 13118.7,
+        "cgroupCpuUsec": 42723195.0,
+        "maxNodeRssKiB": 241824.0
+      },
+      {
+        "containerUptimeSec": 13119.1,
+        "cgroupCpuUsec": 43398495.0,
+        "maxNodeRssKiB": 241952.0
+      },
+      {
+        "containerUptimeSec": 13119.48,
+        "cgroupCpuUsec": 44155114.0,
+        "maxNodeRssKiB": 242208.0
+      },
+      {
+        "containerUptimeSec": 13119.89,
+        "cgroupCpuUsec": 44966298.0,
+        "maxNodeRssKiB": 242208.0
+      },
+      {
+        "containerUptimeSec": 13120.27,
+        "cgroupCpuUsec": 45564182.0,
+        "maxNodeRssKiB": 242208.0
+      },
+      {
+        "containerUptimeSec": 13120.4,
+        "cgroupCpuUsec": 45589975.0,
+        "maxNodeRssKiB": 242208.0
+      }
+    ]
+  },
+  {
+    "stage": "candidate",
+    "fixture": "stress",
+    "repeat": 1,
+    "service": "web",
+    "cpu_ms": 1427.384,
+    "peak_node_rss_mib": 128.8477,
+    "samples": [
+      {
+        "containerUptimeSec": 13116.69,
+        "cgroupCpuUsec": 29160749.0,
+        "maxNodeRssKiB": 131684.0
+      },
+      {
+        "containerUptimeSec": 13117.09,
+        "cgroupCpuUsec": 29246803.0,
+        "maxNodeRssKiB": 131940.0
+      },
+      {
+        "containerUptimeSec": 13117.49,
+        "cgroupCpuUsec": 29421652.0,
+        "maxNodeRssKiB": 131940.0
+      },
+      {
+        "containerUptimeSec": 13117.89,
+        "cgroupCpuUsec": 29594299.0,
+        "maxNodeRssKiB": 131940.0
+      },
+      {
+        "containerUptimeSec": 13118.28,
+        "cgroupCpuUsec": 29723294.0,
+        "maxNodeRssKiB": 131940.0
+      },
+      {
+        "containerUptimeSec": 13118.66,
+        "cgroupCpuUsec": 29884368.0,
+        "maxNodeRssKiB": 131940.0
+      },
+      {
+        "containerUptimeSec": 13119.07,
+        "cgroupCpuUsec": 30050250.0,
+        "maxNodeRssKiB": 131940.0
+      },
+      {
+        "containerUptimeSec": 13119.48,
+        "cgroupCpuUsec": 30249985.0,
+        "maxNodeRssKiB": 131940.0
+      },
+      {
+        "containerUptimeSec": 13119.87,
+        "cgroupCpuUsec": 30436393.0,
+        "maxNodeRssKiB": 131940.0
+      },
+      {
+        "containerUptimeSec": 13120.26,
+        "cgroupCpuUsec": 30563006.0,
+        "maxNodeRssKiB": 131940.0
+      },
+      {
+        "containerUptimeSec": 13120.4,
+        "cgroupCpuUsec": 30588133.0,
+        "maxNodeRssKiB": 131940.0
+      }
+    ]
+  },
+  {
+    "stage": "candidate",
+    "fixture": "stress",
+    "repeat": 2,
+    "service": "api",
+    "cpu_ms": 5751.646,
+    "peak_node_rss_mib": 240.9062,
+    "samples": [
+      {
+        "containerUptimeSec": 13125.43,
+        "cgroupCpuUsec": 52147731.0,
+        "maxNodeRssKiB": 246560.0
+      },
+      {
+        "containerUptimeSec": 13125.83,
+        "cgroupCpuUsec": 52519791.0,
+        "maxNodeRssKiB": 246560.0
+      },
+      {
+        "containerUptimeSec": 13126.24,
+        "cgroupCpuUsec": 53336969.0,
+        "maxNodeRssKiB": 246688.0
+      },
+      {
+        "containerUptimeSec": 13126.65,
+        "cgroupCpuUsec": 54203196.0,
+        "maxNodeRssKiB": 246688.0
+      },
+      {
+        "containerUptimeSec": 13127.04,
+        "cgroupCpuUsec": 55063840.0,
+        "maxNodeRssKiB": 246688.0
+      },
+      {
+        "containerUptimeSec": 13127.45,
+        "cgroupCpuUsec": 55925626.0,
+        "maxNodeRssKiB": 246688.0
+      },
+      {
+        "containerUptimeSec": 13127.84,
+        "cgroupCpuUsec": 56622561.0,
+        "maxNodeRssKiB": 246688.0
+      },
+      {
+        "containerUptimeSec": 13128.24,
+        "cgroupCpuUsec": 57480048.0,
+        "maxNodeRssKiB": 246688.0
+      },
+      {
+        "containerUptimeSec": 13128.54,
+        "cgroupCpuUsec": 57899377.0,
+        "maxNodeRssKiB": 246688.0
+      }
+    ]
+  },
+  {
+    "stage": "candidate",
+    "fixture": "stress",
+    "repeat": 2,
+    "service": "web",
+    "cpu_ms": 1119.929,
+    "peak_node_rss_mib": 133.4727,
+    "samples": [
+      {
+        "containerUptimeSec": 13125.43,
+        "cgroupCpuUsec": 31112220.0,
+        "maxNodeRssKiB": 132580.0
+      },
+      {
+        "containerUptimeSec": 13125.85,
+        "cgroupCpuUsec": 31249017.0,
+        "maxNodeRssKiB": 133348.0
+      },
+      {
+        "containerUptimeSec": 13126.25,
+        "cgroupCpuUsec": 31432520.0,
+        "maxNodeRssKiB": 133476.0
+      },
+      {
+        "containerUptimeSec": 13126.64,
+        "cgroupCpuUsec": 31595287.0,
+        "maxNodeRssKiB": 133732.0
+      },
+      {
+        "containerUptimeSec": 13127.04,
+        "cgroupCpuUsec": 31720264.0,
+        "maxNodeRssKiB": 133732.0
+      },
+      {
+        "containerUptimeSec": 13127.46,
+        "cgroupCpuUsec": 31878312.0,
+        "maxNodeRssKiB": 134116.0
+      },
+      {
+        "containerUptimeSec": 13127.87,
+        "cgroupCpuUsec": 32004741.0,
+        "maxNodeRssKiB": 134116.0
+      },
+      {
+        "containerUptimeSec": 13128.26,
+        "cgroupCpuUsec": 32158443.0,
+        "maxNodeRssKiB": 136676.0
+      },
+      {
+        "containerUptimeSec": 13128.54,
+        "cgroupCpuUsec": 32232149.0,
+        "maxNodeRssKiB": 136676.0
+      }
+    ]
+  },
+  {
+    "stage": "candidate",
+    "fixture": "stress",
+    "repeat": 3,
+    "service": "api",
+    "cpu_ms": 6015.724,
+    "peak_node_rss_mib": 241.6562,
+    "samples": [
+      {
+        "containerUptimeSec": 13133.19,
+        "cgroupCpuUsec": 64558325.0,
+        "maxNodeRssKiB": 247456.0
+      },
+      {
+        "containerUptimeSec": 13133.6,
+        "cgroupCpuUsec": 64959551.0,
+        "maxNodeRssKiB": 247456.0
+      },
+      {
+        "containerUptimeSec": 13134.03,
+        "cgroupCpuUsec": 65335183.0,
+        "maxNodeRssKiB": 247456.0
+      },
+      {
+        "containerUptimeSec": 13134.5,
+        "cgroupCpuUsec": 65955796.0,
+        "maxNodeRssKiB": 247456.0
+      },
+      {
+        "containerUptimeSec": 13134.91,
+        "cgroupCpuUsec": 66773129.0,
+        "maxNodeRssKiB": 247456.0
+      },
+      {
+        "containerUptimeSec": 13135.29,
+        "cgroupCpuUsec": 67496299.0,
+        "maxNodeRssKiB": 247456.0
+      },
+      {
+        "containerUptimeSec": 13135.68,
+        "cgroupCpuUsec": 68311878.0,
+        "maxNodeRssKiB": 247456.0
+      },
+      {
+        "containerUptimeSec": 13136.09,
+        "cgroupCpuUsec": 69158610.0,
+        "maxNodeRssKiB": 247456.0
+      },
+      {
+        "containerUptimeSec": 13136.49,
+        "cgroupCpuUsec": 69744166.0,
+        "maxNodeRssKiB": 247456.0
+      },
+      {
+        "containerUptimeSec": 13136.89,
+        "cgroupCpuUsec": 70371314.0,
+        "maxNodeRssKiB": 247456.0
+      },
+      {
+        "containerUptimeSec": 13137.24,
+        "cgroupCpuUsec": 70574049.0,
+        "maxNodeRssKiB": 247456.0
+      }
+    ]
+  },
+  {
+    "stage": "candidate",
+    "fixture": "stress",
+    "repeat": 3,
+    "service": "web",
+    "cpu_ms": 1287.243,
+    "peak_node_rss_mib": 137.4727,
+    "samples": [
+      {
+        "containerUptimeSec": 13133.2,
+        "cgroupCpuUsec": 32751461.0,
+        "maxNodeRssKiB": 138084.0
+      },
+      {
+        "containerUptimeSec": 13133.63,
+        "cgroupCpuUsec": 32816585.0,
+        "maxNodeRssKiB": 138852.0
+      },
+      {
+        "containerUptimeSec": 13134.05,
+        "cgroupCpuUsec": 32915253.0,
+        "maxNodeRssKiB": 139364.0
+      },
+      {
+        "containerUptimeSec": 13134.5,
+        "cgroupCpuUsec": 33044546.0,
+        "maxNodeRssKiB": 139492.0
+      },
+      {
+        "containerUptimeSec": 13134.9,
+        "cgroupCpuUsec": 33160448.0,
+        "maxNodeRssKiB": 139492.0
+      },
+      {
+        "containerUptimeSec": 13135.28,
+        "cgroupCpuUsec": 33428876.0,
+        "maxNodeRssKiB": 139620.0
+      },
+      {
+        "containerUptimeSec": 13135.67,
+        "cgroupCpuUsec": 33592289.0,
+        "maxNodeRssKiB": 139620.0
+      },
+      {
+        "containerUptimeSec": 13136.08,
+        "cgroupCpuUsec": 33710816.0,
+        "maxNodeRssKiB": 140132.0
+      },
+      {
+        "containerUptimeSec": 13136.49,
+        "cgroupCpuUsec": 33854530.0,
+        "maxNodeRssKiB": 140772.0
+      },
+      {
+        "containerUptimeSec": 13136.9,
+        "cgroupCpuUsec": 33988131.0,
+        "maxNodeRssKiB": 140772.0
+      },
+      {
+        "containerUptimeSec": 13137.24,
+        "cgroupCpuUsec": 34038704.0,
+        "maxNodeRssKiB": 140772.0
+      }
+    ]
+  }
+]

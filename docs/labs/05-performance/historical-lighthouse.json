@@ -1,0 +1,254 @@
+[
+  {
+    "stage": "baseline",
+    "revision": "3e3d25b01bee2349aa270016bcb816d351b565a6",
+    "fixture": "atrium",
+    "repeat": 1,
+    "lighthouse_version": "13.6.0",
+    "form_factor": "desktop",
+    "throttling_method": "simulate",
+    "throttling": {
+      "rttMs": 40,
+      "throughputKbps": 10240,
+      "requestLatencyMs": 0,
+      "downloadThroughputKbps": 0,
+      "uploadThroughputKbps": 0,
+      "cpuSlowdownMultiplier": 1
+    },
+    "simulated_lcp_ms": 1788.8702,
+    "observed_lcp_ms": 777,
+    "tbt_ms": 92,
+    "cls": 0
+  },
+  {
+    "stage": "baseline",
+    "revision": "3e3d25b01bee2349aa270016bcb816d351b565a6",
+    "fixture": "atrium",
+    "repeat": 2,
+    "lighthouse_version": "13.6.0",
+    "form_factor": "desktop",
+    "throttling_method": "simulate",
+    "throttling": {
+      "rttMs": 40,
+      "throughputKbps": 10240,
+      "requestLatencyMs": 0,
+      "downloadThroughputKbps": 0,
+      "uploadThroughputKbps": 0,
+      "cpuSlowdownMultiplier": 1
+    },
+    "simulated_lcp_ms": 1812.6988000000001,
+    "observed_lcp_ms": 876,
+    "tbt_ms": 94,
+    "cls": 0
+  },
+  {
+    "stage": "baseline",
+    "revision": "3e3d25b01bee2349aa270016bcb816d351b565a6",
+    "fixture": "atrium",
+    "repeat": 3,
+    "lighthouse_version": "13.6.0",
+    "form_factor": "desktop",
+    "throttling_method": "simulate",
+    "throttling": {
+      "rttMs": 40,
+      "throughputKbps": 10240,
+      "requestLatencyMs": 0,
+      "downloadThroughputKbps": 0,
+      "uploadThroughputKbps": 0,
+      "cpuSlowdownMultiplier": 1
+    },
+    "simulated_lcp_ms": 1804.6816,
+    "observed_lcp_ms": 819,
+    "tbt_ms": 103,
+    "cls": 0
+  },
+  {
+    "stage": "baseline",
+    "revision": "3e3d25b01bee2349aa270016bcb816d351b565a6",
+    "fixture": "stress",
+    "repeat": 1,
+    "lighthouse_version": "13.6.0",
+    "form_factor": "desktop",
+    "throttling_method": "simulate",
+    "throttling": {
+      "rttMs": 40,
+      "throughputKbps": 10240,
+      "requestLatencyMs": 0,
+      "downloadThroughputKbps": 0,
+      "uploadThroughputKbps": 0,
+      "cpuSlowdownMultiplier": 1
+    },
+    "simulated_lcp_ms": 8683.284800000001,
+    "observed_lcp_ms": 1022,
+    "tbt_ms": 286,
+    "cls": 3.394733385868137e-06
+  },
+  {
+    "stage": "baseline",
+    "revision": "3e3d25b01bee2349aa270016bcb816d351b565a6",
+    "fixture": "stress",
+    "repeat": 2,
+    "lighthouse_version": "13.6.0",
+    "form_factor": "desktop",
+    "throttling_method": "simulate",
+    "throttling": {
+      "rttMs": 40,
+      "throughputKbps": 10240,
+      "requestLatencyMs": 0,
+      "downloadThroughputKbps": 0,
+      "uploadThroughputKbps": 0,
+      "cpuSlowdownMultiplier": 1
+    },
+    "simulated_lcp_ms": 8700.7806,
+    "observed_lcp_ms": 1221,
+    "tbt_ms": 503.30485,
+    "cls": 3.394733385868137e-06
+  },
+  {
+    "stage": "baseline",
+    "revision": "3e3d25b01bee2349aa270016bcb816d351b565a6",
+    "fixture": "stress",
+    "repeat": 3,
+    "lighthouse_version": "13.6.0",
+    "form_factor": "desktop",
+    "throttling_method": "simulate",
+    "throttling": {
+      "rttMs": 40,
+      "throughputKbps": 10240,
+      "requestLatencyMs": 0,
+      "downloadThroughputKbps": 0,
+      "uploadThroughputKbps": 0,
+      "cpuSlowdownMultiplier": 1
+    },
+    "simulated_lcp_ms": 9365.994999999999,
+    "observed_lcp_ms": 2284,
+    "tbt_ms": 1543,
+    "cls": 3.394733385868137e-06
+  },
+  {
+    "stage": "candidate",
+    "revision": "940e27a2b6b857151702027b5e8c297ac3f65ced",
+    "fixture": "atrium",
+    "repeat": 1,
+    "lighthouse_version": "13.6.0",
+    "form_factor": "desktop",
+    "throttling_method": "simulate",
+    "throttling": {
+      "rttMs": 40,
+      "throughputKbps": 10240,
+      "requestLatencyMs": 0,
+      "downloadThroughputKbps": 0,
+      "uploadThroughputKbps": 0,
+      "cpuSlowdownMultiplier": 1
+    },
+    "simulated_lcp_ms": 1805.0022000000001,
+    "observed_lcp_ms": 996,
+    "tbt_ms": 96,
+    "cls": 0
+  },
+  {
+    "stage": "candidate",
+    "revision": "940e27a2b6b857151702027b5e8c297ac3f65ced",
+    "fixture": "atrium",
+    "repeat": 2,
+    "lighthouse_version": "13.6.0",
+    "form_factor": "desktop",
+    "throttling_method": "simulate",
+    "throttling": {
+      "rttMs": 40,
+      "throughputKbps": 10240,
+      "requestLatencyMs": 0,
+      "downloadThroughputKbps": 0,
+      "uploadThroughputKbps": 0,
+      "cpuSlowdownMultiplier": 1
+    },
+    "simulated_lcp_ms": 1828.0122,
+    "observed_lcp_ms": 841,
+    "tbt_ms": 120,
+    "cls": 0
+  },
+  {
+    "stage": "candidate",
+    "revision": "940e27a2b6b857151702027b5e8c297ac3f65ced",
+    "fixture": "atrium",
+    "repeat": 3,
+    "lighthouse_version": "13.6.0",
+    "form_factor": "desktop",
+    "throttling_method": "simulate",
+    "throttling": {
+      "rttMs": 40,
+      "throughputKbps": 10240,
+      "requestLatencyMs": 0,
+      "downloadThroughputKbps": 0,
+      "uploadThroughputKbps": 0,
+      "cpuSlowdownMultiplier": 1
+    },
+    "simulated_lcp_ms": 1795.1316,
+    "observed_lcp_ms": 838,
+    "tbt_ms": 91,
+    "cls": 0
+  },
+  {
+    "stage": "candidate",
+    "revision": "940e27a2b6b857151702027b5e8c297ac3f65ced",
+    "fixture": "stress",
+    "repeat": 1,
+    "lighthouse_version": "13.6.0",
+    "form_factor": "desktop",
+    "throttling_method": "simulate",
+    "throttling": {
+      "rttMs": 40,
+      "throughputKbps": 10240,
+      "requestLatencyMs": 0,
+      "downloadThroughputKbps": 0,
+      "uploadThroughputKbps": 0,
+      "cpuSlowdownMultiplier": 1
+    },
+    "simulated_lcp_ms": 2453.8354,
+    "observed_lcp_ms": 1959,
+    "tbt_ms": 1289,
+    "cls": 0
+  },
+  {
+    "stage": "candidate",
+    "revision": "940e27a2b6b857151702027b5e8c297ac3f65ced",
+    "fixture": "stress",
+    "repeat": 2,
+    "lighthouse_version": "13.6.0",
+    "form_factor": "desktop",
+    "throttling_method": "simulate",
+    "throttling": {
+      "rttMs": 40,
+      "throughputKbps": 10240,
+      "requestLatencyMs": 0,
+      "downloadThroughputKbps": 0,
+      "uploadThroughputKbps": 0,
+      "cpuSlowdownMultiplier": 1
+    },
+    "simulated_lcp_ms": 2036.6558,
+    "observed_lcp_ms": 886,
+    "tbt_ms": 409.04302500000006,
+    "cls": 0
+  },
+  {
+    "stage": "candidate",
+    "revision": "940e27a2b6b857151702027b5e8c297ac3f65ced",
+    "fixture": "stress",
+    "repeat": 3,
+    "lighthouse_version": "13.6.0",
+    "form_factor": "desktop",
+    "throttling_method": "simulate",
+    "throttling": {
+      "rttMs": 40,
+      "throughputKbps": 10240,
+      "requestLatencyMs": 0,
+      "downloadThroughputKbps": 0,
+      "uploadThroughputKbps": 0,
+      "cpuSlowdownMultiplier": 1
+    },
+    "simulated_lcp_ms": 2092.478,
+    "observed_lcp_ms": 1100,
+    "tbt_ms": 427.5,
+    "cls": 0
+  }
+]

@@ -1,0 +1,813 @@
+{
+  "candidate_fingerprint": "67f1a39fb13d97108c2d2c51b9b81ec6c87b59c7",
+  "source_sha256": {
+    "apps/api/src/modules/share-links/viewer-assets.ts": "c3fa1a2eaa2ddbc334a3ba8e409932ce154dde650900a841ef756f21d9511215",
+    "apps/worker/src/jobs/process-model.ts": "18654680069655d56744577f2965baf267dd9e65e759f0f46e2baf1ce7f58c71",
+    "packages/viewer-assets/src/index.ts": "3bd3439d7460de57cf0ffc1a8a0fa4ca7d5defc0d79b00e548c4d8f9ddd50ddd",
+    "apps/worker/package.json": "49bf2e886d48144d17f4a6f87f64be405a4ba54042c95f579684549da40c240b",
+    "pnpm-lock.yaml": "d941ba5c9be5c9c79f9630d486cd70076e6c0be2809236805ddd9683065778b4"
+  },
+  "proxy_p95_gate_passed": false,
+  "guest_browser": "Microsoft Edge",
+  "guest": {
+    "atrium": {
+      "http_status": 200,
+      "page_errors": []
+    },
+    "stress": {
+      "http_status": 200,
+      "page_errors": []
+    },
+    "textured": {
+      "http_status": 200,
+      "page_errors": [],
+      "dominant_pixel_counts": {
+        "red": 27380,
+        "green": 31716,
+        "blue": 36126
+      }
+    }
+  },
+  "results": [
+    {
+      "fixture": "atrium",
+      "leg": "direct",
+      "wire": {
+        "identity": {
+          "encoding": "identity",
+          "wire_bytes": 8728,
+          "decoded_sha256": "5871f0696fd0ee267a53991bde676080e00db42a72693aa318a181412adc2803"
+        },
+        "gzip": {
+          "encoding": "identity",
+          "wire_bytes": 8728,
+          "decoded_sha256": "5871f0696fd0ee267a53991bde676080e00db42a72693aa318a181412adc2803"
+        }
+      },
+      "median_p95_ms": {
+        "identity": 17.45779999999999,
+        "gzip": 16.208499999999987
+      },
+      "runs": [
+        {
+          "repeat": 1,
+          "encoding_requested": "identity",
+          "sha": "67f1a39fb13d97108c2d2c51b9b81ec6c87b59c7",
+          "node": "v22.22.1",
+          "requests": 100,
+          "concurrency": 4,
+          "elapsedMs": 307.1293,
+          "successes": 100,
+          "failures": {},
+          "latencyMs": {
+            "min": 6.7187000000000126,
+            "p50": 10.636200000000002,
+            "p95": 17.45779999999999,
+            "p99": 26.00279999999998,
+            "max": 30.110000000000014
+          }
+        },
+        {
+          "repeat": 1,
+          "encoding_requested": "gzip",
+          "sha": "67f1a39fb13d97108c2d2c51b9b81ec6c87b59c7",
+          "node": "v22.22.1",
+          "requests": 100,
+          "concurrency": 4,
+          "elapsedMs": 256.74649999999997,
+          "successes": 100,
+          "failures": {},
+          "latencyMs": {
+            "min": 5.0116999999999905,
+            "p50": 9.343999999999994,
+            "p95": 12.727899999999977,
+            "p99": 23.000799999999998,
+            "max": 24.41579999999999
+          }
+        },
+        {
+          "repeat": 2,
+          "encoding_requested": "gzip",
+          "sha": "67f1a39fb13d97108c2d2c51b9b81ec6c87b59c7",
+          "node": "v22.22.1",
+          "requests": 100,
+          "concurrency": 4,
+          "elapsedMs": 233.63890000000004,
+          "successes": 100,
+          "failures": {},
+          "latencyMs": {
+            "min": 5.52849999999998,
+            "p50": 8.274500000000018,
+            "p95": 16.208499999999987,
+            "p99": 24.61590000000001,
+            "max": 26.673599999999993
+          }
+        },
+        {
+          "repeat": 2,
+          "encoding_requested": "identity",
+          "sha": "67f1a39fb13d97108c2d2c51b9b81ec6c87b59c7",
+          "node": "v22.22.1",
+          "requests": 100,
+          "concurrency": 4,
+          "elapsedMs": 265.95140000000004,
+          "successes": 100,
+          "failures": {},
+          "latencyMs": {
+            "min": 6.247099999999989,
+            "p50": 9.209000000000003,
+            "p95": 20.86420000000001,
+            "p99": 23.87390000000002,
+            "max": 24.1528
+          }
+        },
+        {
+          "repeat": 3,
+          "encoding_requested": "identity",
+          "sha": "67f1a39fb13d97108c2d2c51b9b81ec6c87b59c7",
+          "node": "v22.22.1",
+          "requests": 100,
+          "concurrency": 4,
+          "elapsedMs": 247.76909999999998,
+          "successes": 100,
+          "failures": {},
+          "latencyMs": {
+            "min": 5.657899999999984,
+            "p50": 9.375200000000007,
+            "p95": 13.887,
+            "p99": 15.302200000000013,
+            "max": 16.373000000000005
+          }
+        },
+        {
+          "repeat": 3,
+          "encoding_requested": "gzip",
+          "sha": "67f1a39fb13d97108c2d2c51b9b81ec6c87b59c7",
+          "node": "v22.22.1",
+          "requests": 100,
+          "concurrency": 4,
+          "elapsedMs": 267.8873,
+          "successes": 100,
+          "failures": {},
+          "latencyMs": {
+            "min": 6.333700000000007,
+            "p50": 10.158999999999992,
+            "p95": 16.304699999999997,
+            "p99": 16.93300000000002,
+            "max": 18.677300000000002
+          }
+        }
+      ]
+    },
+    {
+      "fixture": "atrium",
+      "leg": "proxy",
+      "wire": {
+        "identity": {
+          "encoding": "identity",
+          "wire_bytes": 8728,
+          "decoded_sha256": "5871f0696fd0ee267a53991bde676080e00db42a72693aa318a181412adc2803"
+        },
+        "gzip": {
+          "encoding": "identity",
+          "wire_bytes": 8728,
+          "decoded_sha256": "5871f0696fd0ee267a53991bde676080e00db42a72693aa318a181412adc2803"
+        }
+      },
+      "median_p95_ms": {
+        "identity": 25.663299999999992,
+        "gzip": 27.7093
+      },
+      "runs": [
+        {
+          "repeat": 1,
+          "encoding_requested": "identity",
+          "sha": "67f1a39fb13d97108c2d2c51b9b81ec6c87b59c7",
+          "node": "v22.22.1",
+          "requests": 100,
+          "concurrency": 4,
+          "elapsedMs": 504.7720999999999,
+          "successes": 100,
+          "failures": {},
+          "latencyMs": {
+            "min": 12.816599999999994,
+            "p50": 19.455600000000004,
+            "p95": 25.663299999999992,
+            "p99": 28.421300000000002,
+            "max": 29.887699999999995
+          }
+        },
+        {
+          "repeat": 1,
+          "encoding_requested": "gzip",
+          "sha": "67f1a39fb13d97108c2d2c51b9b81ec6c87b59c7",
+          "node": "v22.22.1",
+          "requests": 100,
+          "concurrency": 4,
+          "elapsedMs": 494.538,
+          "successes": 100,
+          "failures": {},
+          "latencyMs": {
+            "min": 11.234100000000012,
+            "p50": 18.592600000000004,
+            "p95": 26.558400000000006,
+            "p99": 33.3955,
+            "max": 34.30850000000001
+          }
+        },
+        {
+          "repeat": 2,
+          "encoding_requested": "gzip",
+          "sha": "67f1a39fb13d97108c2d2c51b9b81ec6c87b59c7",
+          "node": "v22.22.1",
+          "requests": 100,
+          "concurrency": 4,
+          "elapsedMs": 507.12219999999996,
+          "successes": 100,
+          "failures": {},
+          "latencyMs": {
+            "min": 11.618899999999996,
+            "p50": 18.67719999999997,
+            "p95": 27.7093,
+            "p99": 47.311800000000005,
+            "max": 48.8698
+          }
+        },
+        {
+          "repeat": 2,
+          "encoding_requested": "identity",
+          "sha": "67f1a39fb13d97108c2d2c51b9b81ec6c87b59c7",
+          "node": "v22.22.1",
+          "requests": 100,
+          "concurrency": 4,
+          "elapsedMs": 508.82169999999996,
+          "successes": 100,
+          "failures": {},
+          "latencyMs": {
+            "min": 9.514999999999986,
+            "p50": 20.314500000000038,
+            "p95": 26.947400000000016,
+            "p99": 28.617400000000004,
+            "max": 30.78139999999999
+          }
+        },
+        {
+          "repeat": 3,
+          "encoding_requested": "identity",
+          "sha": "67f1a39fb13d97108c2d2c51b9b81ec6c87b59c7",
+          "node": "v22.22.1",
+          "requests": 100,
+          "concurrency": 4,
+          "elapsedMs": 439.5129999999999,
+          "successes": 100,
+          "failures": {},
+          "latencyMs": {
+            "min": 10.018100000000004,
+            "p50": 16.738499999999988,
+            "p95": 24.45349999999999,
+            "p99": 26.111999999999995,
+            "max": 26.326700000000017
+          }
+        },
+        {
+          "repeat": 3,
+          "encoding_requested": "gzip",
+          "sha": "67f1a39fb13d97108c2d2c51b9b81ec6c87b59c7",
+          "node": "v22.22.1",
+          "requests": 100,
+          "concurrency": 4,
+          "elapsedMs": 574.5739,
+          "successes": 100,
+          "failures": {},
+          "latencyMs": {
+            "min": 13.68259999999998,
+            "p50": 21.56479999999999,
+            "p95": 31.473900000000015,
+            "p99": 36.351500000000016,
+            "max": 36.47239999999999
+          }
+        }
+      ]
+    },
+    {
+      "fixture": "stress",
+      "leg": "direct",
+      "wire": {
+        "identity": {
+          "encoding": "identity",
+          "wire_bytes": 8806608,
+          "decoded_sha256": "a932b9ed9a1d7fbae2beacd4fe58da181269842ee764309a08c298eadaa47d06"
+        },
+        "gzip": {
+          "encoding": "gzip",
+          "wire_bytes": 347546,
+          "decoded_sha256": "a932b9ed9a1d7fbae2beacd4fe58da181269842ee764309a08c298eadaa47d06"
+        }
+      },
+      "median_p95_ms": {
+        "identity": 125.19609999999989,
+        "gzip": 87.0601
+      },
+      "runs": [
+        {
+          "repeat": 1,
+          "encoding_requested": "identity",
+          "sha": "67f1a39fb13d97108c2d2c51b9b81ec6c87b59c7",
+          "node": "v22.22.1",
+          "requests": 100,
+          "concurrency": 4,
+          "elapsedMs": 2109.1729,
+          "successes": 100,
+          "failures": {},
+          "latencyMs": {
+            "min": 37.75529999999981,
+            "p50": 80.48379999999997,
+            "p95": 125.19609999999989,
+            "p99": 171.01589999999987,
+            "max": 207.34250000000003
+          }
+        },
+        {
+          "repeat": 1,
+          "encoding_requested": "gzip",
+          "sha": "67f1a39fb13d97108c2d2c51b9b81ec6c87b59c7",
+          "node": "v22.22.1",
+          "requests": 100,
+          "concurrency": 4,
+          "elapsedMs": 1550.2078000000001,
+          "successes": 100,
+          "failures": {},
+          "latencyMs": {
+            "min": 47.54160000000002,
+            "p50": 55.75169999999997,
+            "p95": 87.0601,
+            "p99": 129.6653,
+            "max": 129.6831
+          }
+        },
+        {
+          "repeat": 2,
+          "encoding_requested": "gzip",
+          "sha": "67f1a39fb13d97108c2d2c51b9b81ec6c87b59c7",
+          "node": "v22.22.1",
+          "requests": 100,
+          "concurrency": 4,
+          "elapsedMs": 1590.1052,
+          "successes": 100,
+          "failures": {},
+          "latencyMs": {
+            "min": 48.700199999999995,
+            "p50": 57.97240000000011,
+            "p95": 84.27919999999997,
+            "p99": 122.12780000000001,
+            "max": 122.8635
+          }
+        },
+        {
+          "repeat": 2,
+          "encoding_requested": "identity",
+          "sha": "67f1a39fb13d97108c2d2c51b9b81ec6c87b59c7",
+          "node": "v22.22.1",
+          "requests": 100,
+          "concurrency": 4,
+          "elapsedMs": 1931.2245,
+          "successes": 100,
+          "failures": {},
+          "latencyMs": {
+            "min": 39.86990000000014,
+            "p50": 73.024,
+            "p95": 117.62140000000001,
+            "p99": 138.20090000000002,
+            "max": 138.51350000000002
+          }
+        },
+        {
+          "repeat": 3,
+          "encoding_requested": "identity",
+          "sha": "67f1a39fb13d97108c2d2c51b9b81ec6c87b59c7",
+          "node": "v22.22.1",
+          "requests": 100,
+          "concurrency": 4,
+          "elapsedMs": 1874.1948,
+          "successes": 100,
+          "failures": {},
+          "latencyMs": {
+            "min": 39.0141000000001,
+            "p50": 70.93419999999992,
+            "p95": 132.964,
+            "p99": 162.712,
+            "max": 182.6553
+          }
+        },
+        {
+          "repeat": 3,
+          "encoding_requested": "gzip",
+          "sha": "67f1a39fb13d97108c2d2c51b9b81ec6c87b59c7",
+          "node": "v22.22.1",
+          "requests": 100,
+          "concurrency": 4,
+          "elapsedMs": 1586.0615,
+          "successes": 100,
+          "failures": {},
+          "latencyMs": {
+            "min": 49.00349999999992,
+            "p50": 59.626399999999876,
+            "p95": 92.94510000000002,
+            "p99": 128.9444,
+            "max": 131.44740000000002
+          }
+        }
+      ]
+    },
+    {
+      "fixture": "stress",
+      "leg": "proxy",
+      "wire": {
+        "identity": {
+          "encoding": "identity",
+          "wire_bytes": 8806608,
+          "decoded_sha256": "a932b9ed9a1d7fbae2beacd4fe58da181269842ee764309a08c298eadaa47d06"
+        },
+        "gzip": {
+          "encoding": "gzip",
+          "wire_bytes": 347546,
+          "decoded_sha256": "a932b9ed9a1d7fbae2beacd4fe58da181269842ee764309a08c298eadaa47d06"
+        }
+      },
+      "median_p95_ms": {
+        "identity": 135.69869999999997,
+        "gzip": 137.7464
+      },
+      "runs": [
+        {
+          "repeat": 1,
+          "encoding_requested": "identity",
+          "sha": "67f1a39fb13d97108c2d2c51b9b81ec6c87b59c7",
+          "node": "v22.22.1",
+          "requests": 100,
+          "concurrency": 4,
+          "elapsedMs": 2939.1572,
+          "successes": 100,
+          "failures": {},
+          "latencyMs": {
+            "min": 62.76459999999997,
+            "p50": 119.12120000000004,
+            "p95": 161.49370000000002,
+            "p99": 167.88839999999982,
+            "max": 179.17399999999998
+          }
+        },
+        {
+          "repeat": 1,
+          "encoding_requested": "gzip",
+          "sha": "67f1a39fb13d97108c2d2c51b9b81ec6c87b59c7",
+          "node": "v22.22.1",
+          "requests": 100,
+          "concurrency": 4,
+          "elapsedMs": 2091.7941,
+          "successes": 100,
+          "failures": {},
+          "latencyMs": {
+            "min": 57.365299999999934,
+            "p50": 79.06690000000003,
+            "p95": 137.7464,
+            "p99": 145.56329999999997,
+            "max": 151.5697
+          }
+        },
+        {
+          "repeat": 2,
+          "encoding_requested": "gzip",
+          "sha": "67f1a39fb13d97108c2d2c51b9b81ec6c87b59c7",
+          "node": "v22.22.1",
+          "requests": 100,
+          "concurrency": 4,
+          "elapsedMs": 2363.3583,
+          "successes": 100,
+          "failures": {},
+          "latencyMs": {
+            "min": 59.60739999999987,
+            "p50": 86.37840000000006,
+            "p95": 138.91190000000006,
+            "p99": 194.8827,
+            "max": 198.0906
+          }
+        },
+        {
+          "repeat": 2,
+          "encoding_requested": "identity",
+          "sha": "67f1a39fb13d97108c2d2c51b9b81ec6c87b59c7",
+          "node": "v22.22.1",
+          "requests": 100,
+          "concurrency": 4,
+          "elapsedMs": 2470.4939,
+          "successes": 100,
+          "failures": {},
+          "latencyMs": {
+            "min": 50.506200000000035,
+            "p50": 93.80259999999998,
+            "p95": 135.69869999999997,
+            "p99": 171.16789999999997,
+            "max": 180.34890000000007
+          }
+        },
+        {
+          "repeat": 3,
+          "encoding_requested": "identity",
+          "sha": "67f1a39fb13d97108c2d2c51b9b81ec6c87b59c7",
+          "node": "v22.22.1",
+          "requests": 100,
+          "concurrency": 4,
+          "elapsedMs": 2276.4406000000004,
+          "successes": 100,
+          "failures": {},
+          "latencyMs": {
+            "min": 44.282300000000305,
+            "p50": 87.81460000000015,
+            "p95": 127.9951,
+            "p99": 148.60260000000005,
+            "max": 188.44330000000002
+          }
+        },
+        {
+          "repeat": 3,
+          "encoding_requested": "gzip",
+          "sha": "67f1a39fb13d97108c2d2c51b9b81ec6c87b59c7",
+          "node": "v22.22.1",
+          "requests": 100,
+          "concurrency": 4,
+          "elapsedMs": 1862.6742,
+          "successes": 100,
+          "failures": {},
+          "latencyMs": {
+            "min": 37.71329999999989,
+            "p50": 70.7998,
+            "p95": 93.62119999999999,
+            "p99": 130.1662,
+            "max": 134.86579999999998
+          }
+        }
+      ]
+    },
+    {
+      "fixture": "textured",
+      "leg": "direct",
+      "wire": {
+        "identity": {
+          "encoding": "identity",
+          "wire_bytes": 1051032,
+          "decoded_sha256": "67253ea018c1a69003ff49994587139c389b45f4015a60d12abbf002d50e48d8"
+        },
+        "gzip": {
+          "encoding": "gzip",
+          "wire_bytes": 7943,
+          "decoded_sha256": "67253ea018c1a69003ff49994587139c389b45f4015a60d12abbf002d50e48d8"
+        }
+      },
+      "median_p95_ms": {
+        "identity": 27.3741,
+        "gzip": 27.688199999999995
+      },
+      "runs": [
+        {
+          "repeat": 1,
+          "encoding_requested": "identity",
+          "sha": "67f1a39fb13d97108c2d2c51b9b81ec6c87b59c7",
+          "node": "v22.22.1",
+          "requests": 100,
+          "concurrency": 4,
+          "elapsedMs": 378.353,
+          "successes": 100,
+          "failures": {},
+          "latencyMs": {
+            "min": 7.544899999999984,
+            "p50": 13.909500000000008,
+            "p95": 24.634299999999996,
+            "p99": 32.05590000000001,
+            "max": 37.64410000000001
+          }
+        },
+        {
+          "repeat": 1,
+          "encoding_requested": "gzip",
+          "sha": "67f1a39fb13d97108c2d2c51b9b81ec6c87b59c7",
+          "node": "v22.22.1",
+          "requests": 100,
+          "concurrency": 4,
+          "elapsedMs": 433.8841,
+          "successes": 100,
+          "failures": {},
+          "latencyMs": {
+            "min": 9.958699999999965,
+            "p50": 13.494399999999985,
+            "p95": 31.779000000000025,
+            "p99": 52.860600000000005,
+            "max": 54.09010000000002
+          }
+        },
+        {
+          "repeat": 2,
+          "encoding_requested": "gzip",
+          "sha": "67f1a39fb13d97108c2d2c51b9b81ec6c87b59c7",
+          "node": "v22.22.1",
+          "requests": 100,
+          "concurrency": 4,
+          "elapsedMs": 408.8798,
+          "successes": 100,
+          "failures": {},
+          "latencyMs": {
+            "min": 9.024900000000002,
+            "p50": 14.816200000000038,
+            "p95": 27.688199999999995,
+            "p99": 38.54270000000001,
+            "max": 38.9692
+          }
+        },
+        {
+          "repeat": 2,
+          "encoding_requested": "identity",
+          "sha": "67f1a39fb13d97108c2d2c51b9b81ec6c87b59c7",
+          "node": "v22.22.1",
+          "requests": 100,
+          "concurrency": 4,
+          "elapsedMs": 436.37960000000004,
+          "successes": 100,
+          "failures": {},
+          "latencyMs": {
+            "min": 8.029899999999998,
+            "p50": 15.934399999999982,
+            "p95": 27.3741,
+            "p99": 35.61489999999999,
+            "max": 50.74250000000001
+          }
+        },
+        {
+          "repeat": 3,
+          "encoding_requested": "identity",
+          "sha": "67f1a39fb13d97108c2d2c51b9b81ec6c87b59c7",
+          "node": "v22.22.1",
+          "requests": 100,
+          "concurrency": 4,
+          "elapsedMs": 404.8655,
+          "successes": 100,
+          "failures": {},
+          "latencyMs": {
+            "min": 6.3892999999999915,
+            "p50": 14.034400000000005,
+            "p95": 29.181100000000015,
+            "p99": 40.19460000000001,
+            "max": 40.96849999999999
+          }
+        },
+        {
+          "repeat": 3,
+          "encoding_requested": "gzip",
+          "sha": "67f1a39fb13d97108c2d2c51b9b81ec6c87b59c7",
+          "node": "v22.22.1",
+          "requests": 100,
+          "concurrency": 4,
+          "elapsedMs": 405.1762,
+          "successes": 100,
+          "failures": {},
+          "latencyMs": {
+            "min": 9.013800000000003,
+            "p50": 14.650599999999997,
+            "p95": 23.461799999999982,
+            "p99": 39.0667,
+            "max": 41.3763
+          }
+        }
+      ]
+    },
+    {
+      "fixture": "textured",
+      "leg": "proxy",
+      "wire": {
+        "identity": {
+          "encoding": "identity",
+          "wire_bytes": 1051032,
+          "decoded_sha256": "67253ea018c1a69003ff49994587139c389b45f4015a60d12abbf002d50e48d8"
+        },
+        "gzip": {
+          "encoding": "gzip",
+          "wire_bytes": 7943,
+          "decoded_sha256": "67253ea018c1a69003ff49994587139c389b45f4015a60d12abbf002d50e48d8"
+        }
+      },
+      "median_p95_ms": {
+        "identity": 38.69319999999999,
+        "gzip": 30.376800000000003
+      },
+      "runs": [
+        {
+          "repeat": 1,
+          "encoding_requested": "identity",
+          "sha": "67f1a39fb13d97108c2d2c51b9b81ec6c87b59c7",
+          "node": "v22.22.1",
+          "requests": 100,
+          "concurrency": 4,
+          "elapsedMs": 687.8769,
+          "successes": 100,
+          "failures": {},
+          "latencyMs": {
+            "min": 14.301699999999983,
+            "p50": 27.33209999999997,
+            "p95": 38.3844,
+            "p99": 44.24959999999993,
+            "max": 44.67799999999994
+          }
+        },
+        {
+          "repeat": 1,
+          "encoding_requested": "gzip",
+          "sha": "67f1a39fb13d97108c2d2c51b9b81ec6c87b59c7",
+          "node": "v22.22.1",
+          "requests": 100,
+          "concurrency": 4,
+          "elapsedMs": 560.8725,
+          "successes": 100,
+          "failures": {},
+          "latencyMs": {
+            "min": 10.433999999999969,
+            "p50": 20.77969999999999,
+            "p95": 30.376800000000003,
+            "p99": 40.20399999999999,
+            "max": 40.83109999999999
+          }
+        },
+        {
+          "repeat": 2,
+          "encoding_requested": "gzip",
+          "sha": "67f1a39fb13d97108c2d2c51b9b81ec6c87b59c7",
+          "node": "v22.22.1",
+          "requests": 100,
+          "concurrency": 4,
+          "elapsedMs": 544.2470000000001,
+          "successes": 100,
+          "failures": {},
+          "latencyMs": {
+            "min": 15.141999999999996,
+            "p50": 20.415999999999997,
+            "p95": 29.156599999999997,
+            "p99": 36.340199999999996,
+            "max": 36.74119999999999
+          }
+        },
+        {
+          "repeat": 2,
+          "encoding_requested": "identity",
+          "sha": "67f1a39fb13d97108c2d2c51b9b81ec6c87b59c7",
+          "node": "v22.22.1",
+          "requests": 100,
+          "concurrency": 4,
+          "elapsedMs": 656.5183999999999,
+          "successes": 100,
+          "failures": {},
+          "latencyMs": {
+            "min": 12.701599999999985,
+            "p50": 25.68979999999999,
+            "p95": 39.813799999999986,
+            "p99": 41.69160000000005,
+            "max": 43.495199999999954
+          }
+        },
+        {
+          "repeat": 3,
+          "encoding_requested": "identity",
+          "sha": "67f1a39fb13d97108c2d2c51b9b81ec6c87b59c7",
+          "node": "v22.22.1",
+          "requests": 100,
+          "concurrency": 4,
+          "elapsedMs": 667.3224,
+          "successes": 100,
+          "failures": {},
+          "latencyMs": {
+            "min": 15.493299999999977,
+            "p50": 25.159999999999968,
+            "p95": 38.69319999999999,
+            "p99": 42.38499999999999,
+            "max": 48.2013
+          }
+        },
+        {
+          "repeat": 3,
+          "encoding_requested": "gzip",
+          "sha": "67f1a39fb13d97108c2d2c51b9b81ec6c87b59c7",
+          "node": "v22.22.1",
+          "requests": 100,
+          "concurrency": 4,
+          "elapsedMs": 562.5815,
+          "successes": 100,
+          "failures": {},
+          "latencyMs": {
+            "min": 11.53920000000005,
+            "p50": 20.59960000000001,
+            "p95": 32.0128,
+            "p99": 46.375699999999995,
+            "max": 46.4661
+          }
+        }
+      ]
+    }
+  ]
+}

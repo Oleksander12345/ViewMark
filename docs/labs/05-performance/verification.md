@@ -15,6 +15,22 @@
 
 Для Stress діапазон p95 змінився зі 121,97–127,32 до 346,05–571,81 мс. Тіло відповіді зменшилося приблизно на 96%, а затримка проксі зросла. Діапазони Atrium перекриваються. SHA-256 GLB після розпакування збігся з оригіналом для обох моделей. Результат стосується двох конкретних моделей, локального сховища і зафіксованого навантаження.
 
+Для Stress попередня політика gzip на боці API не виконала [авторський критерій p95](spec.md#критерій-для-стиснення). Chrome підтвердив відкриття в окремих гостьових контекстах. У двох фікстурах цього прогону немає вбудованих зображень. Кольори й текстуру перевірено окремо в наступному прогоні. RAM процесу браузера залишається поза межами вимірів.
+
+## Повторна перевірка після винесення gzip у воркер
+
+13 грудня 2026 року порівняно `identity` і готовий gzip на тій самій ревізії API та на тих самих гостьових посиланнях зі справжніми PostgreSQL, Redis, воркером і production-проксі Next.js. Змінювався лише заголовок `Accept-Encoding`. Для кожного маршруту, моделі й кодування виконано п’ять серій по 100 запитів із паралельністю 4, чергуючи порядок режимів. Node зчитував і декодував тіло відповіді. Усі 6 000 HTTP-запитів пройшли успішно. У таблиці p95 — медіана п’яти серій через проксі.
+
+| Модель | Тіло HTTP, identity → gzip | p95 через проксі, мс |
+| --- | ---: | ---: |
+| Atrium | 8 728 → 8 728 Б, обидві відповіді identity | 28,56 → 24,28 |
+| Stress | 8 806 608 → 188 619 Б | 178,23 → 110,43 |
+| Textured | 1 051 032 → 3 404 Б | 137,93 → 127,59 |
+
+SHA-256 розпакованого GLB збігся з оригіналом у кожному випадку. У Microsoft Edge без сесії власника відкрилися всі три моделі. На Textured підтверджено червону й зелену частини текстури та синій матеріал за пікселями canvas, без помилок сторінки. Через прямий API Stress p95 знизився зі 117,16 до 78,47 мс, а Textured зріс із 93,04 до 94,05 мс. Авторський сценарій використовує вебпроксі. Затримки на інших мережах і сховищах лишаються поза цим виміром.
+
+Перший парний прогін із готовим gzip рівня 1 дав Stress p95 135,70 → 137,75 мс через проксі й не пройшов критерій. Окрема проба декодування Stress допомогла обрати рівень 6. [Виміри рівня 1](precompressed-level-1.json) · [Виміри рівня 6](precompressed-level-6.json) · [Знімок гостьового перегляду](textured-guest.png).
+
 [Зведення](live-benchmark-summary.json) · [48 серій](live-load.jsonl) · [Версії та HTTP-тіла](live-version-and-wire.json)
 
 ## Тести та профілювання
@@ -25,12 +41,26 @@
 
 ## Повторення вимірів
 
-Для HTTP-серії потрібен гостьовий маршрут видачі моделі. Запускати в корені репозиторію, підставивши адресу і маршрут тестового стенда.
+Перед початком підготувати ізольований стенд із PostgreSQL, Redis, API, воркером і вебпроксі. Розпакувати [три синтетичні фікстури](benchmark-fixtures.zip) та звірити їхні SHA-256 за [звітами видачі](precompressed-level-6.json). Завантажити моделі через UI, дочекатися `READY`, створити гостьові посилання. Відкрити кожне посилання в новому браузерному контексті без сесії й дочекатися сцени. У відповіді `GET /api/share-links/<share-id>` поле `modelVersion.modelUrl` містить маршрут GLB, який використовує браузер.
+
+Для кожної моделі та ревізії запускати в корені репозиторію. Вказати loopback-адресу API або вебпроксі з префіксом `/api`. Узяти маршрут метаданих `/share-links/<share-id>` і маршрут GLB із відповіді API. Кожну комбінацію виконати тричі. Перед серіями та після них звірити очікувану ревізію напряму на `/version` і через проксі на `/api/version`.
 
 ```text
-make load BASE_URL=<test-base-url> ROUTE=<guest-asset-route> REQUESTS=100 CONCURRENCY=4
+make load BASE_URL=<loopback-origin-or-proxy-api> ROUTE=<metadata-or-asset-route> REQUESTS=100 CONCURRENCY=4
 make profile GLB=<fixture-path> MODE=instance INGEST=stream
 make profile GLB=<fixture-path> MODE=instance INGEST=buffer
 ```
 
-Для парного порівняння використати однакові БД, сховище, проксі й фікстури. Повторити три серії для кожного режиму та записати версію обох сервісів. Фікстури можна звірити за розміром і SHA-256 у [файлі ідентичності](source-identity.json). [Історичні виміри Lighthouse та SQL](historical-profiles.md) мають окрему ревізію та середовище.
+Еквівалент без GNU Make для Windows.
+
+```text
+node scripts/load-http.mjs <loopback-origin-or-proxy-api> <metadata-or-asset-route> 100 4
+node scripts/load-http.mjs <proxy-api> <guest-asset-route> 100 4 identity
+node scripts/load-http.mjs <proxy-api> <guest-asset-route> 100 4 gzip
+pnpm --filter @viewmark/worker exec node --expose-gc -r ts-node/register/transpile-only src/scripts/profile-stages.ts <absolute-fixture-path> instance stream
+pnpm --filter @viewmark/worker exec node --expose-gc -r ts-node/register/transpile-only src/scripts/profile-stages.ts <absolute-fixture-path> instance buffer
+```
+
+Для окремої проби байтів виконати `curl -H "Accept-Encoding: gzip" -D headers.txt -o wire.bin <loopback-asset-url>` без `--compressed`. Перевірити статус 200 і `Content-Encoding`, записати розмір `wire.bin`. Розпакувати тіло, якщо повернулося gzip, і звірити SHA-256 із початковим GLB. При публікації звітів прибирати URL з ID гостьових посилань.
+
+Базовий сценарій — однакові застосунок, БД, сховище, проксі, моделі та кількість запитів між двома ревізіями. Для порівняння використовувати чисту базу `8e99853` і [код кандидата на `63cca96`](https://github.com/Oleksander12345/ViewMark/commit/63cca96c0298c5e008b875f4aaf02819db8e64c1). В історичних звітах локальні відбитки позначають перевірений код до коміту. [Виміри CPU, часу отримання тіла, Lighthouse і SQL](historical-profiles.md) мають окремі ревізії та середовище.
