@@ -1,0 +1,7 @@
+services:
+  migrate:
+    image: ${VIEWMARK_BG_SCHEMA_IMAGE:-viewmark-blue-green:pending}
+    entrypoint: ['/bin/sh', '/usr/local/bin/viewmark-release-start']
+    command: ['${VIEWMARK_BG_SCHEMA_ACTION:-check}']
+    environment:
+      VIEWMARK_APPROVED_SCHEMA_SHA: ${VIEWMARK_BG_APPROVED_SCHEMA_SHA:-}

@@ -1,0 +1,33 @@
+services:
+  web:
+    networks:
+      - default
+      - edge
+
+  tailscale:
+    image: tailscale/tailscale:stable
+    hostname: viewmark-lab4-staging
+    entrypoint: ['tailscaled']
+    command: ['--tun=userspace-networking', '--statedir=/var/lib/tailscale']
+    volumes:
+      - tailscale-state:/var/lib/tailscale
+    networks:
+      - edge
+
+  public-gateway:
+    image: nginx:stable-alpine
+    network_mode: service:tailscale
+    depends_on:
+      - tailscale
+      - web
+    volumes:
+      - type: bind
+        source: ${VIEWMARK_FUNNEL_CONFIG:?Set the absolute public gateway config path}
+        target: /etc/nginx/conf.d/default.conf
+        read_only: true
+
+networks:
+  edge:
+
+volumes:
+  tailscale-state:
