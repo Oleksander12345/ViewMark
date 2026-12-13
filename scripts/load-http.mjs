@@ -1,11 +1,15 @@
 import { performance } from 'node:perf_hooks';
 import { WritableStream } from 'node:stream/web';
 
-const [baseUrl, route = '/readiness', count = '100', parallel = '4'] = process.argv.slice(2);
+const [baseUrl, route = '/readiness', count = '100', parallel = '4', acceptEncoding] =
+  process.argv.slice(2);
 if (!baseUrl) {
   throw new Error(
-    'Usage: node scripts/load-http.mjs <loopback API URL> [/route] [requests] [concurrency]',
+    'Usage: node scripts/load-http.mjs <loopback API URL> [/route] [requests] [concurrency] [identity|gzip]',
   );
+}
+if (acceptEncoding !== undefined && !['identity', 'gzip'].includes(acceptEncoding)) {
+  throw new Error('Use identity or gzip for the optional Accept-Encoding override');
 }
 const base = new URL(baseUrl);
 if (
@@ -45,7 +49,11 @@ if (
 }
 
 async function get(url) {
-  return fetch(url, { redirect: 'error', signal: globalThis.AbortSignal.timeout(5_000) });
+  return fetch(url, {
+    ...(acceptEncoding ? { headers: { 'Accept-Encoding': acceptEncoding } } : {}),
+    redirect: 'error',
+    signal: globalThis.AbortSignal.timeout(5_000),
+  });
 }
 async function version() {
   const response = await get(new URL('version', root));

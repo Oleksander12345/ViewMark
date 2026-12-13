@@ -1,7 +1,8 @@
 import type { ViewerAssetDto } from '@viewmark/contracts';
 import { posix } from 'node:path';
 import { pipeline, type Readable } from 'node:stream';
-import { constants, createGzip } from 'node:zlib';
+import { buffer } from 'node:stream/consumers';
+import { createGzip } from 'node:zlib';
 
 export interface ViewerAssetStorage {
   exists(key: string): Promise<boolean>;
@@ -10,9 +11,11 @@ export interface ViewerAssetStorage {
 
 export type ViewerAssetEncoding = 'identity' | 'gzip';
 
-export type ViewerAssetResponse =
-  | { body: Readable; encoding: 'gzip' }
-  | { body: Readable; encoding: 'identity'; length: number };
+export type ViewerAssetResponse = {
+  body: Readable;
+  encoding: ViewerAssetEncoding;
+  length: number;
+};
 
 export class ViewerAssetError extends Error {
   constructor(
@@ -26,6 +29,30 @@ export class ViewerAssetError extends Error {
 
 const GZIP_MIN_BYTES = 1024 ** 2;
 const GZIP_MAX_BYTES = 16 * 1024 ** 2;
+
+function viewerGzipKey(sourceKey: string): string {
+  return `${sourceKey}.viewer.gz`;
+}
+
+export async function prepareViewerGzip(
+  read: ViewerAssetStorage['read'],
+  write: (key: string, content: Buffer) => Promise<unknown>,
+  sourceKey: string,
+): Promise<string | null> {
+  if (posix.extname(sourceKey) !== '.glb') return null;
+  const { body, size } = await read(sourceKey);
+  if (size < GZIP_MIN_BYTES || size > GZIP_MAX_BYTES) {
+    body.destroy();
+    return null;
+  }
+
+  const gzip = createGzip({ level: 6 });
+  pipeline(body, gzip, () => undefined);
+  const compressed = await buffer(gzip);
+  if (compressed.length >= size) return null;
+  await write(viewerGzipKey(sourceKey), compressed);
+  return sourceKey;
+}
 
 export type ViewerAssetModel = {
   processedKey: string | null;
@@ -111,19 +138,18 @@ export async function readViewerAsset(
         ? asset.manifestKey
         : posix.join(posix.dirname(asset.manifestKey), relative);
   }
+  const gzipSource = (model.metadata as { viewerGzipSource?: unknown } | null)?.viewerGzipSource;
+  if (preferredEncoding === 'gzip' && path === 'model.glb' && gzipSource === key) {
+    try {
+      const { body, size } = await files.read(viewerGzipKey(key));
+      return { body, encoding: 'gzip', length: size };
+    } catch {
+      // The variant is optional. Older or partially restored storage still serves the original.
+    }
+  }
+
   try {
     const { body, size } = await files.read(key);
-    if (
-      preferredEncoding === 'gzip' &&
-      path === 'model.glb' &&
-      size >= GZIP_MIN_BYTES &&
-      size <= GZIP_MAX_BYTES
-    ) {
-      const gzip = createGzip({ level: constants.Z_BEST_SPEED });
-      // Closing the output also stops the storage read.
-      pipeline(body, gzip, () => undefined);
-      return { body: gzip, encoding: 'gzip' };
-    }
     return { body, encoding: 'identity', length: size };
   } catch (error) {
     const storageError =

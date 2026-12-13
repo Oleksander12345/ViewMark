@@ -306,6 +306,9 @@ importers:
       '@viewmark/storage':
         specifier: workspace:*
         version: link:../../packages/storage
+      '@viewmark/viewer-assets':
+        specifier: workspace:*
+        version: link:../../packages/viewer-assets
       bullmq:
         specifier: ^5.8.0
         version: 5.76.10

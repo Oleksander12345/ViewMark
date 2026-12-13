@@ -34,8 +34,10 @@ export async function readViewerAsset(
 ) {
   try {
     const asset = await readAsset(files, model, path, encoding);
-    const options = asset.encoding === 'identity' ? { length: asset.length } : undefined;
-    return { file: new StreamableFile(asset.body, options), encoding: asset.encoding };
+    return {
+      file: new StreamableFile(asset.body, { length: asset.length }),
+      encoding: asset.encoding,
+    };
   } catch (error) {
     throwHttpAssetError(error);
   }

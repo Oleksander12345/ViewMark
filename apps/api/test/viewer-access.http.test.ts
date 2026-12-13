@@ -2,6 +2,7 @@ import { Module, type INestApplication } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import cookieParser from 'cookie-parser';
 import { Readable } from 'node:stream';
+import { gzipSync } from 'node:zlib';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AuthGuard } from '../src/modules/auth/auth.guard';
@@ -26,6 +27,7 @@ const model = {
   originalKey: null,
   processedKey: 'projects/project/versions/scene-v2/processed.glb',
   metadata: {
+    viewerGzipSource: null as string | null,
     viewerAsset: {
       type: 'viewmark-scene-package',
       version: 1,
@@ -157,6 +159,7 @@ describe('viewer access over HTTP with isolated DB and storage fixtures', () => 
     vi.clearAllMocks();
     Object.assign(share, { allowComments: true, revokedAt: null, expiresAt: null });
     model.status = 'READY';
+    model.metadata.viewerGzipSource = null;
   });
 
   function request(path: string, session?: string, body?: unknown) {
@@ -203,7 +206,10 @@ describe('viewer access over HTTP with isolated DB and storage fixtures', () => 
   ])('streams the same GLB bytes for Accept-Encoding: %s', async (accept, encoding) => {
     const glb = Buffer.alloc(1024 ** 2, 7);
     Buffer.from('glTF').copy(glb);
-    files.read.mockResolvedValueOnce({ body: Readable.from([glb]), size: glb.length });
+    const compressed = gzipSync(glb);
+    model.metadata.viewerGzipSource = model.processedKey;
+    const expected = encoding ? compressed : glb;
+    files.read.mockResolvedValueOnce({ body: Readable.from([expected]), size: expected.length });
 
     const result = await fetch(`${origin}${guestAsset}`, {
       headers: { 'Accept-Encoding': accept },
@@ -211,11 +217,14 @@ describe('viewer access over HTTP with isolated DB and storage fixtures', () => 
 
     expect(result.status).toBe(200);
     expect(result.headers.get('content-encoding')).toBe(encoding);
-    expect(result.headers.get('content-length')).toBe(encoding ? null : String(glb.length));
+    expect(result.headers.get('content-length')).toBe(String(expected.length));
     expect(result.headers.get('vary')).toContain('Accept-Encoding');
     expect(result.headers.get('cache-control')).toBe('private, no-store');
     expect(result.headers.get('x-content-type-options')).toBe('nosniff');
     expect(Buffer.from(await result.arrayBuffer()).equals(glb)).toBe(true);
+    expect(files.read.mock.calls).toEqual([
+      [encoding ? `${model.processedKey}.viewer.gz` : model.processedKey],
+    ]);
   });
 
   it('preserves identity transfer for a small GLB and scene-package files', async () => {
