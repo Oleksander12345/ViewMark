@@ -1,0 +1,2 @@
+/docker/release-start.sh text eol=lf
+/scripts/staging-blue-green/test-release-start.sh text eol=lf

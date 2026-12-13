@@ -44,7 +44,9 @@ services:
     profiles: ['tools']
     environment:
       DATABASE_URL: postgresql://viewmark_staging:viewmark_staging@postgres:5432/viewmark_staging
-    command: ['pnpm', 'db:migrate:deploy']
+      VIEWMARK_APPROVED_SCHEMA_SHA: ${VIEWMARK_APPROVED_SCHEMA_SHA:-}
+    entrypoint: ['/bin/sh', '/usr/local/bin/viewmark-release-start']
+    command: ['${VIEWMARK_SCHEMA_ACTION:-check}']
 
   api:
     <<: *runtime

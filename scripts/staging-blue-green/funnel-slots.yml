@@ -1,0 +1,90 @@
+x-release-runtime: &release-runtime
+  pull_policy: never
+  init: true
+
+x-release-env: &release-env
+  DATABASE_URL: postgresql://viewmark_staging:viewmark_staging@postgres:5432/viewmark_staging
+  REDIS_HOST: redis
+  REDIS_PORT: '6379'
+  STORAGE_PROVIDER: local
+  LOCAL_STORAGE_DIR: /var/lib/viewmark
+  LOCAL_STORAGE_PUBLIC_URL: http://localhost:24300/api/storage
+  LOCAL_STORAGE_UPLOAD_URL: http://localhost:24300/api/local-upload
+  CORS_ORIGIN: http://localhost:24300
+
+x-release-api: &release-api
+  <<: *release-runtime
+  environment: *release-env
+  command: ['pnpm', '--filter', '@viewmark/api', 'start']
+  volumes: ['storage:/var/lib/viewmark']
+  healthcheck:
+    test:
+      [
+        'CMD',
+        'node',
+        '-e',
+        "fetch('http://127.0.0.1:4000/readiness').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+      ]
+    interval: 3s
+    timeout: 3s
+    retries: 8
+
+x-release-web: &release-web
+  <<: *release-runtime
+  command: ['pnpm', '--filter', '@viewmark/web', 'start']
+  healthcheck:
+    test:
+      [
+        'CMD',
+        'node',
+        '-e',
+        "fetch('http://127.0.0.1:3000/api/readiness').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+      ]
+    interval: 3s
+    timeout: 3s
+    retries: 8
+
+x-release-worker: &release-worker
+  <<: *release-runtime
+  environment: *release-env
+  command: ['pnpm', '--filter', '@viewmark/worker', 'start']
+  volumes: ['storage:/var/lib/viewmark']
+  networks: [default]
+
+services:
+  api-blue:
+    <<: *release-api
+    image: ${VIEWMARK_BG_BLUE_IMAGE:-viewmark-blue-green:pending}
+    ports: ['127.0.0.1:26400:4000']
+    networks:
+      default: {}
+      cd-blue:
+        aliases: [api]
+  api-green:
+    <<: *release-api
+    image: ${VIEWMARK_BG_GREEN_IMAGE:-viewmark-blue-green:pending}
+    ports: ['127.0.0.1:26401:4000']
+    networks:
+      default: {}
+      cd-green:
+        aliases: [api]
+  web-blue:
+    <<: *release-web
+    image: ${VIEWMARK_BG_BLUE_IMAGE:-viewmark-blue-green:pending}
+    ports: ['127.0.0.1:26301:3000']
+    networks: [cd-blue, edge]
+  web-green:
+    <<: *release-web
+    image: ${VIEWMARK_BG_GREEN_IMAGE:-viewmark-blue-green:pending}
+    ports: ['127.0.0.1:26302:3000']
+    networks: [cd-green, edge]
+  worker-blue:
+    <<: *release-worker
+    image: ${VIEWMARK_BG_BLUE_IMAGE:-viewmark-blue-green:pending}
+  worker-green:
+    <<: *release-worker
+    image: ${VIEWMARK_BG_GREEN_IMAGE:-viewmark-blue-green:pending}
+
+networks:
+  cd-blue:
+  cd-green:

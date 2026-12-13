@@ -109,9 +109,56 @@ jobs:
     needs: quality
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    services:
+      release-postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: viewmark_release_ci
+          POSTGRES_PASSWORD: viewmark_release_ci
+          POSTGRES_DB: viewmark_release_ci
+        ports: ['5432/tcp']
+        options: >-
+          --health-cmd "pg_isready -U viewmark_release_ci -d viewmark_release_ci"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Verify local development image builds
         run: docker build --target development --tag viewmark:ci .
+      - name: Verify release image and startup migration gate
+        run: |
+          docker build --target staging --build-arg VIEWMARK_RELEASE_SHA="${GITHUB_SHA}" --tag viewmark:release-ci .
+          sh scripts/staging-blue-green/test-release-start.sh
+      - name: Verify rollout controller gates
+        shell: pwsh
+        run: ./scripts/staging-blue-green/test-sync-gates.ps1
+      - name: Verify startup migrations in disposable PostgreSQL
+        env:
+          RELEASE_DB_PORT: ${{ job.services.release-postgres.ports[5432] }}
+        shell: bash
+        run: |
+          set -o pipefail
+          db_url="postgresql://viewmark_release_ci:viewmark_release_ci@127.0.0.1:${RELEASE_DB_PORT}/viewmark_release_ci"
+          start_gate() {
+            docker run --rm --network host --entrypoint /bin/sh \
+              -e "DATABASE_URL=$1" -e "VIEWMARK_APPROVED_SCHEMA_SHA=${GITHUB_SHA}" \
+              viewmark:release-ci /usr/local/bin/viewmark-release-start "$2"
+          }
+
+          expect_failure() {
+            local url=$1 mode=$2 expected=$3 log
+            log=$(mktemp)
+            if start_gate "$url" "$mode" 2>&1 | tee "$log"; then
+              echo "Schema gate unexpectedly passed ($mode)." >&2
+              exit 1
+            fi
+            grep -Fq "$expected" "$log"
+          }
+
+          expect_failure "$db_url" check 'Schema status failed'
+          expect_failure "postgresql://viewmark_release_ci:viewmark_release_ci@127.0.0.1:1/viewmark_release_ci" apply 'Schema apply failed'
+          start_gate "$db_url" apply
+          start_gate "$db_url" check

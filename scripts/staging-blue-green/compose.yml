@@ -1,0 +1,142 @@
+name: viewmark-blue-green
+
+x-runtime: &runtime
+  pull_policy: never
+  init: true
+
+x-app-env: &app-env
+  DATABASE_URL: postgresql://viewmark_bg:viewmark_bg@postgres:5432/viewmark_bg
+  REDIS_HOST: redis
+  REDIS_PORT: '6379'
+  STORAGE_PROVIDER: local
+  LOCAL_STORAGE_DIR: /var/lib/viewmark
+  LOCAL_STORAGE_PUBLIC_URL: http://localhost:25300/api/storage
+  LOCAL_STORAGE_UPLOAD_URL: http://localhost:25300/api/local-upload
+  CORS_ORIGIN: http://localhost:25300
+
+x-api: &api
+  <<: *runtime
+  command: ['pnpm', '--filter', '@viewmark/api', 'start']
+  volumes: ['storage:/var/lib/viewmark']
+  healthcheck:
+    test:
+      [
+        'CMD',
+        'node',
+        '-e',
+        "fetch('http://127.0.0.1:4000/readiness').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+      ]
+    interval: 3s
+    timeout: 3s
+    retries: 8
+    start_period: 6s
+
+x-web: &web
+  <<: *runtime
+  command: ['pnpm', '--filter', '@viewmark/web', 'start']
+  healthcheck:
+    test:
+      [
+        'CMD',
+        'node',
+        '-e',
+        "fetch('http://127.0.0.1:3000/api/readiness').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+      ]
+    interval: 3s
+    timeout: 3s
+    retries: 8
+
+x-worker: &worker
+  <<: *runtime
+  environment: *app-env
+  command: ['pnpm', '--filter', '@viewmark/worker', 'start']
+  volumes: ['storage:/var/lib/viewmark']
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: viewmark_bg
+      POSTGRES_USER: viewmark_bg
+      POSTGRES_PASSWORD: viewmark_bg
+    volumes: ['database:/var/lib/postgresql/data']
+    networks: [data, blue, green]
+    healthcheck:
+      test: ['CMD', 'pg_isready', '-U', 'viewmark_bg', '-d', 'viewmark_bg']
+      interval: 3s
+      timeout: 3s
+      retries: 12
+  redis:
+    image: redis:7-alpine
+    volumes: ['redis:/data']
+    networks: [blue, green]
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 3s
+      timeout: 3s
+      retries: 12
+  migrate:
+    <<: *runtime
+    image: ${VIEWMARK_BG_MIGRATION_IMAGE:-viewmark-blue-green:pending}
+    profiles: [tools]
+    environment:
+      DATABASE_URL: postgresql://viewmark_bg:viewmark_bg@postgres:5432/viewmark_bg
+    command: ['pnpm', 'db:migrate:deploy']
+    networks: [data]
+  api-blue:
+    <<: *api
+    image: ${VIEWMARK_BG_BLUE_IMAGE:-viewmark-blue-green:pending}
+    environment:
+      <<: *app-env
+      REDIS_PORT: ${VIEWMARK_BG_BLUE_REDIS_PORT:-6379}
+    ports: ['127.0.0.1:25400:4000']
+    networks:
+      blue:
+        aliases: [api]
+  api-green:
+    <<: *api
+    image: ${VIEWMARK_BG_GREEN_IMAGE:-viewmark-blue-green:pending}
+    environment:
+      <<: *app-env
+      REDIS_PORT: ${VIEWMARK_BG_GREEN_REDIS_PORT:-6379}
+    ports: ['127.0.0.1:25401:4000']
+    networks:
+      green:
+        aliases: [api]
+  web-blue:
+    <<: *web
+    image: ${VIEWMARK_BG_BLUE_IMAGE:-viewmark-blue-green:pending}
+    ports: ['127.0.0.1:25301:3000']
+    networks: [blue]
+  web-green:
+    <<: *web
+    image: ${VIEWMARK_BG_GREEN_IMAGE:-viewmark-blue-green:pending}
+    ports: ['127.0.0.1:25302:3000']
+    networks: [green]
+  worker-blue:
+    <<: *worker
+    image: ${VIEWMARK_BG_BLUE_IMAGE:-viewmark-blue-green:pending}
+    networks: [blue]
+  worker-green:
+    <<: *worker
+    image: ${VIEWMARK_BG_GREEN_IMAGE:-viewmark-blue-green:pending}
+    networks: [green]
+  gateway:
+    image: nginx:stable-alpine
+    ports: ['127.0.0.1:25300:8080']
+    networks: [blue, green]
+    volumes:
+      - type: bind
+        source: ${VIEWMARK_BG_GATEWAY_DIRECTORY:?Set the gateway state directory}
+        target: /etc/nginx/conf.d
+        read_only: true
+
+networks:
+  data:
+  blue:
+  green:
+
+volumes:
+  database:
+  redis:
+  storage:

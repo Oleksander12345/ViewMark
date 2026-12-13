@@ -71,10 +71,15 @@ try {
     Invoke-StagingDocker build --target staging --build-arg "VIEWMARK_RELEASE_SHA=$revision" --tag $env:VIEWMARK_STAGING_IMAGE .
     Invoke-StagingCompose up --detach --wait --wait-timeout 90 postgres redis
 
-    if ($Migrate) {
+    $preservedSchemaAction = $env:VIEWMARK_SCHEMA_ACTION
+    $preservedSchemaApproval = $env:VIEWMARK_APPROVED_SCHEMA_SHA
+    try {
+        $env:VIEWMARK_SCHEMA_ACTION = if ($Migrate) { 'apply' } else { 'check' }
+        $env:VIEWMARK_APPROVED_SCHEMA_SHA = if ($Migrate) { $revision } else { '' }
         Invoke-StagingCompose run --rm --no-deps migrate
-    } else {
-        Invoke-StagingCompose run --rm --no-deps migrate pnpm --filter '@viewmark/db' exec prisma migrate status
+    } finally {
+        $env:VIEWMARK_SCHEMA_ACTION = $preservedSchemaAction
+        $env:VIEWMARK_APPROVED_SCHEMA_SHA = $preservedSchemaApproval
     }
 
     Invoke-StagingCompose up --detach --wait --wait-timeout 120 observability
