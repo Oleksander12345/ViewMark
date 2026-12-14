@@ -1,0 +1,33 @@
+{
+  "scope": "Native Windows loopback, production controllers and file streams, synthetic database metadata, no web proxy",
+  "source": {
+    "base": "8e9985391131185330ddd17fc58c0b9bdf90bd9c",
+    "sha": "0dba8a829a51d6190515e5e0a1505ca5b76c08c3",
+    "files": {
+      "apps/api/package.json": "6365afe121b9dd46972131cb898582ea817cd3142e97bde54296a80172143a7d",
+      "apps/api/src/modules/share-links/share-links.controller.ts": "83024f2c561f93ea5c4c6168ae0250dedec630c8e86cee76d29c5ff7f4b6e389",
+      "apps/api/src/modules/share-links/share-links.service.ts": "0cc1a715443671cec45883fc35b187760c2ce90657f0efe47bfd3c4c1807a60a",
+      "apps/api/src/modules/share-links/viewer-assets.ts": "1c48fa8be3f8724c271698768ef47f3e1a55671e2ed30debb205805aa5b9f5ee",
+      "apps/api/test/viewer-access.http.test.ts": "ead368be8efa7f267d4a1df3450d98aa34475d9d64a3bbdff67120d8dda9913e",
+      "packages/viewer-assets/package.json": "1b6164621128070b5e6b29ed6c61d84806805a0414abf1167b97de0c50299943",
+      "packages/viewer-assets/src/index.ts": "07980afa672afd68804f3dcc7d0824c38c4579d3f17d5ec016e3b632ba79cef6",
+      "packages/viewer-assets/test/viewer-assets.test.ts": "e2e98513234e274b4d912515c37d702d7796785c410f08cc4292db0a091fe77c",
+      "packages/viewer-assets/tsconfig.json": "dc361129be18f40899c59b4e35315bbed32b425e45559ddcd9d806ead3ceaa10",
+      "pnpm-lock.yaml": "54bacb1835bf2ce4cf116fe5f3604dcd1263d0cd0310223a84bd033e582f1e02"
+    }
+  },
+  "wire": {
+    "atrium": {
+      "identity_bytes": 8728,
+      "negotiated_bytes": 8728,
+      "encoding": "identity",
+      "decoded_sha256": "5871f0696fd0ee267a53991bde676080e00db42a72693aa318a181412adc2803"
+    },
+    "stress": {
+      "identity_bytes": 8806608,
+      "negotiated_bytes": 347546,
+      "encoding": "gzip",
+      "decoded_sha256": "a932b9ed9a1d7fbae2beacd4fe58da181269842ee764309a08c298eadaa47d06"
+    }
+  }
+}

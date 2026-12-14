@@ -18,6 +18,7 @@ import {
   type SceneMetadataFacts,
 } from '@viewmark/shared';
 import type { StorageAdapter } from '@viewmark/storage';
+import { prepareViewerGzip } from '@viewmark/viewer-assets';
 import type { Job } from 'bullmq';
 import { posix as pathPosix } from 'node:path';
 
@@ -538,17 +539,36 @@ export async function processModelJob({
       durationMs: Date.now() - packageStartedAt,
     });
 
-    watchdog?.stop();
-
     const packagedMv = await prisma.modelVersion.findUnique({ where: { id: modelVersionId } });
     if (!packagedMv) {
       throw new Error(`ModelVersion ${modelVersionId} disappeared after packaging`);
     }
     await verifyViewerPackage(storage, packagedMv.metadata);
 
+    let viewerGzipSource: string | null = null;
+    try {
+      viewerGzipSource = await prepareViewerGzip(
+        (key) => storage.get(key),
+        (key, body) =>
+          storage.put({ key, body, size: body.length, contentType: 'application/gzip' }),
+        processedKey,
+      );
+    } catch (error) {
+      console.warn(
+        JSON.stringify({
+          tag: 'glb-worker',
+          event: 'viewer-gzip.unavailable',
+          modelVersionId,
+          error: error instanceof Error ? error.name : 'unknown',
+        }),
+      );
+    }
+    watchdog?.stop();
+
     const finalMetadata = {
       ...readMetadataRecord(packagedMv.metadata),
       internalProcessingStage: 'READY',
+      viewerGzipSource,
     };
 
     await prisma.$transaction([

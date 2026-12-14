@@ -1,0 +1,203 @@
+Historical PostgreSQL EXPLAIN output. Synthetic lookup keys were redacted.
+
+Lab 5 SHA 3e3d25b01bee2349aa270016bcb816d351b565a6
+UTC 2026-12-01T12:06:17.4282457+00:00
+
+BEGIN
+SET
+Lab 5 row counts
+ share_links | model_versions | scene_issues
+-------------+----------------+--------------
+       20006 |          15006 |       150325
+(1 row)
+
+Processing timings CSV begin
+Output format is csv.
+originalFileName,originalSize,model_status,job_status,attempts,queue_ms,worker_ms
+01-atrium-nested.glb,8728,READY,COMPLETED,1,127,245
+01-atrium-nested.glb,8728,READY,COMPLETED,1,21,173
+01-atrium-nested.glb,8728,READY,COMPLETED,1,29,189
+lab5-stress.glb,8806608,READY,COMPLETED,1,33,1200
+lab5-stress.glb,8806608,READY,COMPLETED,1,46,484
+lab5-stress.glb,8806608,READY,COMPLETED,1,19,323
+Output format is aligned.
+Processing timings CSV end
+Prisma share resolution lookup (synthetic share on populated data)
+                                                                 QUERY PLAN
+--------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=0.29..8.30 rows=1 width=91) (actual time=0.033..0.033 rows=1 loops=1)
+   Buffers: shared hit=3
+   ->  Index Scan using "ShareLink_shareId_key" on "ShareLink"  (cost=0.29..8.30 rows=1 width=91) (actual time=0.032..0.032 rows=1 loops=1)
+         Index Cond: ("shareId" = '<synthetic-key>'::text)
+         Buffers: shared hit=3
+ Planning:
+   Buffers: shared hit=12
+ Planning Time: 0.144 ms
+ Execution Time: 0.338 ms
+(9 rows)
+
+                                                         QUERY PLAN
+----------------------------------------------------------------------------------------------------------------------------
+ Index Scan using "Project_pkey" on "Project"  (cost=0.29..8.30 rows=1 width=129) (actual time=0.072..0.072 rows=1 loops=1)
+   Index Cond: (id = '<synthetic-key>'::text)
+   Buffers: shared hit=3
+ Planning:
+   Buffers: shared hit=62
+ Planning Time: 0.391 ms
+ Execution Time: 0.087 ms
+(7 rows)
+
+                                                              QUERY PLAN
+--------------------------------------------------------------------------------------------------------------------------------------
+ Index Scan using "ModelVersion_pkey" on "ModelVersion"  (cost=0.29..8.30 rows=1 width=229) (actual time=0.039..0.040 rows=1 loops=1)
+   Index Cond: (id = '<synthetic-key>'::text)
+   Buffers: shared hit=3
+ Planning:
+   Buffers: shared hit=30
+ Planning Time: 0.273 ms
+ Execution Time: 0.089 ms
+(7 rows)
+
+Viewer open issues query before DTO conversion
+                                                                          QUERY PLAN
+---------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=673.00..673.12 rows=50 width=287) (actual time=0.583..0.589 rows=50 loops=1)
+   Buffers: shared hit=26
+   ->  Sort  (cost=673.00..673.46 rows=185 width=287) (actual time=0.582..0.584 rows=50 loops=1)
+         Sort Key: severity DESC, "createdAt" DESC
+         Sort Method: top-N heapsort  Memory: 50kB
+         Buffers: shared hit=26
+         ->  Bitmap Heap Scan on "SceneIssue"  (cost=6.47..666.85 rows=185 width=287) (actual time=0.123..0.416 rows=195 loops=1)
+               Recheck Cond: (("modelVersionId" = '<synthetic-key>'::text) AND (status = 'OPEN'::"SceneIssueStatus"))
+               Filter: (type <> 'ai.summary'::text)
+               Rows Removed by Filter: 15
+               Heap Blocks: exact=18
+               Buffers: shared hit=21
+               ->  Bitmap Index Scan on "SceneIssue_modelVersionId_status_idx"  (cost=0.00..6.42 rows=200 width=0) (actual time=0.101..0.102 rows=210 loops=1)
+                     Index Cond: (("modelVersionId" = '<synthetic-key>'::text) AND (status = 'OPEN'::"SceneIssueStatus"))
+                     Buffers: shared hit=3
+ Planning:
+   Buffers: shared hit=42
+ Planning Time: 0.295 ms
+ Execution Time: 0.659 ms
+(19 rows)
+
+                                                                       QUERY PLAN
+---------------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=667.32..667.33 rows=1 width=8) (actual time=0.077..0.077 rows=1 loops=1)
+   Buffers: shared hit=21
+   ->  Bitmap Heap Scan on "SceneIssue"  (cost=6.47..666.85 rows=185 width=0) (actual time=0.027..0.065 rows=195 loops=1)
+         Recheck Cond: (("modelVersionId" = '<synthetic-key>'::text) AND (status = 'OPEN'::"SceneIssueStatus"))
+         Filter: (type <> 'ai.summary'::text)
+         Rows Removed by Filter: 15
+         Heap Blocks: exact=18
+         Buffers: shared hit=21
+         ->  Bitmap Index Scan on "SceneIssue_modelVersionId_status_idx"  (cost=0.00..6.42 rows=200 width=0) (actual time=0.017..0.017 rows=210 loops=1)
+               Index Cond: (("modelVersionId" = '<synthetic-key>'::text) AND (status = 'OPEN'::"SceneIssueStatus"))
+               Buffers: shared hit=3
+ Planning Time: 0.058 ms
+ Execution Time: 0.123 ms
+(13 rows)
+
+COMMIT
+
+Lab 5 SHA 940e27a2b6b857151702027b5e8c297ac3f65ced
+UTC 2026-12-01T12:38:57.7582154+00:00
+
+BEGIN
+SET
+Lab 5 row counts
+ share_links | model_versions | scene_issues
+-------------+----------------+--------------
+       20014 |          15014 |       150425
+(1 row)
+
+Processing timings CSV begin
+Output format is csv.
+originalFileName,originalSize,model_status,job_status,attempts,queue_ms,worker_ms
+01-atrium-nested.glb,8728,READY,COMPLETED,1,73,264
+01-atrium-nested.glb,8728,READY,COMPLETED,1,16,168
+01-atrium-nested.glb,8728,READY,COMPLETED,1,25,172
+lab5-stress.glb,8806608,READY,COMPLETED,1,19,560
+lab5-stress.glb,8806608,READY,COMPLETED,1,16,477
+lab5-stress.glb,8806608,READY,COMPLETED,1,12,415
+Output format is aligned.
+Processing timings CSV end
+Prisma share resolution lookup (synthetic share on populated data)
+                                                                 QUERY PLAN
+--------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=0.29..8.30 rows=1 width=91) (actual time=0.057..0.058 rows=1 loops=1)
+   Buffers: shared hit=3
+   ->  Index Scan using "ShareLink_shareId_key" on "ShareLink"  (cost=0.29..8.30 rows=1 width=91) (actual time=0.057..0.057 rows=1 loops=1)
+         Index Cond: ("shareId" = '<synthetic-key>'::text)
+         Buffers: shared hit=3
+ Planning:
+   Buffers: shared hit=12
+ Planning Time: 0.153 ms
+ Execution Time: 0.116 ms
+(9 rows)
+
+                                                         QUERY PLAN
+----------------------------------------------------------------------------------------------------------------------------
+ Index Scan using "Project_pkey" on "Project"  (cost=0.29..8.30 rows=1 width=129) (actual time=0.126..0.127 rows=1 loops=1)
+   Index Cond: (id = '<synthetic-key>'::text)
+   Buffers: shared hit=3
+ Planning:
+   Buffers: shared hit=62
+ Planning Time: 0.422 ms
+ Execution Time: 0.144 ms
+(7 rows)
+
+                                                              QUERY PLAN
+--------------------------------------------------------------------------------------------------------------------------------------
+ Index Scan using "ModelVersion_pkey" on "ModelVersion"  (cost=0.29..8.30 rows=1 width=229) (actual time=0.016..0.016 rows=1 loops=1)
+   Index Cond: (id = '<synthetic-key>'::text)
+   Buffers: shared hit=3
+ Planning:
+   Buffers: shared hit=30
+ Planning Time: 0.223 ms
+ Execution Time: 0.067 ms
+(7 rows)
+
+Viewer open issues query before DTO conversion
+                                                                          QUERY PLAN
+---------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=676.16..676.28 rows=50 width=287) (actual time=2.380..2.387 rows=50 loops=1)
+   Buffers: shared hit=26
+   ->  Sort  (cost=676.16..676.62 rows=185 width=287) (actual time=2.379..2.382 rows=50 loops=1)
+         Sort Key: severity DESC, "createdAt" DESC
+         Sort Method: top-N heapsort  Memory: 50kB
+         Buffers: shared hit=26
+         ->  Bitmap Heap Scan on "SceneIssue"  (cost=6.48..670.01 rows=185 width=287) (actual time=0.431..2.189 rows=195 loops=1)
+               Recheck Cond: (("modelVersionId" = '<synthetic-key>'::text) AND (status = 'OPEN'::"SceneIssueStatus"))
+               Filter: (type <> 'ai.summary'::text)
+               Rows Removed by Filter: 15
+               Heap Blocks: exact=18
+               Buffers: shared hit=21
+               ->  Bitmap Index Scan on "SceneIssue_modelVersionId_status_idx"  (cost=0.00..6.43 rows=201 width=0) (actual time=0.105..0.106 rows=210 loops=1)
+                     Index Cond: (("modelVersionId" = '<synthetic-key>'::text) AND (status = 'OPEN'::"SceneIssueStatus"))
+                     Buffers: shared hit=3
+ Planning:
+   Buffers: shared hit=42
+ Planning Time: 0.293 ms
+ Execution Time: 2.455 ms
+(19 rows)
+
+                                                                       QUERY PLAN
+---------------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=670.48..670.49 rows=1 width=8) (actual time=0.076..0.077 rows=1 loops=1)
+   Buffers: shared hit=21
+   ->  Bitmap Heap Scan on "SceneIssue"  (cost=6.48..670.01 rows=185 width=0) (actual time=0.029..0.066 rows=195 loops=1)
+         Recheck Cond: (("modelVersionId" = '<synthetic-key>'::text) AND (status = 'OPEN'::"SceneIssueStatus"))
+         Filter: (type <> 'ai.summary'::text)
+         Rows Removed by Filter: 15
+         Heap Blocks: exact=18
+         Buffers: shared hit=21
+         ->  Bitmap Index Scan on "SceneIssue_modelVersionId_status_idx"  (cost=0.00..6.43 rows=201 width=0) (actual time=0.019..0.020 rows=210 loops=1)
+               Index Cond: (("modelVersionId" = '<synthetic-key>'::text) AND (status = 'OPEN'::"SceneIssueStatus"))
+               Buffers: shared hit=3
+ Planning Time: 0.058 ms
+ Execution Time: 0.132 ms
+(13 rows)
+
+COMMIT

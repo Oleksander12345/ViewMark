@@ -1,6 +1,7 @@
 import {
   ConflictException,
   ForbiddenException,
+  Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -11,6 +12,7 @@ import type {
   ViewerPayloadDto,
   ViewerSceneIssueDto,
 } from '@viewmark/contracts';
+import type { ViewerAssetEncoding, ViewerAssetStorage } from '@viewmark/viewer-assets';
 import { nanoid } from 'nanoid';
 
 import { CommentsService, toPublicComment } from '../comments/comments.service';
@@ -25,7 +27,7 @@ export class ShareLinksService {
     private readonly prisma: PrismaService,
     private readonly projects: ProjectsService,
     private readonly comments: CommentsService,
-    private readonly files: FilesService,
+    @Inject(FilesService) private readonly files: ViewerAssetStorage,
   ) {}
 
   async create(
@@ -123,12 +125,17 @@ export class ShareLinksService {
     };
   }
 
-  async readShareAsset(shareId: string, modelVersionId: string, path: string) {
+  async readShareAsset(
+    shareId: string,
+    modelVersionId: string,
+    path: string,
+    encoding: ViewerAssetEncoding = 'identity',
+  ) {
     const { modelVersion } = await this.readyShare(shareId);
     if (modelVersion.id !== modelVersionId) {
       throw new NotFoundException('Scene asset not found');
     }
-    return readViewerAsset(this.files, modelVersion, path);
+    return readViewerAsset(this.files, modelVersion, path, encoding);
   }
 
   async resolveForPreview(
@@ -183,7 +190,8 @@ export class ShareLinksService {
   ) {
     await this.projects.get(workspaceId, projectId);
     const modelVersion = await this.previewVersion(projectId, modelVersionId);
-    return readViewerAsset(this.files, modelVersion, path);
+    const asset = await readViewerAsset(this.files, modelVersion, path);
+    return asset.file;
   }
 
   private async previewVersion(projectId: string, modelVersionId: string | null) {
