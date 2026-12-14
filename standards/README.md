@@ -14,7 +14,7 @@ Each change has a reviewed requirement, narrow diff, affected checks with fresh 
 
 ## Git gates
 
-No hooks have been activated in local/global Git configuration. CI must become a required check (`CI / quality` and `CI / docker`; confirm actual names after the first run), with main protected and direct pushes restricted. Local files alone do not block GitHub merges. Publication and repository-setting writes require separate authorization.
+A normal pnpm install runs prepare and enables .githooks in the repository's local Git configuration. Run pnpm hooks:install if dependencies were installed with scripts disabled. An existing custom hooks path is preserved. Source archives without Git metadata skip installation. The pre-commit hook checks formatting, lint, and quality tests; pre-push runs the build. GitHub separately requires quality and docker on main.
 
 ## Spec and MADR format
 
