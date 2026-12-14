@@ -1,0 +1,60 @@
+{
+  "runs": [
+    {
+      "source": "baseline-lab5-stress.json",
+      "sourceSha256": "6f664fe99b17c68f88fbafaf9269f93640a0e3751422883fab6f40e7a8684675",
+      "revision": "3e3d25b01bee2349aa270016bcb816d351b565a6",
+      "fixtureBytes": 8806608,
+      "fixtureSha256": "a932b9ed9a1d7fbae2beacd4fe58da181269842ee764309a08c298eadaa47d06",
+      "result": "PASS",
+      "steps": [
+        {
+          "step": "GLB uploaded and finalized",
+          "utc": "2026-12-01T12:03:49.430780+00:00",
+          "httpStatus": 201,
+          "putStatus": 200
+        },
+        {
+          "step": "Observe READY in owner workspace",
+          "utc": "2026-12-01T12:03:51.804600+00:00",
+          "status": "READY"
+        },
+        {
+          "step": "Open and render the GLB in a fresh guest browser context",
+          "utc": "2026-12-01T12:03:53.180747+00:00",
+          "httpStatus": 200,
+          "assetStatus": 200,
+          "renderer": "Babylon"
+        }
+      ]
+    },
+    {
+      "source": "baseline-pixels-stress.json",
+      "sourceSha256": "dfab6e44ffe8ce9d5bf7d68c3dcbb1b310429cdacee461e552be5f30e2233f5b",
+      "revision": "3e3d25b01bee2349aa270016bcb816d351b565a6",
+      "fixtureBytes": 8806608,
+      "fixtureSha256": "a932b9ed9a1d7fbae2beacd4fe58da181269842ee764309a08c298eadaa47d06",
+      "result": "PASS",
+      "steps": [
+        {
+          "step": "GLB uploaded and finalized",
+          "utc": "2026-12-01T12:21:23.524634+00:00",
+          "httpStatus": 201,
+          "putStatus": 200
+        },
+        {
+          "step": "Observe READY in owner workspace",
+          "utc": "2026-12-01T12:21:25.932399+00:00",
+          "status": "READY"
+        },
+        {
+          "step": "Open and render the GLB in a fresh guest browser context",
+          "utc": "2026-12-01T12:21:28.611946+00:00",
+          "httpStatus": 200,
+          "assetStatus": 200,
+          "renderer": "Babylon"
+        }
+      ]
+    }
+  ]
+}

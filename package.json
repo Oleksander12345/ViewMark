@@ -28,6 +28,8 @@
     "docker:logs": "docker compose logs -f",
     "format:check": "prettier --check \"apps/**/*.{ts,tsx,json,mjs}\" \"packages/**/*.{ts,json,mjs}\" \"scripts/*.mjs\" \"*.{json,mjs,yaml,yml}\" \".github/workflows/*.yml\"",
     "check:policy": "node scripts/check-repository-policy.mjs",
+    "prepare": "node scripts/install-git-hooks.mjs",
+    "hooks:install": "node scripts/install-git-hooks.mjs",
     "test:quality": "node --test scripts/quality.test.mjs",
     "coverage:routing": "node scripts/run-routing-coverage.mjs",
     "test:ci": "pnpm -r --workspace-concurrency=1 run test",

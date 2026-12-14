@@ -1,2 +1,10 @@
+# Keep Git hooks executable and the Prettier inputs consistent on Windows.
+.githooks/* text eol=lf
+*.ts text eol=lf
+*.tsx text eol=lf
+*.json text eol=lf
+*.mjs text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
 /docker/release-start.sh text eol=lf
 /scripts/staging-blue-green/test-release-start.sh text eol=lf
