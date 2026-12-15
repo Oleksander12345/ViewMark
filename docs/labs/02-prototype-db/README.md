@@ -7,16 +7,33 @@
 - [ADR про PostgreSQL і Prisma](adr-0001-postgres-prisma.md)
 - [ADR про контекст операції](adr-0002-operation-context.md)
 - [Оригінальний запит та авторське спостереження](prompt-evidence.md)
-- [Шаблон авторського DEFENSE](DEFENSE.md)
-- [сценарій наскрізного тесту](process-id-smoke.cjs) і [результат живого прогону](process-id-smoke-result.json)
+- [Авторська специфікація](spec.md) і [авторський DEFENSE](DEFENSE.md)
+- [Сценарій наскрізного тесту](process-id-smoke.cjs), [повторний живий прогін](process-id-followup-result.json) і [первинний прогін](process-id-smoke-result.json)
+- [Повторний підрахунок SQL](guest-sql-followup-result.json) і [версія перевіреного коду](followup-source-manifest.json)
 
-## Запуск прототипу
+## Прототип без БД
 
-```powershell
-node --test ./guest-prototype.test.mjs
-```
+Запуск із кореня репозиторію на Node.js 22.
 
-Команду слід виконувати з цієї папки. Тест піднімає тимчасовий HTTP-сервер на loopback і використовує фіксовані дані. Прототип демонструє частину контракту гостьового перегляду. Він створений для цієї лабораторної після інтеграції БД у ViewMark. Найперший доступний коміт `186ebda1cd025186293ee6489e2155b912c7c862` вже містить Prisma. За підтвердженням автора в чаті, викладач дозволив таку пізнішу демонстрацію без БД.
+~~~powershell
+node --test docs/labs/02-prototype-db/guest-prototype.test.mjs
+node docs/labs/02-prototype-db/guest-prototype.mjs
+~~~
+
+Перша команда проходить увесь HTTP-сценарій і сама закриває сервер. Друга виводить адресу loopback із вільним портом для ручних HTTP-запитів. Для прикладів використовуйте синтетичні дані.
+
+| Крок | HTTP-контракт |
+| --- | --- |
+| Реєстрація та сесія | POST /auth/register, POST /auth/login, GET /auth/me, POST /auth/logout. Запити автора передають cookie vm_session. |
+| Проєкт | POST /projects, GET /projects, GET /projects/:projectId. |
+| Завантаження | POST /projects/:projectId/model-versions/init резервує версію, PUT за адресою upload.url приймає байти, POST /projects/:projectId/model-versions/:modelVersionId/complete ставить версію в чергу. Повторний complete повертає поточний стан. |
+| Обробка | GET /model-versions/:modelVersionId/status показує OPTIMIZING, потім READY або FAILED. Успішна версія стає активною для проєкту. |
+| Гостьовий доступ | POST /projects/:projectId/share-links, GET /share-links/:shareId, GET /share-links/:shareId/issues та GET файла сцени за modelUrl. PATCH /projects/:projectId/share-links/:shareId/revoke відкликає посилання. |
+| Коментарі | GET і POST /share-links/:shareId/comments із modelVersionId та POST /share-links/:shareId/comments/:commentId/replies. Доступ автора до історичних коментарів іде через GET /model-versions/:modelVersionId/comments. |
+
+Користувачі, сесії, проєкти й коментарі зберігаються в пам’яті процесу. Для демонстрації успіху завантажуйте [тестовий GLB на 544 байти](process-id-fixture.glb). Локальний симулятор переводить версію з черги в готовий стан незалежно від запитів статусу. Гість отримує бінарний файл фікстури через той самий гостьовий контракт. Прототип демонструє HTTP-поведінку. Реальний рендер у браузері, конвертація, черга, SQL і постійне сховище перевіряються окремими прогонами.
+
+Цей прототип підготували після інтеграції БД. Перший доступний коміт 186ebda1cd025186293ee6489e2155b912c7c862 уже містить Prisma. За підтвердженням автора в чаті, викладач погодив пізнішу демонстрацію прототипу на тестових даних.
 
 ## Наскрізна перевірка `process_id`
 
@@ -26,7 +43,7 @@ node --test ./guest-prototype.test.mjs
 node ./process-id-smoke.cjs ../../.. ./process-id-fixture.glb
 ```
 
-Тест запускає API й воркер окремими процесами, реєструє тестового користувача та завантажує синтетичний GLB. Перевіряє завершення в `READY`, збіг `process_id` та `actor_id` у структурованих подіях і рядках PostgreSQL. Звіт містить лише відібрані поля.
+Тест запускає API й воркер окремими процесами, реєструє тестового користувача та завантажує синтетичний GLB. Перевіряє HTTP-відповідь на завершення завантаження, перехід у `READY` і збіг `process_id` та `actor_id` у HTTP-лозі, логах воркера й рядках PostgreSQL. Звіт містить лише відібрані поля.
 
 ## Підрахунок SQL
 

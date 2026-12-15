@@ -1,0 +1,36 @@
+{
+  "base_commit": "3d94f142da2eed62c13cd62a094288bc95ed3142",
+  "runtime_source": "working tree, with local changes",
+  "hash_algorithm": "SHA-256 of working-tree file bytes",
+  "files": {
+    "apps/api/src/common/observability.ts": "6bb32e0d387567fbb969465faf4f674d50ed391de1b4e4c086dade2af0eeab6d",
+    "apps/api/src/main.ts": "608b64f0965d375df2e9deaedfb5e8bbbc8715f05e353dd596fd5bb7198881a3",
+    "apps/api/src/modules/auth/auth.guard.ts": "d450bcc917c9c18e58a76e30e0c5c2d8b5767ae13813078d373bd79a7ae75eb6",
+    "apps/api/src/modules/model-versions/conversion-report.controller.ts": "327e4c3ea0d00bc1ac7bf18bca5ac54a93d97ed98defd8fc1b4a67aa5bb2d9ef",
+    "apps/api/src/modules/model-versions/conversion-report.service.ts": "d3367a9e4f4f9c79d1541036e467f7db934bf7a49cbe0e98284d3f912e564920",
+    "apps/api/src/modules/model-versions/local-upload.controller.ts": "a35e393d8c21bc6b4374a5cbb6e97d26e5a7b2c70328ad2ae7987d57490c78fb",
+    "apps/api/src/modules/model-versions/model-versions.module.ts": "0884686edf17924973b62e65f1686b18d51451373b1d0092f8b598d2d0fa16e4",
+    "apps/api/src/modules/model-versions/scene-analysis.controller.ts": "c425c8719c2779dde2a4f9b12e5882e4c2247eef0a1d3cd84eec78a1398e7759",
+    "apps/api/src/modules/model-versions/scene-analysis.service.ts": "0413895d3ab42b062dd4d44084e569bc134f27a567b500e63799263a9632754d",
+    "apps/api/src/modules/model-versions/upload-versions.repository.ts": "022fb3badb42a49c34b1f9a5b54ed179d8455af5a91222c743b8b35636846d78",
+    "apps/api/src/modules/processing/processing.service.ts": "cc3cccb7585658c17af8bc609e2aaf005cf4cf16835e4db51070ca23ec5d778a",
+    "apps/api/src/modules/workspaces/workspaces.controller.ts": "2d4543935914430e21165e511a53bb25290d9551baf78bfbd8630c7315bf08db",
+    "apps/api/src/modules/workspaces/workspaces.module.ts": "12de7200647b8806a1919dec896462fc2e7d3736a2672cb570debffe4aed187a",
+    "apps/api/src/modules/workspaces/workspaces.service.ts": "1f57529a989403d6edccb8cfaa253831e23be919883a850e5b45158c5d84b313",
+    "apps/api/test/session-upload.http.test.ts": "c6a34dfea86c13c3631ffff7601f3bc9cebe540bfcfec4b4216afdd132312300",
+    "apps/worker/src/jobs/process-model.ts": "59a7cdcca0fef0b1c2edbd080d7b1fabeaaaba59dfedcc276399c0709e96ec91",
+    "apps/worker/src/observability.ts": "16cc672b4309a3f6eaceddb3c2d446a3da65f8408bd2273253fef63071874718",
+    "apps/worker/test/observability.test.ts": "59e9ee62450e2b23955f8afa4a6cd10502de1cc9305a2a3cc3f8c838813381a5",
+    "docs/labs/02-prototype-db/guest-prototype.mjs": "8ab7c4b4261a31622333b5e066f2161d4c480d22664ac3dad83b260e503f2d40",
+    "docs/labs/02-prototype-db/guest-prototype.test.mjs": "3460027b20d08cf2a892f59a7ec43b482449905853b2f3e962f441bc7d2b97ca",
+    "docs/labs/02-prototype-db/guest-sql-smoke.cjs": "4139b5bbc4a1388ad6e7b4030054dc838f163b5c2e809a4fc14c57d58f11bc7c",
+    "docs/labs/02-prototype-db/process-id-fixture.glb": "058db7d9a52c7d8c583795fdc4d05f439b2b564eeb6371ba86ef2254d4c8260f",
+    "docs/labs/02-prototype-db/process-id-smoke.cjs": "e329faa2e8dde8e22c9cb9b63fb5a5abf55ec03ac6f6d26010dff83c309cb647",
+    "packages/db/src/processing-context.ts": "89ba69ac0756868b4f3e56812c6508f24721e53ea5c7494ca00206235ef4aecf",
+    "packages/observability/src/index.ts": "a54060689d2742c82fa2c9af5bc0e49895518064f9ddf3bf6ec355cd6dbadf05"
+  },
+  "reports": {
+    "docs/labs/02-prototype-db/process-id-followup-result.json": "0a80a4f672a4d548c3c6b094c48a37f20221f876383ea8b956f6233257d808c5",
+    "docs/labs/02-prototype-db/guest-sql-followup-result.json": "d0de2385c3968b1630fc50d0ca2236da2aff5acba031ab81a1f9a5b684961f95"
+  }
+}

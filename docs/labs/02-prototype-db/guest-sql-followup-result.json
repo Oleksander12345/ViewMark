@@ -1,0 +1,237 @@
+{
+  "postgres": "isolated PostgreSQL",
+  "accounting": "Prisma query events during one actual public HTTP request; serial requests, seed excluded",
+  "results": [
+    {
+      "issues": 1,
+      "comments": "disabled",
+      "route": "resolve",
+      "sql": 5,
+      "relation_sequence": [
+        "ShareLink",
+        "Project",
+        "ModelVersion",
+        "SceneIssue",
+        "SceneIssue"
+      ]
+    },
+    {
+      "issues": 1,
+      "comments": "disabled",
+      "route": "issues.page.1",
+      "sql": 5,
+      "relation_sequence": [
+        "ShareLink",
+        "Project",
+        "ModelVersion",
+        "SceneIssue",
+        "SceneIssue"
+      ]
+    },
+    {
+      "issues": 1,
+      "comments": "enabled",
+      "route": "resolve",
+      "sql": 7,
+      "relation_sequence": [
+        "ShareLink",
+        "Project",
+        "ModelVersion",
+        "Comment",
+        "CommentReply",
+        "SceneIssue",
+        "SceneIssue"
+      ]
+    },
+    {
+      "issues": 1,
+      "comments": "enabled",
+      "route": "issues.page.1",
+      "sql": 5,
+      "relation_sequence": [
+        "ShareLink",
+        "Project",
+        "ModelVersion",
+        "SceneIssue",
+        "SceneIssue"
+      ]
+    },
+    {
+      "issues": 10,
+      "comments": "disabled",
+      "route": "resolve",
+      "sql": 5,
+      "relation_sequence": [
+        "ShareLink",
+        "Project",
+        "ModelVersion",
+        "SceneIssue",
+        "SceneIssue"
+      ]
+    },
+    {
+      "issues": 10,
+      "comments": "disabled",
+      "route": "issues.page.1",
+      "sql": 5,
+      "relation_sequence": [
+        "ShareLink",
+        "Project",
+        "ModelVersion",
+        "SceneIssue",
+        "SceneIssue"
+      ]
+    },
+    {
+      "issues": 10,
+      "comments": "enabled",
+      "route": "resolve",
+      "sql": 7,
+      "relation_sequence": [
+        "ShareLink",
+        "Project",
+        "ModelVersion",
+        "Comment",
+        "CommentReply",
+        "SceneIssue",
+        "SceneIssue"
+      ]
+    },
+    {
+      "issues": 10,
+      "comments": "enabled",
+      "route": "issues.page.1",
+      "sql": 5,
+      "relation_sequence": [
+        "ShareLink",
+        "Project",
+        "ModelVersion",
+        "SceneIssue",
+        "SceneIssue"
+      ]
+    },
+    {
+      "issues": 100,
+      "comments": "disabled",
+      "route": "resolve",
+      "sql": 5,
+      "relation_sequence": [
+        "ShareLink",
+        "Project",
+        "ModelVersion",
+        "SceneIssue",
+        "SceneIssue"
+      ]
+    },
+    {
+      "issues": 100,
+      "comments": "disabled",
+      "route": "issues.page.1",
+      "sql": 5,
+      "relation_sequence": [
+        "ShareLink",
+        "Project",
+        "ModelVersion",
+        "SceneIssue",
+        "SceneIssue"
+      ]
+    },
+    {
+      "issues": 100,
+      "comments": "disabled",
+      "route": "issues.page.2",
+      "sql": 5,
+      "relation_sequence": [
+        "ShareLink",
+        "Project",
+        "ModelVersion",
+        "SceneIssue",
+        "SceneIssue"
+      ]
+    },
+    {
+      "issues": 100,
+      "comments": "enabled",
+      "route": "resolve",
+      "sql": 7,
+      "relation_sequence": [
+        "ShareLink",
+        "Project",
+        "ModelVersion",
+        "Comment",
+        "CommentReply",
+        "SceneIssue",
+        "SceneIssue"
+      ]
+    },
+    {
+      "issues": 100,
+      "comments": "enabled",
+      "route": "issues.page.1",
+      "sql": 5,
+      "relation_sequence": [
+        "ShareLink",
+        "Project",
+        "ModelVersion",
+        "SceneIssue",
+        "SceneIssue"
+      ]
+    },
+    {
+      "issues": 100,
+      "comments": "enabled",
+      "route": "issues.page.2",
+      "sql": 5,
+      "relation_sequence": [
+        "ShareLink",
+        "Project",
+        "ModelVersion",
+        "SceneIssue",
+        "SceneIssue"
+      ]
+    }
+  ],
+  "failures": [
+    {
+      "case": "expired",
+      "route": "resolve",
+      "status": 403,
+      "sql": 3
+    },
+    {
+      "case": "expired",
+      "route": "issues",
+      "status": 403,
+      "sql": 3
+    },
+    {
+      "case": "expired",
+      "route": "asset",
+      "status": 403,
+      "sql": 3
+    },
+    {
+      "case": "revoked",
+      "route": "resolve",
+      "status": 404,
+      "sql": 3
+    },
+    {
+      "case": "revoked",
+      "route": "issues",
+      "status": 404,
+      "sql": 3
+    },
+    {
+      "case": "revoked",
+      "route": "asset",
+      "status": 404,
+      "sql": 3
+    }
+  ],
+  "asset": {
+    "status": 200,
+    "sql": 3,
+    "bytes": 544
+  }
+}

@@ -24,8 +24,12 @@ export const processingDatabaseScope = new AsyncLocalStorage<{
 export function processingContextFor(modelVersionId: string, actorId?: string): ProcessingContext {
   return {
     process_id: correlationId('model-processing', modelVersionId),
-    ...(actorId && { actor_id: correlationId('processing-actor', actorId) }),
+    ...(actorId && { actor_id: processingActorId(actorId) }),
   };
+}
+
+export function processingActorId(actorId: string): string {
+  return correlationId('processing-actor', actorId);
 }
 
 function correlationId(namespace: string, id: string): string {

@@ -1,3 +1,4 @@
+import { structuredLog } from '@viewmark/observability';
 import { runAiSummary, type AiSummaryProvider } from '@viewmark/ai-summary';
 import { recordProcessingEvent, type PrismaClient } from '@viewmark/db';
 import type { TraceCarrier } from '@viewmark/observability';
@@ -190,15 +191,11 @@ export async function processModelJob({
       glbKey = packed.processedKey;
       gltfArchiveDiagnostics = { ...packed.diagnostics, processedSize: packed.processedSize };
 
-      console.log(
-        JSON.stringify({
-          ts: new Date().toISOString(),
-          tag: 'glb-worker',
-          event: 'gltf-archive.packed',
-          modelVersionId,
-          ...gltfArchiveDiagnostics,
-        }),
-      );
+      structuredLog('gltf-archive.packed', {
+        tag: 'glb-worker',
+        modelVersionId,
+        ...gltfArchiveDiagnostics,
+      });
     }
     if (!glbKey) {
       throw new Error(`No GLB to optimize for ${mv.sourceFormat}`);
@@ -393,14 +390,10 @@ export async function processModelJob({
         minFreeMb: watchdogFloorMb,
       },
       onBreach: (reason) => {
-        console.warn(
-          JSON.stringify({
-            ts: new Date().toISOString(),
-            tag: 'glb-worker',
-            event: 'memory-watchdog.breach',
-            modelVersionId,
-            reason,
-          }),
+        structuredLog(
+          'memory-watchdog.breach',
+          { tag: 'glb-worker', modelVersionId, reason },
+          'warn',
         );
       },
     });
@@ -415,14 +408,7 @@ export async function processModelJob({
       metadataFacts,
       processingPlan,
       onEvent: (event, payload) => {
-        console.log(
-          JSON.stringify({
-            ts: new Date().toISOString(),
-            tag: 'glb-worker',
-            event: `scene-analysis.${event}`,
-            ...payload,
-          }),
-        );
+        structuredLog(`scene-analysis.${event}`, { tag: 'glb-worker', ...payload });
       },
     });
     await recordProcessingEvent(prisma, {
@@ -497,14 +483,7 @@ export async function processModelJob({
       // ones stay buffered (weld-optimal). Falls back to buffered for geometry
       // the streaming reader can't handle.
       onEvent: (event, payload) => {
-        console.log(
-          JSON.stringify({
-            ts: new Date().toISOString(),
-            tag: 'glb-worker',
-            event: `scene-package.${event}`,
-            ...payload,
-          }),
-        );
+        structuredLog(`scene-package.${event}`, { tag: 'glb-worker', ...payload });
       },
     });
     if (!packageResult.ok) {
@@ -598,15 +577,11 @@ export async function processModelJob({
         missingTextureSamples: sceneResult.missingTextures ?? [],
         missingTextureCount: sceneResult.missingTextures?.length ?? null,
         onEvent: (event) => {
-          console.log(
-            JSON.stringify({
-              ts: new Date().toISOString(),
-              tag: 'glb-worker',
-              event: `ai-summary.${event.kind}`,
-              modelVersionId,
-              ...event,
-            }),
-          );
+          structuredLog(`ai-summary.${event.kind}`, {
+            tag: 'glb-worker',
+            modelVersionId,
+            ...event,
+          });
         },
       });
     }
@@ -660,14 +635,10 @@ async function readMetadataFacts(
     // Metadata is advisory; the existing optimizer/analyzer error paths remain
     // authoritative if a storage backend cannot serve range reads.
 
-    console.warn(
-      JSON.stringify({
-        ts: new Date().toISOString(),
-        tag: 'glb-worker',
-        event: 'metadata-facts.skipped',
-        key,
-        message: err instanceof Error ? err.message : String(err),
-      }),
+    structuredLog(
+      'metadata-facts.skipped',
+      { tag: 'glb-worker', key, message: err instanceof Error ? err.message : String(err) },
+      'warn',
     );
     return undefined;
   }

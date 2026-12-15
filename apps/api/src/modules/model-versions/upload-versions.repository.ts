@@ -14,6 +14,16 @@ export class UploadVersionsRepository {
     private readonly files: FilesService,
   ) {}
 
+  async findPendingUpload(
+    key: string,
+    workspaceId: string,
+  ): Promise<{ originalSize: number } | null> {
+    return this.prisma.modelVersion.findFirst({
+      where: { originalKey: key, status: 'UPLOADING', project: { workspaceId } },
+      select: { originalSize: true },
+    });
+  }
+
   async reserve(
     projectId: string,
     sourceFormat: ModelSourceFormat,

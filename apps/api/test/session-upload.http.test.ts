@@ -7,14 +7,27 @@ import { join } from 'node:path';
 import { Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
+import { processingActorId } from '@viewmark/db';
+import { processingLog } from '@viewmark/observability';
 import { LocalStorageAdapter } from '@viewmark/storage';
 import cookieParser from 'cookie-parser';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useApiBodyParsers } from '../src/common/body-parsers';
+import { observeHttp } from '../src/common/observability';
 import { AuthController } from '../src/modules/auth/auth.controller';
 import { AuthGuard } from '../src/modules/auth/auth.guard';
 import { AuthService, SESSION_COOKIE_NAME } from '../src/modules/auth/auth.service';
+import { CurrentUserService } from '../src/modules/auth/current-user.service';
+import { WorkspaceAccessService } from '../src/modules/auth/workspace-access.service';
+import { ConversionReportController } from '../src/modules/model-versions/conversion-report.controller';
+import { ConversionReportService } from '../src/modules/model-versions/conversion-report.service';
+import { SceneAnalysisController } from '../src/modules/model-versions/scene-analysis.controller';
+import { SceneAnalysisService } from '../src/modules/model-versions/scene-analysis.service';
+import { WorkspacesController } from '../src/modules/workspaces/workspaces.controller';
+import { WorkspacesService } from '../src/modules/workspaces/workspaces.service';
+import { FilesService } from '../src/modules/files/files.service';
+import { UploadVersionsRepository } from '../src/modules/model-versions/upload-versions.repository';
 import { LocalUploadController } from '../src/modules/model-versions/local-upload.controller';
 import { PrismaService } from '../src/modules/prisma/prisma.service';
 import { STORAGE } from '../src/modules/storage/storage.module';
@@ -57,7 +70,40 @@ const db = {
       ({ where }: { where: { id: string } }) => sessions.get(where.id)?.user,
     ),
   },
+  workspaceMember: {
+    findUnique: vi.fn(({ where }: { where: { workspaceId_userId: { userId: string } } }) =>
+      where.workspaceId_userId.userId === 'owner' ? { role: 'OWNER' } : null,
+    ),
+    findMany: vi.fn(async () => {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      processingLog('test.workspace.query', {});
+      return [{ workspace: { id: 'space', name: 'Team', slug: 'team' }, role: 'OWNER' }];
+    }),
+  },
   modelVersion: {
+    findUnique: vi.fn(
+      ({
+        where: { id },
+        select,
+      }: {
+        where: { id: string };
+        select?: { projectId?: boolean; metadata?: boolean };
+      }) => {
+        if (id !== 'pending-model') return null;
+        if (select?.projectId)
+          return { projectId: 'project', project: { workspaceId: 'owner-workspace' } };
+        if (select?.metadata) return { metadata: {} };
+        return {
+          id,
+          sourceFormat: 'GLB',
+          status: 'UPLOADING',
+          originalFileName: key,
+          originalSize: 4,
+          errorMessage: null,
+          processingJobs: [],
+        };
+      },
+    ),
     findFirst: vi.fn(
       ({
         where,
@@ -78,9 +124,29 @@ Reflect.defineMetadata('design:paramtypes', [AuthService], AuthGuard);
 Reflect.defineMetadata('design:paramtypes', [AuthService, AuthGuard], AuthController);
 Reflect.defineMetadata(
   'design:paramtypes',
-  [Object, PrismaService, AuthGuard],
+  [Object, UploadVersionsRepository, AuthGuard],
   LocalUploadController,
 );
+Reflect.defineMetadata(
+  'design:paramtypes',
+  [PrismaService, FilesService],
+  UploadVersionsRepository,
+);
+
+for (const [target, tokens] of [
+  [CurrentUserService, [Object, AuthService, PrismaService]],
+  [WorkspaceAccessService, [PrismaService]],
+  [WorkspacesController, [WorkspacesService, CurrentUserService]],
+  [WorkspacesService, [PrismaService]],
+  [
+    ConversionReportController,
+    [ConversionReportService, CurrentUserService, WorkspaceAccessService],
+  ],
+  [ConversionReportService, [PrismaService]],
+  [SceneAnalysisController, [SceneAnalysisService, CurrentUserService, WorkspaceAccessService]],
+  [SceneAnalysisService, [PrismaService]],
+] as const)
+  Reflect.defineMetadata('design:paramtypes', tokens, target);
 
 let app: NestExpressApplication;
 let baseUrl: string;
@@ -92,11 +158,24 @@ beforeAll(async () => {
   storage = new LocalStorageAdapter({ baseDir: directory, publicBaseUrl: webOrigin });
 
   @Module({
-    controllers: [AuthController, LocalUploadController],
+    controllers: [
+      AuthController,
+      LocalUploadController,
+      WorkspacesController,
+      ConversionReportController,
+      SceneAnalysisController,
+    ],
     providers: [
       AuthGuard,
+      CurrentUserService,
+      WorkspaceAccessService,
+      WorkspacesService,
+      ConversionReportService,
+      SceneAnalysisService,
       { provide: AuthService, useValue: new AuthService(db as unknown as PrismaService) },
       { provide: PrismaService, useValue: db },
+      { provide: FilesService, useValue: {} },
+      UploadVersionsRepository,
       { provide: STORAGE, useValue: storage },
     ],
   })
@@ -106,6 +185,7 @@ beforeAll(async () => {
     bodyParser: false,
     logger: false,
   });
+  app.use(observeHttp);
   app.use(cookieParser());
   app.enableCors({ origin: allowedOrigins, credentials: true });
   useApiBodyParsers(app);
@@ -349,3 +429,98 @@ if (process.env.VIEWMARK_CHROME_PATH) {
     }
   }, 15_000);
 }
+
+describe('dashboard read endpoints', () => {
+  const requests = (path: string, id?: string) =>
+    fetch(baseUrl + path, { headers: id ? { cookie: cookieFor(id) } : {} });
+
+  it('preserves the conversion report and scene analysis response bodies', async () => {
+    const [report, scene] = await Promise.all([
+      requests('/model-versions/pending-model/conversion-report', 'owner'),
+      requests('/model-versions/pending-model/scene-analysis', 'owner'),
+    ]);
+    expect(report.status).toBe(200);
+    expect(await report.json()).toEqual({
+      modelVersionId: 'pending-model',
+      sourceFormat: 'GLB',
+      status: 'UPLOADING',
+      conversionProvider: null,
+      conversionStartedAt: null,
+      conversionFinishedAt: null,
+      durationMs: null,
+      originalFileName: key,
+      originalSize: 4,
+      errorMessage: null,
+      hasLogs: false,
+      logsKey: null,
+      job: null,
+      attempt: null,
+    });
+    expect(scene.status).toBe(200);
+    expect(await scene.json()).toEqual({
+      modelVersionId: 'pending-model',
+      available: false,
+      sceneAnalysis: null,
+      error: null,
+      aiSummaryError: null,
+      scenePackage: null,
+    });
+  });
+
+  it.each(['conversion-report', 'scene-analysis'])(
+    'preserves 401, 403 and 404 for %s',
+    async (route) => {
+      expect((await requests('/model-versions/pending-model/' + route)).status).toBe(401);
+      expect(db.modelVersion.findUnique).not.toHaveBeenCalled();
+      expect((await requests('/model-versions/pending-model/' + route, 'other')).status).toBe(403);
+      expect(db.modelVersion.findUnique).toHaveBeenCalledTimes(1);
+      const missing = await requests('/model-versions/missing/' + route, 'owner');
+      expect(missing.status).toBe(404);
+      expect(await missing.json()).toMatchObject({ message: 'Model version not found' });
+    },
+  );
+
+  it('preserves workspace membership responses and correlates isolated concurrent requests', async () => {
+    const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const responses = await Promise.all([
+        requests('/workspaces', 'owner'),
+        requests('/workspaces', 'other'),
+        requests('/workspaces'),
+      ]);
+      expect(responses.map((response) => response.status)).toEqual([200, 200, 401]);
+      expect(await responses[0].json()).toEqual([
+        { id: 'space', name: 'Team', slug: 'team', role: 'OWNER' },
+      ]);
+      expect(db.workspaceMember.findMany).toHaveBeenCalledWith({
+        where: { userId: 'owner' },
+        orderBy: { createdAt: 'asc' },
+        include: { workspace: true },
+      });
+      const logs = output.mock.calls.map(([line]) => JSON.parse(String(line)));
+      const completed = logs.filter(({ event }) => event === 'http.completed');
+      const queries = logs.filter(({ event }) => event === 'test.workspace.query');
+      expect(completed.map((row) => row['http.response.status_code']).sort()).toEqual([
+        200, 200, 401,
+      ]);
+      expect(new Set(completed.map(({ process_id }) => process_id)).size).toBe(3);
+      expect(queries.map(({ actor_id }) => actor_id).sort()).toEqual(
+        ['owner', 'other'].map(processingActorId).sort(),
+      );
+      for (const { process_id, actor_id } of queries) {
+        expect(completed).toContainEqual(
+          expect.objectContaining({
+            process_id,
+            actor_id,
+            'http.response.status_code': 200,
+          }),
+        );
+      }
+      expect(completed.find((row) => row['http.response.status_code'] === 401)).not.toHaveProperty(
+        'actor_id',
+      );
+    } finally {
+      output.mockRestore();
+    }
+  });
+});

@@ -14,8 +14,8 @@ async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     bodyParser: false,
   });
+  app.use(observeHttp);
   if (process.env.VIEWMARK_METRICS_ENABLED === '1' || process.env.VIEWMARK_OTLP_ENDPOINT) {
-    app.use(observeHttp);
     app.enableShutdownHooks();
   }
 
