@@ -81,9 +81,11 @@ async function run() {
     `require('reflect-metadata');
     const { NestFactory } = require('@nestjs/core');
     const { AppModule } = require('./src/app.module');
+    const { observeHttp } = require('./src/common/observability');
     const { useApiBodyParsers } = require('./src/common/body-parsers');
     (async () => {
       const app = await NestFactory.create(AppModule, { bodyParser: false, logger: false });
+      app.use(observeHttp);
       app.use(require('cookie-parser')());
       useApiBodyParsers(app);
       await app.listen(24182, '127.0.0.1');
@@ -165,6 +167,16 @@ async function run() {
   const events = logs.filter((entry) => entry.process_id === processId);
   assert.ok(events.every((entry) => entry.actor_id === actorId));
   assert.ok(events.some((entry) => entry.service === 'api' && entry.event === 'api.processing.accepted'));
+  const http = events.find((entry) => entry.service === 'api' &&
+    entry.event === 'http.completed' &&
+    entry['http.request.method'] === 'POST' &&
+    entry['http.route']?.endsWith('/complete'));
+  assert.ok(http, 'The HTTP completion log must share the model process_id');
+  assert.ok([200, 201].includes(http['http.response.status_code']));
+  assert.match(http.request_id, /^[a-f0-9-]{36}$/);
+  assert.notEqual(http.request_id, processId);
+  assert.ok(events.some((entry) => entry.service === 'worker' &&
+    entry.event.startsWith('scene-package.')), 'Expected at least one worker application log');
   for (const [service, lifecycle] of [['api', 'queued'], ['worker', 'ready']]) {
     assert.ok(events.some((entry) => entry.service === service &&
       entry.event === 'db.processing_event.create' && entry.lifecycle_event === lifecycle &&
@@ -178,16 +190,37 @@ async function run() {
   assert.deepEqual(rows.map((row) => [row.eventType, row.status]), [['queued', 'QUEUED'], ['ready', 'READY']]);
   assert.ok(rows.every((row) => row.metadata?.process_id === processId && row.metadata?.actor_id === actorId));
 
+  const version = await db.modelVersion.findUniqueOrThrow({
+    where: { id: versionId },
+    select: { status: true },
+  });
+  assert.equal(version.status, 'READY');
+  const [database] = await db.$queryRaw`SELECT current_database() AS name, current_setting('server_version') AS version`;
+  assert.equal(database.name, 'viewmark_lab2_process');
+
   console.log(JSON.stringify({
+    node_version: process.version,
+    database,
+    model_version_id: versionId,
+    model_version_status: version.status,
+    http_complete: {
+      route: http['http.route'],
+      status: http['http.response.status_code'],
+      request_id: http.request_id,
+      process_id: http.process_id,
+      actor_id: http.actor_id,
+    },
     transport: 'Redis/BullMQ',
     process_id: processId,
     actor_id: actorId,
     fixture_bytes: data.length,
     worker_outcome: completed.outcome,
-    events: events.map(({ service, event, lifecycle_event, outcome, process_id, ts }) => ({
-      service, event, lifecycle_event, outcome, process_id, ts,
+    events: events.map(({ service, event, lifecycle_event, outcome, process_id, actor_id, ts }) => ({
+      service, event, lifecycle_event, outcome, process_id, actor_id, ts,
     })),
-    postgres: rows.map(({ eventType, status }) => ({ eventType, status, process_and_actor_match: true })),
+    postgres: rows.map(({ eventType, status, metadata }) => ({
+      eventType, status, process_id: metadata.process_id, actor_id: metadata.actor_id,
+    })),
   }, null, 2));
 }
 

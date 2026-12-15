@@ -1,9 +1,9 @@
 import { Controller, Get, UseGuards } from '@nestjs/common';
-import type { WorkspaceDto, WorkspaceRoleDto } from '@viewmark/contracts';
+import type { WorkspaceDto } from '@viewmark/contracts';
 
 import { AuthGuard } from '../auth/auth.guard';
 import { CurrentUserService } from '../auth/current-user.service';
-import { PrismaService } from '../prisma/prisma.service';
+import { WorkspacesService } from './workspaces.service';
 
 /**
  * Workspace memberships visible to the authenticated user. Used by the
@@ -15,23 +15,13 @@ import { PrismaService } from '../prisma/prisma.service';
 @UseGuards(AuthGuard)
 export class WorkspacesController {
   constructor(
-    private readonly prisma: PrismaService,
+    private readonly workspaces: WorkspacesService,
     private readonly auth: CurrentUserService,
   ) {}
 
   @Get()
   async list(): Promise<WorkspaceDto[]> {
     const { userId } = await this.auth.resolve();
-    const memberships = await this.prisma.workspaceMember.findMany({
-      where: { userId },
-      orderBy: { createdAt: 'asc' },
-      include: { workspace: true },
-    });
-    return memberships.map((m) => ({
-      id: m.workspace.id,
-      name: m.workspace.name,
-      slug: m.workspace.slug,
-      role: m.role as WorkspaceRoleDto,
-    }));
+    return this.workspaces.list(userId);
   }
 }

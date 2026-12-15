@@ -16,9 +16,18 @@ import { resourceFromAttributes } from '@opentelemetry/resources';
 import { BatchLogRecordProcessor } from '@opentelemetry/sdk-logs';
 import { NodeSDK } from '@opentelemetry/sdk-node';
 import { collectDefaultMetrics, Counter, Gauge, Histogram, Registry } from 'prom-client';
+import { AsyncLocalStorage } from 'node:async_hooks';
 
 export { context, Counter, Gauge, Histogram, SpanKind, SpanStatusCode, trace };
 export type { Attributes, Context, Span };
+
+export type LogCorrelation = {
+  process_id: string;
+  request_id?: string;
+  actor_id?: string;
+};
+
+export const logCorrelation = new AsyncLocalStorage<LogCorrelation>();
 
 let sdk: NodeSDK | undefined;
 
@@ -77,8 +86,24 @@ export function telemetryLog(event: string, attributes: Attributes, failed = fal
   });
 }
 
+export function structuredLog(
+  event: string,
+  attributes: Record<string, unknown>,
+  severity: 'info' | 'warn' | 'error' = 'info',
+): void {
+  const write =
+    severity === 'error' ? console.error : severity === 'warn' ? console.warn : console.log;
+  write(
+    JSON.stringify({
+      ...attributes,
+      ...logCorrelation.getStore(),
+      event,
+      ts: new Date().toISOString(),
+    }),
+  );
+}
+
 export function processingLog(event: string, attributes: Attributes, failed = false): void {
-  const write = failed ? console.error : console.log;
-  write(JSON.stringify({ ...attributes, event, ts: new Date().toISOString() }));
-  telemetryLog(event, attributes, failed);
+  structuredLog(event, attributes, failed ? 'error' : 'info');
+  telemetryLog(event, { ...attributes, ...logCorrelation.getStore() }, failed);
 }

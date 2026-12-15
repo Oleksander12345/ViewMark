@@ -1,4 +1,6 @@
 import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
+import { processingActorId } from '@viewmark/db';
+import { logCorrelation } from '@viewmark/observability';
 import type { Request } from 'express';
 
 import { AuthService, SESSION_COOKIE_NAME, type AuthenticatedRequestContext } from './auth.service';
@@ -39,7 +41,10 @@ export class AuthGuard implements CanActivate {
   private async resolve(req: Request): Promise<AuthenticatedRequestContext | null> {
     const raw = readSessionCookie(req);
     if (!raw) return null;
-    return this.auth.resolveSession(raw);
+    const session = await this.auth.resolveSession(raw);
+    const correlation = logCorrelation.getStore();
+    if (session && correlation) correlation.actor_id = processingActorId(session.userId);
+    return session;
   }
 }
 

@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 
 import { AuthModule } from '../auth/auth.module';
 import { WorkspacesController } from './workspaces.controller';
+import { WorkspacesService } from './workspaces.service';
 
 /**
  * Workspaces module exposes the read-only memberships endpoint used by
@@ -11,5 +12,6 @@ import { WorkspacesController } from './workspaces.controller';
 @Module({
   imports: [AuthModule],
   controllers: [WorkspacesController],
+  providers: [WorkspacesService],
 })
 export class WorkspacesModule {}

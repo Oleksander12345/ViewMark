@@ -13,7 +13,7 @@ import {
   recordProcessingEvent,
   type ProcessingContext,
 } from '@viewmark/db';
-import { captureTraceContext, processingLog } from '@viewmark/observability';
+import { captureTraceContext, logCorrelation, processingLog } from '@viewmark/observability';
 import {
   ALL_QUEUE_NAMES,
   buildRedisConnectionOptions,
@@ -120,16 +120,20 @@ export class ProcessingService implements OnModuleInit, OnModuleDestroy {
     actorId?: string,
   ): Promise<{ processingJobId: string; queueJobId: string; type: ProcessingJobType }> {
     const operation = processingContextFor(modelVersionId, actorId);
-    return processingDatabaseScope.run({ context: operation, observe: processingLog }, async () => {
-      try {
-        const result = await this.enqueue(modelVersionId, sourceFormat, operation);
-        processingLog('api.processing.accepted', { ...operation, job_type: result.type });
-        return result;
-      } catch (error) {
-        processingLog('api.processing.enqueue_failed', operation, true);
-        throw error;
-      }
-    });
+    const request = logCorrelation.getStore();
+    if (request) request.process_id = operation.process_id;
+    return logCorrelation.run({ ...request, ...operation }, () =>
+      processingDatabaseScope.run({ context: operation, observe: processingLog }, async () => {
+        try {
+          const result = await this.enqueue(modelVersionId, sourceFormat, operation);
+          processingLog('api.processing.accepted', { job_type: result.type });
+          return result;
+        } catch (error) {
+          processingLog('api.processing.enqueue_failed', {}, true);
+          throw error;
+        }
+      }),
+    );
   }
 
   private async enqueue(

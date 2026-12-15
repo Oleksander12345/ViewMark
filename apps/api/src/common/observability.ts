@@ -13,13 +13,15 @@ import {
   extractTraceContext,
   Gauge,
   Histogram,
+  logCorrelation,
+  processingLog,
   SpanKind,
   SpanStatusCode,
   stopTelemetry,
-  telemetryLog,
   trace,
 } from '@viewmark/observability';
 import type { RequestHandler, Response } from 'express';
+import { randomUUID } from 'node:crypto';
 
 const registry = createRegistry();
 const requests = new Counter({
@@ -46,6 +48,8 @@ export function observeQueueDepth(depth: number): void {
 
 export const observeHttp: RequestHandler = (req, res, next) => {
   if (req.path === '/metrics') return next();
+  const requestId = randomUUID();
+  const operation = { process_id: requestId, request_id: requestId };
   const method = req.method;
   const started = performance.now();
   const carrier = { traceparent: req.get('traceparent') };
@@ -74,15 +78,17 @@ export const observeHttp: RequestHandler = (req, res, next) => {
     span.updateName(`${method} ${route}`).setAttributes(attributes);
     if (status >= 500 || status === 499) span.setStatus({ code: SpanStatusCode.ERROR });
     if (route !== '/readiness' && route !== '/version') {
-      context.with(active, () =>
-        telemetryLog('http.completed', { ...attributes, duration_ms: elapsed }, status >= 500),
+      logCorrelation.run(operation, () =>
+        context.with(active, () =>
+          processingLog('http.completed', { ...attributes, duration_ms: elapsed }, status >= 500),
+        ),
       );
     }
     span.end();
   };
   res.once('finish', record);
   res.once('close', record);
-  context.with(active, next);
+  logCorrelation.run(operation, () => context.with(active, next));
 };
 
 @Controller()

@@ -14,8 +14,8 @@ import { PassThrough } from 'node:stream';
 
 import { LOCAL_UPLOAD_PREFIX } from '../../common/body-parsers';
 import { AuthGuard, type RequestWithUser } from '../auth/auth.guard';
-import { PrismaService } from '../prisma/prisma.service';
 import { STORAGE } from '../storage/storage.module';
+import { UploadVersionsRepository } from './upload-versions.repository';
 
 /**
  * Dev-only streaming proxy that backs the local storage adapter's
@@ -29,7 +29,7 @@ import { STORAGE } from '../storage/storage.module';
 export class LocalUploadController {
   constructor(
     @Inject(STORAGE) private readonly storage: StorageAdapter,
-    private readonly prisma: PrismaService,
+    private readonly uploads: UploadVersionsRepository,
     private readonly auth: AuthGuard,
   ) {}
 
@@ -51,10 +51,7 @@ export class LocalUploadController {
     const workspaceId = session.activeWorkspaceId;
     if (!workspaceId) throw new ForbiddenException('No active workspace');
 
-    const mv = await this.prisma.modelVersion.findFirst({
-      where: { originalKey: key, status: 'UPLOADING', project: { workspaceId } },
-      select: { originalSize: true },
-    });
+    const mv = await this.uploads.findPendingUpload(key, workspaceId);
     if (!mv) {
       throw new ForbiddenException('No pending upload matches this key');
     }
